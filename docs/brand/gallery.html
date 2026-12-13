@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aimeros · Atalanta II</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f1e7;color:#060d2a;font:14px Arial,sans-serif}
+main,nav>div{width:min(1152px,92%);margin:auto}nav{position:sticky;top:0;background:#060d2a;z-index:2;color:#f3bf60}
+nav>div,header,article,.sizes,.apps,strong,.browser div,.browser span{display:flex;align-items:center}
+nav>div{height:60px;justify-content:space-between}nav span{font:29px Georgia;margin-right:auto}
+nav a{display:grid;place-items:center;width:44px;height:42px;border-radius:6px}nav a:hover,nav a.active{background:#343957}
+h2,h3{font:normal clamp(28px,4vw,50px) Georgia;margin:0;letter-spacing:-.035em}h2{margin-top:76px;padding-bottom:17px;border-bottom:1px solid;scroll-margin-top:84px}
+h2:first-child{margin-top:38px}h3{font-size:clamp(22px,3vw,34px)}header{gap:18px;padding:24px 0}b,small,footer{font:12px monospace;letter-spacing:.1em}b{color:#956421}a{color:inherit;text-underline-offset:4px}header a{margin-left:auto}
+section{scroll-margin-top:62px;margin-bottom:44px}.grid{display:grid;grid-template-columns:2.25fr 1fr;gap:10px}.cover{width:100%;display:block}
+aside{background:#dbd7ce;display:flex;flex-direction:column;justify-content:space-between;align-items:center;overflow:hidden;container-type:inline-size}
+.phone{background:linear-gradient(#060d2a99,#10142e44),var(--wall) 85% center/cover;color:white;border:1.8cqw solid #121212;box-shadow:0 0 0 .6cqw #878582,0 3cqw 6cqw #0003;border-radius:12cqw 12cqw 0 0;border-bottom:0;width:86%;margin-top:9%;height:65%;padding:2cqw 4cqw;text-shadow:0 1px 4px #000}
+strong{justify-content:space-around;font-size:3cqw}i{width:26cqw;height:7cqw;border-radius:8cqw;background:black}.apps{justify-content:space-between;margin-top:6cqw;text-align:center;font:3cqw Arial}
+.apps img,em{display:grid;place-items:center;width:14cqw;height:14cqw;margin:0 auto 1cqw;border-radius:3.3cqw;font:8cqw Arial;background:white;color:#161617;text-shadow:none}
+.apps span:nth-child(2) em{color:#ff9c22;font-size:13cqw;line-height:1}.apps span:last-child em{background:#111;color:white;font-size:12cqw;line-height:1}
+.browser{width:100%;background:white;padding-bottom:7%;font:13px Arial;color:#64666a}.browser div{padding:10px 0 0 5%;gap:5%;background:#e5e8ef}.browser span{background:white;gap:9px;color:#23252a;width:58%;padding:10px;border-radius:11px 11px 0 0}u{margin-left:auto;text-decoration:none;font-size:16px}
+article{margin-top:10px;gap:10px}.dark,.light{width:50%;display:flex;align-items:center;justify-content:space-between;padding:3%;background:#060d2a;color:#f3bf60}.light{background:#fffbf2;color:#996114}.sizes{gap:clamp(10px,2vw,26px);height:100px}.sizes span{display:grid;place-items:center;height:100%;grid-template-rows:80px 20px}.sizes span:last-child img{width:72px;height:72px;border-radius:16px;box-shadow:0 0 0 1px #99755344;cursor:zoom-in}article div>img{width:50%;height:auto}footer{padding:25px 0 60px;border-top:1px solid}dialog{border:0;padding:0;background:none;cursor:zoom-out}dialog img{display:block;max-width:90vw;height:auto}dialog::backdrop{background:#05091bcc}
+@media(max-width:940px){article{flex-direction:column}.dark,.light{width:100%;padding:14px 5%}.sizes{gap:4vw}.grid{grid-template-columns:1.8fr 1fr}.cover{height:100%;object-fit:contain;background:#060d2a}}
+@media(max-width:740px){.grid{display:block}aside{margin-top:8px;height:66vw}.phone{width:76%;margin-top:4%;height:68%}.browser{padding-bottom:4%}nav span{display:none}nav a{width:10%}h2{margin-top:44px}header{gap:9px}header a{font-size:12px}.sizes{gap:10px}.sizes span:last-child img{width:55px;height:55px;border-radius:12px}.sizes{height:82px}.sizes span{grid-template-rows:62px 20px}article div>img{width:47%}.dark,.light{padding:10px 4%}}
+</style>
+<nav><div><span>aimeros</span><!--nav--></div></nav>
+<main><!--sets--><footer>MNC-350 &nbsp; / &nbsp; ATALANTA II &nbsp; · &nbsp; GPT</footer></main>
+<dialog aria-label="512 pixel mark"><img alt="App icon"></dialog>
+<script>
+const modal=document.querySelector('dialog')
+document.querySelectorAll('.sizes span:last-child img').forEach(img=>{
+ img.tabIndex=0
+ img.onclick=()=>{modal.firstElementChild.src=img.src;modal.showModal()}
+ img.onkeydown=e=>{if(e.key==='Enter')img.click()}
+})
+modal.onclick=()=>modal.close()
+const observer=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting)document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+e.target.id))}),{rootMargin:'-20% 0px -45%'})
+document.querySelectorAll('section').forEach(s=>observer.observe(s))
+</script></html>
