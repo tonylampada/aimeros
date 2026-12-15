@@ -9,6 +9,8 @@ Agents can send a push notification with `aimeros notify "text"`. A tap opens th
 3. **Settings → Notifications → Enable.** The system asks for permission. Each device enables itself; the server keeps one subscription per device.
 4. **Send a test.** The button sends a notification to this device only. From a terminal, `aimeros notify "hello"` sends to every device.
 
+**Per space.** In a space's scope, Settings → Notifications shows only one switch: whether that space may push. It inherits the "From every space" switch of All spaces (default on) until the user sets it. The device list is global and shows only in All spaces.
+
 Disable removes this device. A device whose push service answers 404 or 410 (the user revoked permission, removed the app) is dropped on the next send.
 
 ## How it works
@@ -23,6 +25,10 @@ Disable removes this device. A device whose push service answers 404 or 410 (the
 | `GET /api/push/key` | | `{key, devices}`: the VAPID public key (base64url) and how many devices are subscribed |
 | `POST /api/push/subscribe` | `{subscription, device, label?}`: `subscription` is `PushSubscription.toJSON()`, `device` an id the page keeps | `{devices}` |
 | `POST /api/push/unsubscribe` | `{endpoint}` | `{removed, devices}` |
-| `POST /api/notify` | `{body, title?, terminal?, space?, url?, endpoint?}` | `{sent, failed, removed, devices, title, url}` |
+| `POST /api/notify` | `{body, title?, terminal?, space?, url?, endpoint?}` | `{sent, failed, removed, devices, title, url}`, plus `muted: true` when the space is muted |
+| `PATCH /api/settings` | `{push: {on}}` | the global settings; `on` is the default for every space |
+| `PATCH /api/space/push` | `{space, push: {on} \| null}`; `{on: null}` or `null` inherits | `{space, push}` |
 
 `/api/notify` sends to every device, or only to `endpoint`. The tap opens `url`, else `/#/s/<space>/<terminal>`: `space` names a space (404 when unknown), else the terminal's own space is used. The writes refuse a foreign `Origin` like every route.
+
+A muted space (its `push.on` is false, or it inherits a false global one) sends nothing and answers `{sent: 0, muted: true}`; `aimeros notify` says so on stderr. A notify with no space, and the Settings test (`endpoint`), are never muted. `lib/push.js` holds the switch: `push.of(settings, space).on`. The global value is `settings.push` (GET /api/settings returns the effective `push` for `?space=`/`?terminal=`); a space's override is the store op `space.push` (`spaces[].push` in the state).

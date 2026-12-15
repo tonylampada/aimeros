@@ -187,3 +187,60 @@ test('routes: subscribe, notify, a gone device is dropped, foreign origins refus
 
   assert.deepEqual(await s.api('/api/push/unsubscribe', { endpoint: phone.sub.endpoint }), { removed: 1, devices: 0 });
 });
+
+test('a muted space sends no push and says so; a notify with no space, and Settings\' test, still go', async (t) => {
+  const got = [];
+  const svc = http.createServer((req, res) => { req.resume(); req.on('end', () => { got.push(req.url); res.writeHead(201); res.end(); }); });
+  await new Promise((r) => svc.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${svc.address().port}`;
+  const s = await boot({ spaces: [{ name: 'Quiet', tabs: 1 }, { name: 'Loud', tabs: 1 }] });
+  t.after(async () => { await s.stop(); svc.close(); });
+  const [quiet, loud] = s.spaces;
+  const term = quiet.tabs[0].terminal;
+  const phone = device(base + '/phone');
+  await s.api('/api/push/subscribe', { subscription: phone.sub, device: 'p' });
+  const patch = (p, body) => fetch(s.url + p, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => r.json());
+
+  assert.deepEqual(await patch('/api/space/push', { space: quiet.id, push: { on: false } }), { space: quiet.id, push: { on: false } });
+  assert.deepEqual((await s.get('/api/settings?space=' + quiet.id)).push, { on: false });
+  assert.deepEqual((await s.get('/api/settings')).push, { on: true });
+  assert.deepEqual((await s.get('/api/state')).spaces.find((x) => x.id === quiet.id).push, { on: false });
+
+  const muted = await s.api('/api/notify', { body: 'x', terminal: term });
+  assert.deepEqual((({ sent, muted }) => ({ sent, muted }))(muted), { sent: 0, muted: true });
+  assert.equal((await s.api('/api/notify', { body: 'x', space: 'Quiet' })).muted, true);
+  assert.equal(got.length, 0);
+  assert.equal((await s.api('/api/notify', { body: 'x' })).sent, 1, 'no space: not affected');
+  assert.equal((await s.api('/api/notify', { body: 'x', space: loud.id })).sent, 1);
+  assert.equal((await s.api('/api/notify', { body: 'x', space: quiet.id, endpoint: phone.sub.endpoint })).sent, 1, 'the test button');
+
+  // The CLI from the muted space: nothing on stdout, why on stderr.
+  const run = (...args) => new Promise((ok) => execFile(BIN, args, { env: { ...s.env, HC_TERMINAL_ID: term } }, (err, stdout, stderr) => ok({ code: err ? err.code : 0, stdout, stderr })));
+  got.length = 0;
+  const out = await run('notify', 'done');
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout, '');
+  assert.match(out.stderr, /muted for this space/);
+  assert.equal(got.length, 0);
+
+  // The global switch off: spaces that inherit it are muted, a space turned on keeps sending.
+  assert.equal((await run('settings', 'set', '--global', 'push.on', 'false')).code, 0);
+  assert.equal((await s.api('/api/notify', { body: 'x', space: loud.id })).muted, true);
+  assert.equal((await s.api('/api/notify', { body: 'x' })).sent, 1);
+  assert.equal((await run('settings', 'set', 'push.on', 'true')).code, 0);
+  assert.equal((await s.api('/api/notify', { body: 'x', terminal: term })).sent, 1);
+  assert.equal((await run('settings', 'set', 'push.on', 'null')).code, 0);
+  assert.equal((await s.get('/api/state')).spaces.find((x) => x.id === quiet.id).push, null);
+  assert.equal((await s.api('/api/notify', { body: 'x', terminal: term })).muted, true);
+  assert.equal((await fetch(s.url + '/api/space/push', { method: 'PATCH', body: JSON.stringify({ space: quiet.id, push: { on: 'no' } }) })).status, 400);
+});
+
+test('cli: push.on per space and globally', () => {
+  const env = { HC_TERMINAL_ID: 't1' };
+  assert.deepEqual((({ path, body }) => ({ path, body }))(parse(['settings', 'set', 'push.on', 'false'], env)), { path: '/api/space/push', body: { terminal: 't1', push: { on: false } } });
+  assert.deepEqual(parse(['settings', 'set', 'push.on', 'null'], env).body.push, { on: null });
+  assert.deepEqual(parse(['settings', 'set', '--space', 'X', 'push', 'null'], env).body, { space: 'X', push: null });
+  assert.deepEqual(parse(['settings', 'set', '--global', 'push.on', 'off'], env).body, { push: { on: false } });
+  assert.ok(parse(['settings', 'set', 'push.on', 'false', 'sounds.on', 'true'], env).usage);
+  assert.deepEqual(format('notify', { sent: 0, muted: true, devices: 1 }).out, []);
+});

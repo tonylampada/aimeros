@@ -41,7 +41,7 @@ test('a full screen with a section nav; ×, Esc and back each close it', async (
   assert.deepEqual(t.errors, []);
 });
 
-test('the scope switch: All spaces or the current space; Notifications has none', async () => {
+test('the scope switch: All spaces or the current space', async () => {
   await page.click(`.sprow[data-space="${t.spaces[0].id}"]`);
   await page.click('#settings-btn');
   assert.deepEqual(await page.locator('#settings [data-scope]').allTextContents(), ['All spaces', '📦 Export']);
@@ -62,14 +62,63 @@ test('the scope switch: All spaces or the current space; Notifications has none'
   await page.waitForSelector('#sounds [data-unset="reply"]');
   await page.click('#sounds [data-unset="reply"]');
   await page.waitForFunction((id) => !window.AM.state.spaces.find((s) => s.id === id).sounds, t.spaces[0].id);
-  await page.click('#settings [data-section="notify"]');
-  await page.waitForSelector('#notify .st');
-  assert.ok(await page.locator('#settings .sscope').isHidden(), 'device-wide: no scope switch');
   await page.click('#settings [data-section="appearance"]');
   await page.click('#settings [data-unset="theme"]');
   await page.waitForFunction((id) => window.AM.state.spaces.find((s) => s.id === id).theme === null, t.spaces[0].id);
   await page.keyboard.press('Escape');
   await gone();
+});
+
+test('the space scope shows only what a space can override: theme, voice, language, sounds, push', async () => {
+  const id = t.spaces[0].id;
+  await page.click(`.sprow[data-space="${id}"]`);
+  await page.click('#settings-btn');
+  // All spaces: everything, the servers, engine knobs, auto-read and the devices included.
+  await page.click('#settings [data-section="voice"]');
+  for (const n of ['stt', 'language', 'tts', 'voice', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
+  await page.click('#settings [data-section="notify"]');
+  await page.waitForSelector('#notify .st');
+  assert.equal(await page.locator('#notify [name=gpush]').count(), 1, 'the global push switch');
+
+  await page.click('#settings [data-scope="space"]');
+  assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds'], 'no Extension');
+  await page.waitForSelector('#notify [name=spush]');
+  assert.equal(await page.locator('#notify .st, #notify [data-push]').count(), 0, 'no device list');
+  assert.match(await page.textContent('#notify .src'), /Inherits All spaces/);
+  await page.uncheck('#notify [name=spush]');
+  await page.waitForFunction((sid) => window.AM.state.spaces.find((s) => s.id === sid).push?.on === false, id);
+  await page.waitForSelector('#settings [data-section="notify"] .odot');
+  assert.equal((await t.api('/api/notify', { body: 'x', space: id })).muted, true);
+  await page.click('#notify [data-unset="push"]');
+  await page.waitForFunction((sid) => window.AM.state.spaces.find((s) => s.id === sid).push === null, id);
+  assert.ok(await page.isChecked('#notify [name=spush]'));
+
+  await page.click('#settings [data-section="voice"]');
+  await page.waitForSelector('#voice [name=language]');
+  for (const n of ['stt', 'tts', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 0, n + ' is global only');
+  assert.equal(await page.locator('#voice [name=voice]').count(), 1);
+  assert.equal(await page.locator('#voice .src').count(), 2, 'language and voice, each with its source');
+  await page.fill('#voice [name=language]', 'pt');
+  await page.click('#voice [type=submit]');
+  await page.waitForFunction((sid) => window.AM.state.spaces.find((s) => s.id === sid).voice?.stt?.language === 'pt', id);
+  assert.deepEqual(await page.evaluate((sid) => window.AM.state.spaces.find((s) => s.id === sid).voice, id), { stt: { language: 'pt' } });
+  await page.click('#voice [data-unset="stt.language"]');
+  await page.waitForFunction((sid) => !window.AM.state.spaces.find((s) => s.id === sid).voice, id);
+
+  await page.click('#settings [data-section="sounds"]');
+  for (const n of ['silent', 'volume', 'reply']) assert.equal(await page.locator(`#sounds [name=${n}]`).count(), 1, n);
+  assert.ok(await page.isEnabled('#sounds [name=volume]'), 'volume can vary by space');
+  await page.click('#settings [data-section="appearance"]');
+  await page.waitForSelector('#settings .tbtn');
+
+  // Extension open globally, then the space scope: it moves to a section the space has.
+  await page.click('#settings [data-scope="global"]');
+  await page.click('#settings [data-section="extension"]');
+  await page.waitForSelector('#extension');
+  assert.equal(await page.locator('#settings [data-section="extension"]').count(), 1);
+  await page.keyboard.press('Escape');
+  await gone();
+  assert.deepEqual(t.errors, []);
 });
 
 test('Extension: not detected, then connected with its unlocked domains once the content script answers', async () => {

@@ -2,8 +2,9 @@
 import { voiceFor, spaceQuery, speech, request } from './voice.js';
 import { row, group, source, note } from './settings-kit.js';
 
-// The leaves a space can override, as paths into the voice object.
-const LEAVES = ['stt.url', 'stt.language', 'tts.url', 'tts.voice', 'tts.params.cfg_value', 'tts.params.inference_timesteps'];
+// The leaves a space can override, as paths into the voice object (lib/voice.js, SPACE_KEYS). The servers and the
+// engine parameters are global, and auto-read is this device's: the space scope shows none of them.
+const LEAVES = ['stt.language', 'tts.voice'];
 const getAt = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
 function without(o, path) {
   const copy = JSON.parse(JSON.stringify(o || {}));
@@ -22,31 +23,31 @@ export function mountVoiceSettings(AM, form, space) {
   const own = space?.voice || {};
   const src = (path) => source(space, getAt(own, path) !== undefined, path);
   const field = (name, attrs) => `<input name="${name}" ${attrs}>`;
+  const dictation = (space ? '' : row('Server', field('stt', 'type="url" placeholder="Off"'), { sub: note('A Whisper-compatible URL. Empty turns dictation off.') }))
+    + row('Language', field('language', 'placeholder="Auto" autocapitalize="none"'), { sub: src('stt.language') });
+  const reading = (space ? '' : row('Server', field('tts', 'type="url" placeholder="Off"'), { sub: note('Empty turns read-aloud off.') }))
+    + row('Voice', '<select name="voice"><option value="">Engine default</option></select>', { sub: src('tts.voice') })
+    + (space ? '' : row('Guidance (CFG)', field('cfg', 'type="number" step="any" placeholder="Default"'))
+      + row('Inference steps', field('steps', 'type="number" min="1" placeholder="Default"')));
   form.innerHTML = `
-    ${group(
-      row('Server', field('stt', 'type="url" placeholder="Off"'), { sub: src('stt.url') || note('A Whisper-compatible URL. Empty turns dictation off.') })
-      + row('Language', field('language', 'placeholder="Auto" autocapitalize="none"'), { sub: src('stt.language') }),
-      { title: 'Dictation', extra: '<i data-service="stt"></i>' })}
-    ${group(
-      row('Server', field('tts', 'type="url" placeholder="Off"'), { sub: src('tts.url') || note('Empty turns read-aloud off.') })
-      + row('Voice', '<select name="voice"><option value="">Engine default</option></select>', { sub: src('tts.voice') })
-      + row('Guidance (CFG)', field('cfg', 'type="number" step="any" placeholder="Default"'), { sub: src('tts.params.cfg_value') })
-      + row('Inference steps', field('steps', 'type="number" min="1" placeholder="Default"'), { sub: src('tts.params.inference_timesteps') }),
-      { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
-    ${group(row('Auto-read new replies', '<input type="checkbox" class="tog" name="auto">', { sub: note('On this device only.') }))}
+    ${group(dictation, { title: 'Dictation', extra: '<i data-service="stt"></i>' })}
+    ${group(reading, { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
+    ${space ? '' : group(row('Auto-read new replies', '<input type="checkbox" class="tog" name="auto">', { sub: note('On this device only.') }))}
     <div class="sacts">${space ? `<button type="button" class="btn" data-reset${Object.keys(own).length ? '' : ' disabled'}>Use global for all</button>` : ''}<span class="grow"></span><button type="button" class="btn" data-speak="test">Test</button><button type="submit" class="btn pri">Save</button></div>
     <small class="hint" hidden>Ask your agent: set up voice in aimeros</small>`;
   const fields = form.elements;
   const picker = fields.voice;
-  fields.stt.value = stt.url || '';
   fields.language.value = stt.language || '';
-  fields.tts.value = tts.url || '';
-  fields.cfg.value = tts.params.cfg_value ?? '';
-  fields.steps.value = tts.params.inference_timesteps ?? '';
-  fields.cfg.required = tts.params.cfg_value != null;
-  fields.steps.required = tts.params.inference_timesteps != null;
-  fields.auto.checked = speech.auto;
-  fields.auto.onchange = () => { speech.auto = fields.auto.checked; };
+  if (!space) {
+    fields.stt.value = stt.url || '';
+    fields.tts.value = tts.url || '';
+    fields.cfg.value = tts.params.cfg_value ?? '';
+    fields.steps.value = tts.params.inference_timesteps ?? '';
+    fields.cfg.required = tts.params.cfg_value != null;
+    fields.steps.required = tts.params.inference_timesteps != null;
+    fields.auto.checked = speech.auto;
+    fields.auto.onchange = () => { speech.auto = fields.auto.checked; };
+  }
   const add = (id, name) => {
     const known = Array.from(picker.options).find(o => o.value === id);
     if (known && name) known.textContent = name;
@@ -110,12 +111,14 @@ export function mountVoiceSettings(AM, form, space) {
       const dest = param ? (section.params ??= {}) : section;
       dest[key] = value;
     }
-    change('stt', 'url', fields.stt.value.trim(), stt.url || '');
     change('stt', 'language', fields.language.value.trim() || null, stt.language ?? null);
-    change('tts', 'url', fields.tts.value.trim(), tts.url || '');
     change('tts', 'voice', picker.value || null, tts.voice ?? null);
-    change('tts', 'cfg_value', fields.cfg.value ? fields.cfg.valueAsNumber : null, tts.params.cfg_value ?? null, true);
-    change('tts', 'inference_timesteps', fields.steps.value ? fields.steps.valueAsNumber : null, tts.params.inference_timesteps ?? null, true);
+    if (!space) {
+      change('stt', 'url', fields.stt.value.trim(), stt.url || '');
+      change('tts', 'url', fields.tts.value.trim(), tts.url || '');
+      change('tts', 'cfg_value', fields.cfg.value ? fields.cfg.valueAsNumber : null, tts.params.cfg_value ?? null, true);
+      change('tts', 'inference_timesteps', fields.steps.value ? fields.steps.valueAsNumber : null, tts.params.inference_timesteps ?? null, true);
+    }
     if (Object.keys(voice).length) save(voice);
     else probe();
   };

@@ -29,9 +29,9 @@ test('terminal voice overrides survive global changes and the CLI sends speech b
   await once(engine, 'listening');
   t.after(() => engine.close());
   const url = 'http://127.0.0.1:' + engine.address().port;
-  await run('settings', 'set', 'voice.tts.voice', 'Nora', 'voice.tts.params.cfg_value', '2');
+  await run('settings', 'set', 'voice.tts.voice', 'Nora', 'voice.stt.language', 'pt');
   await run('settings', 'set', '--global', 'voice.stt.url', url, 'voice.tts.url', url,
-    'voice.stt.language', 'pt', 'voice.tts.params.inference_timesteps', '14');
+    'voice.stt.language', 'en', 'voice.tts.params.cfg_value', '2', 'voice.tts.params.inference_timesteps', '14');
   assert.equal(await run('settings', 'get', '--global', 'voice.tts.voice'), null);
   const status = await run('voice', 'status');
   assert.equal(status.stt.ok, true);
@@ -71,4 +71,40 @@ test('disconnect cancels an in-flight OpenAI transcription', { timeout: 8000 }, 
   controller.abort();
   await assert.rejects(pending, { name: 'AbortError' });
   await cancelled;
+});
+
+test('a space overrides only the voice and the language; stale engine overrides are ignored', async (t) => {
+  const app = await boot();
+  t.after(app.stop);
+  const sp = app.spaces[0];
+  const patch = (body) => fetch(app.url + '/api/space/voice', { method: 'PATCH', body: JSON.stringify({ space: sp.id, ...body }) });
+  await fetch(app.url + '/api/settings', { method: 'PATCH', body: JSON.stringify({ voice: { stt: { url: 'http://a.test' }, tts: { url: 'http://b.test', params: { cfg_value: 1 } } } }) });
+
+  // Engine keys are refused, alone or beside allowed ones, and nothing is stored.
+  for (const voice of [{ stt: { url: 'http://x.test' } }, { tts: { params: { cfg_value: 3 } } }, { tts: { voice: 'Nora', url: 'http://x.test' } }]) {
+    const r = await patch({ voice });
+    assert.equal(r.status, 400, JSON.stringify(voice));
+    assert.match((await r.json()).error, /global only/);
+  }
+  assert.equal(open(app.stateDir).state.spaces[sp.id]?.voice, undefined);
+  assert.equal((await patch({ voice: { tts: { voice: 'Nora' }, stt: { language: 'pt' } } })).status, 200);
+
+  // An override written before the rule: its engine keys stay stored but count for nothing.
+  const store = open(app.stateDir);
+  assert.deepEqual(store.state.spaces[sp.id].voice, { tts: { voice: 'Nora' }, stt: { language: 'pt' } });
+  const { spaceVoice, mergeSpace } = require('../lib/voice');
+  const stale = { stt: { url: 'http://old.test', language: 'pt' }, tts: { url: 'http://old.test', voice: 'Nora', params: { cfg_value: 9 } } };
+  assert.deepEqual(spaceVoice(stale), { stt: { language: 'pt' }, tts: { voice: 'Nora' } });
+  assert.equal(spaceVoice({ stt: { url: 'http://old.test' } }), null);
+  assert.deepEqual(mergeSpace(stale, { tts: { voice: 'Ada' } }), { stt: { language: 'pt' }, tts: { voice: 'Ada' } });
+  const { effective } = require('../lib/voice');
+  const ctx = { store: { state: { settings: { voice: { stt: { url: 'http://a.test', language: null }, tts: { url: 'http://b.test', voice: null, params: { cfg_value: 1 } } } } } },
+    spaceFor: () => ({ voice: stale }) };
+  assert.deepEqual(effective(ctx, new URL('http://x/?space=s')), { stt: { url: 'http://a.test', language: 'pt' }, tts: { url: 'http://b.test', voice: 'Nora', params: { cfg_value: 1 } } });
+
+  // The CLI refuses an engine key in a space before it asks.
+  const env = { ...app.env, HC_TERMINAL_ID: sp.tabs[0].terminal };
+  await assert.rejects(execFile('bin/aimeros', ['settings', 'set', 'voice.tts.url', 'http://x.test'], { env }), (e) => /global only/.test(e.stderr));
+  await execFile('bin/aimeros', ['settings', 'set', '--global', 'voice.tts.url', 'http://c.test'], { env });
+  assert.equal((await execFile('bin/aimeros', ['settings', 'get', 'voice.tts.url'], { env })).stdout.trim(), 'http://c.test');
 });

@@ -22,7 +22,7 @@ test('Settings → Notifications offers Enable on a device that is not subscribe
   await page.click('#settings [data-section="notify"]');
   await page.waitForSelector('#notify [data-push="on"]');
   assert.match(await page.textContent('#notify .st'), /Off for this device/);
-  assert.ok(await page.locator('#settings .sscope').isHidden(), 'device-wide: no All spaces/space switch');
+  assert.ok(await page.isChecked('#notify [name=gpush]'), 'every space pushes by default');
   await page.keyboard.press('Escape');
 });
 

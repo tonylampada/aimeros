@@ -1,4 +1,5 @@
 // Push notifications on this device: the service worker, and the Notifications section of Settings.
+import { row, group, source, note } from './settings-kit.js';
 // iOS gives push only to a Home Screen web app over https, and asks for permission only from a tap.
 
 const DEVICE_KEY = 'aimeros.pushDevice';
@@ -32,15 +33,40 @@ const subscription = async () => {
   return reg ? reg.pushManager.getSubscription() : null;
 };
 
-export function mountNotifySettings(AM, box) {
+// The global switch for pushes from spaces (GET /api/settings → push, and the live `settings` message). Default on.
+let pushGlobal = { on: true };
+export const globalPush = () => pushGlobal;
+export function trackPush(AM) {
+  const update = (settings) => { if (settings) pushGlobal = { on: true, ...settings.push }; };
+  AM.get('/api/settings').then(update).catch(() => {});
+  AM.on('live', (m) => { if (m.type === 'settings') update(m.settings); });
+}
+
+const save = (AM, path, body) => fetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  .then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Could not save'); return d; });
+
+// The space scope: only whether this space may push (PATCH /api/space/push). The devices are global.
+function mountSpacePush(AM, box, space) {
+  const own = space.push && space.push.on != null ? space.push.on : null;
+  const on = own ?? pushGlobal.on;
+  box.innerHTML = group(row('Push notifications', `<input type="checkbox" class="tog" name="spush"${on ? ' checked' : ''}>`,
+    { sub: source(space, own != null, 'push') || '' })) + `<p class="sintro">Off, agents in this space send no push; <code>aimeros notify</code> answers that it is muted.</p>`;
+  const put = (push, msg) => save(AM, '/api/space/push', { space: space.id, push }).then(() => AM.ui.toast(msg)).catch((e) => AM.ui.toast(e.message));
+  box.onchange = (e) => { if (e.target.name === 'spush') put({ on: e.target.checked }, e.target.checked ? 'Notifications on for this space' : 'Notifications muted for this space'); };
+  box.onclick = (e) => { if (e.target.closest('[data-unset="push"]')) put(null, 'Using the global setting'); };
+}
+
+export function mountNotifySettings(AM, box, space) {
+  if (space) return mountSpacePush(AM, box, space);
   const why = unsupported();
   const render = (status, sub) => {
     if (!box.isConnected) return;
     const acts = why ? '' : sub
       ? '<button type="button" class="btn" data-push="test">Send a test</button><button type="button" class="btn" data-push="off">Disable</button>'
       : '<button type="button" class="btn pri" data-push="on">Enable</button>';
-    box.innerHTML = `<p class="sintro">Agents can tell you about a long task done, a blocker or a failure while you are away. A tap opens that conversation. This applies to this device.</p>
-      <div class="sgroup"><div class="srow"><div class="sl"><span class="sn">Push notifications</span><small class="st">${AM.ui.esc(status)}</small></div><div class="sc">${acts}</div></div></div>`;
+    box.innerHTML = `<p class="sintro">Agents can tell you about a long task done, a blocker or a failure while you are away. A tap opens that conversation.</p>
+      <div class="sgroup"><div class="srow"><div class="sl"><span class="sn">Push notifications</span><small class="st">${AM.ui.esc(status)}</small></div><div class="sc">${acts}</div></div></div>
+      ${group(row('From every space', `<input type="checkbox" class="tog" name="gpush"${pushGlobal.on ? ' checked' : ''}>`, { sub: note('A space can mute itself, or stay on, in its own scope.') }))}`;
   };
 
   async function refresh() {
@@ -87,6 +113,12 @@ export function mountNotifySettings(AM, box) {
     AM.ui.toast(r.sent ? 'Sent' : r.removed ? 'This subscription expired: enable again' : 'The push service refused it');
   }
 
+  box.onchange = (e) => {
+    if (e.target.name !== 'gpush') return;
+    save(AM, '/api/settings', { push: { on: e.target.checked } })
+      .then(() => AM.ui.toast(e.target.checked ? 'Notifications on for every space' : 'Notifications muted for every space'))
+      .catch((err) => AM.ui.toast(err.message));
+  };
   box.onclick = (e) => {
     const b = e.target.closest('[data-push]');
     if (!b) return;

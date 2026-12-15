@@ -5,7 +5,7 @@
 // field survives the state pushes. Styles: css/settings.css.
 import { mountVoiceSettings } from './voice-settings.js';
 import { voiceFor } from './voice.js';
-import { mountNotifySettings, registerPush } from './notify-settings.js';
+import { mountNotifySettings, registerPush, trackPush, globalPush } from './notify-settings.js';
 import { mountSoundSettings } from './sound-settings.js';
 import { row, group, source, note } from './settings-kit.js';
 
@@ -14,6 +14,7 @@ const NARROW = '(max-width: 639px)';
 export function mount(AM) {
   const { esc, icon, themes, themeVars } = AM.ui;
   registerPush();
+  trackPush(AM);
   const narrow = () => matchMedia(NARROW).matches;
   let el = null, scope = 'global', section = null, depth = 0, pageSig = null, shellSig = null, picker = null;
   const isOpen = () => !!(el && el.isConnected);
@@ -24,9 +25,10 @@ export function mount(AM) {
     { id: 'voice', label: 'Voice', icon: 'mic', scoped: true,
       over: (sp) => !!(sp.voice && Object.keys(sp.voice).length), sig: (space) => [space && space.voice, voiceFor(space)],
       mount: (box, space) => { box.innerHTML = '<form id="voice"></form>'; mountVoiceSettings(AM, box.firstChild, space); } },
-    // Device-wide: no scope, and it redraws itself.
-    { id: 'notify', label: 'Notifications', icon: 'bell', scoped: false, over: () => false, sig: () => [],
-      mount: (box) => { box.innerHTML = '<div id="notify"></div>'; mountNotifySettings(AM, box.firstChild); } },
+    // The devices are global and redraw themselves; a space has only its push switch.
+    { id: 'notify', label: 'Notifications', icon: 'bell', scoped: true,
+      over: (sp) => !!(sp.push && sp.push.on != null), sig: (space) => [space && space.push, globalPush()],
+      mount: (box, space) => { box.innerHTML = '<div id="notify"></div>'; mountNotifySettings(AM, box.firstChild, space); } },
     { id: 'sounds', label: 'Sounds', icon: 'volume', scoped: true,
       over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
       mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
@@ -110,7 +112,10 @@ export function mount(AM) {
     if (!isOpen()) return;
     const sp = AM.space();
     if (!sp) scope = 'global'; // a terminal in no space has only the global settings
-    if (!narrow() && !section) section = SECTIONS[0].id;
+    // In space scope the nav holds only the sections a space can override.
+    const shown = SECTIONS.filter((s) => scope !== 'space' || s.scoped);
+    if (section && !shown.some((s) => s.id === section)) section = narrow() ? null : shown[0].id;
+    if (!narrow() && !section) section = shown[0].id;
     const sec = SECTIONS.find((s) => s.id === section) || null;
     el.dataset.view = narrow() ? (sec ? 'section' : 'list') : 'split';
     const space = scope === 'space' && sec && sec.scoped ? sp : null;
@@ -122,7 +127,7 @@ export function mount(AM) {
       const seg = el.querySelector('.sscope');
       seg.hidden = !sp || (sec && !sec.scoped);
       seg.innerHTML = sp ? `<button type="button" data-scope="global" class="${scope === 'global' ? 'on' : ''}">All spaces</button><button type="button" data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : '';
-      el.querySelector('.snav').innerHTML = SECTIONS.map((s) => `<button type="button" data-section="${s.id}" class="${s.id === section ? 'on' : ''}">${icon(s.icon, 'si')}<span class="grow">${s.label}</span>${scope === 'space' && sp && s.over(sp) ? '<i class="odot" title="This space overrides"></i>' : ''}${icon('chev', 'sch')}</button>`).join('');
+      el.querySelector('.snav').innerHTML = shown.map((s) => `<button type="button" data-section="${s.id}" class="${s.id === section ? 'on' : ''}">${icon(s.icon, 'si')}<span class="grow">${s.label}</span>${scope === 'space' && sp && s.over(sp) ? '<i class="odot" title="This space overrides"></i>' : ''}${icon('chev', 'sch')}</button>`).join('');
     }
 
     const page = el.querySelector('.spage');
