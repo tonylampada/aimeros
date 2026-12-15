@@ -96,16 +96,41 @@ export function mount(AM) {
 
   // ---------- one node per pane ----------
   const nodes = new Map(); // pane id -> its node
-  // A site that refuses framing, and an http page under an https aimeros (the browser would block it).
-  const blocked = (p) => p.frameable === false || (/^http:/i.test(p.url || '') && location.protocol === 'https:');
-  const shapeOf = (p) => (p.kind === 'url' ? (blocked(p) ? 'card' : 'frame') : builtin(p) ? `builtin ${p.kind}` : p.kind);
+  // ---------- the browser extension (extension/README.md) ----------
+  // Its content script speaks on this page through postMessage: it says it is there and which domains it unlocked
+  // (it drops their framing headers in our frames), tells about a frame the browser refused, and unlocks a domain.
+  const ext = { on: false, unlocked: [], refused: new Set() };
+  const domainOf = (url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+  const unlocked = (url) => { const d = domainOf(url); return !!d && ext.unlocked.some((u) => d === u || d.endsWith('.' + u)); };
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== window || !m || m.aimeros !== 'ext') return;
+    if (m.type === 'state') { ext.on = true; ext.unlocked = Array.isArray(m.unlocked) ? m.unlocked : []; }
+    else if (m.type === 'blocked') { if (unlocked(m.url)) return; ext.refused.add(domainOf(m.url)); }
+    else if (m.type === 'unlocked') {
+      if (!m.ok) toast(`Could not unlock ${m.domain}: ${m.error || 'the extension refused'}`);
+      for (const b of view.querySelectorAll('[data-unlock]')) { b.disabled = false; b.textContent = `Unlock ${b.dataset.unlock}`; }
+      return;
+    }
+    else return;
+    render();
+  });
+  window.postMessage({ aimeros: 'page', type: 'hello' }, location.origin);
+
+  // A site that refuses framing (the server's check, or the browser as the extension saw it), unless unlocked;
+  // and an http page under an https aimeros (the browser would block it).
+  const refused = (p) => (p.frameable === false || ext.refused.has(domainOf(p.url))) && !unlocked(p.url);
+  const mixed = (p) => /^http:/i.test(p.url || '') && location.protocol === 'https:';
+  const blocked = (p) => refused(p) || mixed(p);
+  const shapeOf = (p) => (p.kind === 'url' ? (blocked(p) ? (ext.on && refused(p) && !mixed(p) ? 'card unlockable' : 'card') : 'frame') : builtin(p) ? `builtin ${p.kind}` : p.kind);
 
   function card(p) {
-    const u = urlOf(p), host = u ? u.host : bare(p.url);
-    const why = p.frameable === false ? `${host} blocks embedding` : 'An http:// page cannot show inside https:// aimeros';
+    const d = domainOf(p.url) || bare(p.url), canUnlock = ext.on && refused(p) && !mixed(p);
+    const why = mixed(p) ? 'An http:// page cannot show inside https:// aimeros' : `${d} won't open here`;
+    const tab = (cls) => `<a${cls ? ` class="${cls}"` : ''} href="${esc(p.url)}" target="_blank" rel="noopener">Open in a tab${icon('ext')}</a>`;
     return `<div class="bcard"><div class="fav">${fav(p) || esc(letter(p))}</div><h3>${esc(p.title)}</h3><div class="burl">${esc(bare(p.url))}</div>
       <div class="why" title="${esc(p.reason || '')}">${icon('shield')}<span>${esc(why)}</span></div>${p.frameable === false && p.reason ? `<div class="reason">${esc(p.reason)}</div>` : ''}
-      <div class="acts"><a class="primary" href="${esc(p.url)}" target="_blank" rel="noopener">Open in browser${icon('ext')}</a><button data-copyurl="${esc(p.url)}">${icon('copy')}Copy link</button></div></div>`;
+      <div class="acts">${canUnlock ? `<button class="primary" data-unlock="${esc(d)}">Unlock ${esc(d)}</button>${tab('')}` : `${tab('primary')}<button data-copyurl="${esc(p.url)}">${icon('copy')}Copy link</button>`}</div></div>`;
   }
 
   function fill(n, p) {
@@ -115,7 +140,7 @@ export function mount(AM) {
     n.className = `pane ${shape}${n.classList.contains('on') ? ' on' : ''}`;
     const title = esc(p.title);
     if (shape === 'frame') n.innerHTML = `<iframe src="${esc(p.url)}" title="${title}" referrerpolicy="no-referrer"></iframe>`;
-    else if (shape === 'card') n.innerHTML = card(p);
+    else if (shape.startsWith('card')) n.innerHTML = card(p);
     else if (builtin(p)) { n.innerHTML = ''; builtin(p).draw(n, p, spaceOfPane(p.id)); }
     else showFile(n, p);
   }
@@ -135,7 +160,7 @@ export function mount(AM) {
       const f = $('iframe', n);
       f.src = f.getAttribute('src');
     } else if (builtin(p)) (builtin(p).reload || builtin(p).draw)(n, p, spaceOfPane(p.id));
-    else if (shape !== 'card') showFile(n, p);
+    else if (!shape.startsWith('card')) showFile(n, p);
   }
 
   const empty = document.createElement('div');
@@ -299,7 +324,7 @@ export function mount(AM) {
       addEventListener('message', msg);
       f.contentWindow.postMessage({ aimeros: 'pick', on: true }, '*');
       stop = () => { removeEventListener('message', msg); f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick', on: false }, '*'); };
-    } else if (n.dataset.shape === 'frame' || n.dataset.shape === 'card') {
+    } else if (n.dataset.shape === 'frame' || n.dataset.shape.startsWith('card')) {
       const veil = document.createElement('button');
       veil.className = 'pickveil';
       veil.innerHTML = `<span>${icon('target')}Reference this page</span>`;
@@ -334,6 +359,8 @@ export function mount(AM) {
       e.preventDefault();
       return openTarget(AM.space().id, link.dataset.markdown, link.closest('.pane').dataset.pane);
     }
+    const un = e.target.closest('[data-unlock]');
+    if (un) { un.disabled = true; un.textContent = 'Unlocking…'; window.postMessage({ aimeros: 'page', type: 'unlock', domain: un.dataset.unlock }, location.origin); }
     const cp = e.target.closest('[data-copyurl]');
     if (cp) Promise.resolve().then(() => navigator.clipboard.writeText(cp.dataset.copyurl)).then(() => toast('Link copied'), () => toast('Could not copy the link'));
   });

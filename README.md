@@ -59,3 +59,13 @@ Set `AIMEROS_HOST` to your Tailscale IP to reach it from your phone. `.env.examp
 Configure dictation and spoken replies in **Settings → Voice**, globally or for one space. Empty service URLs turn them off. The [voice setup guide](skill/voice-setup.md) covers local Whisper and VoxCPM services and the CLI. Microphone access requires HTTPS or localhost. On Tailscale, `tailscale serve` gives you HTTPS.
 
 Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone the Home Screen web app: see [notifications](docs/notifications.md), then **Settings → Notifications → Enable**.
+
+## Browser extension
+
+`extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then set the aimeros address on its options page. It adds:
+
+- **Send to aimeros** (right-click, or `Alt+Shift+S`): the selection, the page and, on Slack, the message's author and link go to a live agent conversation or start a new Claude or Codex one in a space, with your prompt on top.
+- **Read aloud** (`Alt+R`, or right-click): the selection in the aimeros voice. Press it again, or `Esc`, to stop. Works inside frames, the browser pane included.
+- **Unlock** for the browser pane: a site that refuses to be framed gets an "Unlock" button there; the extension then drops that domain's framing headers in aimeros's frames only.
+
+[extension/README.md](extension/README.md) has the details and the limits.

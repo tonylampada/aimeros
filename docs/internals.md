@@ -127,7 +127,7 @@ module.exports = (ctx) => {
 - `path` is an exact path, or a prefix ending in `/*`.
 - `body` is the parsed JSON body of a POST, `{}` when empty.
 - A thrown error with `status` becomes that status with `{error: message}`. Anything else is a 500.
-- **Guard.** Every non-GET request that carries an `Origin` header whose host is not the request's `Host` gets a 403. The loader applies it. The CLI sends no `Origin`.
+- **Guard.** `originAllowed(req)` (lib/routes.js): a non-GET request, or a websocket upgrade (`/live`, `/pty`), whose `Origin` is neither the request's `Host` nor a browser extension (`chrome-extension:`, `safari-web-extension:`, `moz-extension:`) gets a 403. `server.js` applies it to every request before any route, its own (`/api/send`, `/api/model`, `/api/upload`, `/api/say`, `/api/pin`) included; the loader applies it again. The CLI sends no `Origin`.
 - **`spaceFor({space, terminal})`.** `space` matches a space id, or a name exactly, or a name with its leading emoji dropped, case-insensitive. Otherwise `terminal` is resolved with `model.spaceOf`. Neither matching is a 404 with the message `not in a space: pass --space`.
 - **`act(kind, space, extra)`** broadcasts `{type: "act", act: {kind, space, by, ...extra}}`. Routes call it after a change an agent may have made, with `by` set to `body.terminal` or `"user"`.
 
@@ -142,7 +142,7 @@ module.exports = (ctx) => {
 | `POST /api/space/rename` | `{space, name}` | `{ok}` |
 | `POST /api/space/order` | `{ids}` | `{ok}` |
 | `POST /api/space/new` | `{name, folder}` | `{id, tab, terminal}` |
-| `POST /api/tab/new` | `{space, run}`; `run` is `"shell"`, `"claude"` or `"codex"` | `{tab, terminal}` |
+| `POST /api/tab/new` | `{space, run, prompt?}`; `run` is `"shell"`, `"claude"` or `"codex"`; a `prompt` starts the agent on it (`claude <prompt>`), a 400 with a shell | `{tab, terminal}` |
 | `POST /api/tab/rename` | `{space, tab, name}` | `{ok}` |
 | `POST /api/tab/order` | `{space, ids}` | `{ok}` |
 | `POST /api/tab/close` | `{space, tab}` | `{ok, space_closed}` |
@@ -575,4 +575,5 @@ A built-in pane kind, `git` (title Changes): git status plus git diff of the spa
 - **`POST /api/pane/navigate {space, pane, url}`** takes a `browser` or `url` pane (by id or title) and an address as typed: no scheme gets `https://`, or `http://` for localhost and IP addresses; anything but http(s) with a dotted host or localhost is a 400. It applies `pane.patch` with `{kind: 'url', url, title: host + path, frameable: null, reason: null}`, sends the act `pane.navigate {pane, title, url}`, and reruns `frame.check` in the background. CLI: `aimeros pane navigate <pane> <url>`.
 - **`pane.patch` may move a pane**: besides `frameable` and `reason` it takes `kind`, `url` and `title`. A framing verdict carries `url` on the op, and the store drops it when the pane is no longer at that address, so a slow check for the page you left cannot paint the new one.
 - **The address line of a url pane is an input** (`panes.js` drawAddr, `input[data-nav]`); `browser.js` listens on `#addr`: Enter navigates, Escape or leaving the field puts the address back. `drawView` refills a pane whose `url` changed (`n.dataset.url`), so the iframe or the refusal card follows.
+- **The browser extension** (`extension/`, its README has the protocol): its content script on this page answers a `postMessage` hello with the domains it unlocked and tells about frames the browser refused. `panes.js` frames an unlocked domain whatever `frameable` says; a refused one (by the server's check or by the browser) gets the card with `Unlock <domain>` (`data-unlock`, shape `card unlockable`) when the extension is there, `Open in a tab` otherwise.
 - **Recent addresses**: `GET /api/browser/recent?space=` → `{recent: [{url, title, at}]}`, newest first, 12 per space, kept in `$AIMEROS_STATE/browser-recent.json`. Only navigations are recorded, not `pane open <url>`.

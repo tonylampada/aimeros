@@ -147,7 +147,7 @@ test('a site that refuses framing gets the fallback card; one that allows it get
   ids.deny = (await t.api('/api/pane/open', { space: S0, target: `${siteUrl}/deny` })).id;
   await page.waitForSelector(`${node(ids.deny)}.card.on .bcard`);
   assert.equal(await page.locator(`${node(ids.deny)} iframe`).count(), 0);
-  assert.match(await page.locator(`${node(ids.deny)} .why`).textContent(), /blocks embedding/);
+  assert.match(await page.locator(`${node(ids.deny)} .why`).textContent(), /won't open here/);
   assert.equal(await page.locator(`${node(ids.deny)} .reason`).textContent(), 'x-frame-options: deny');
   const link = page.locator(`${node(ids.deny)} .acts a`);
   assert.equal(await link.getAttribute('href'), `${siteUrl}/deny`);

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>aimeros extension</title>
+<link rel="stylesheet" href="ui.css">
+<style>body { max-width: 560px; padding: 24px; margin: 0 auto; }</style>
+<body>
+<h1><img src="icons/icon-32.png" alt="">aimeros</h1>
+<label for="base">aimeros address</label>
+<form class="row" id="baseForm"><input id="base" placeholder="http://127.0.0.1:7330" autocomplete="off" spellcheck="false"><button class="primary" type="submit">Connect</button></form>
+<div class="status" id="status"></div>
+<p class="muted">The extension sends to this address only. If you limited its site access in the browser, Connect asks for this one.</p>
+
+<h2>Shortcuts</h2>
+<p class="muted">Send to aimeros: <kbd id="kSend">—</kbd> · Read aloud: <kbd id="kRead">—</kbd> (again, or <kbd>Esc</kbd>, stops). <a href="#" id="shortcuts">Change them</a></p>
+
+<h2>Unlocked sites</h2>
+<p class="muted">These open in the aimeros browser pane even when they refuse to be framed. A domain covers its subdomains. Sites with a login may look logged out there.</p>
+<ul class="domains" id="domains"></ul>
+<form class="row" id="addForm" style="margin-top:8px"><input id="domain" placeholder="example.com" autocomplete="off" spellcheck="false"><button type="submit">Unlock</button></form>
+<script src="lib/shared.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

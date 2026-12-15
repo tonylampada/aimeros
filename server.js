@@ -62,6 +62,7 @@ function broadcast(msg) { const s = JSON.stringify(msg); for (const c of clients
 const store = require('./lib/store').open(STATE);
 const herdr = require('./lib/herdr').create({ hc });
 const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says });
+const { originAllowed } = require('./lib/routes');
 const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, STATE, ROOT: __dirname });
 var reap = routes.ctx.tabs.reap;
 let stateTimer, stateRev = 0;
@@ -153,6 +154,8 @@ const body = (req) => new Promise((ok, no) => { const b = []; req.on('data', (d)
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  // Every write, the routes below included (/api/send types into a terminal), refuses a foreign site.
+  if (!originAllowed(req)) return json(res, 403, { error: 'foreign origin' });
   try {
     if (STATIC[url.pathname] && req.method === 'GET') {
       const [f, type] = STATIC[url.pathname];
@@ -262,6 +265,8 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, sock, head) => {
   const url = new URL(req.url, 'http://x');
+  // A websocket is not held back by CORS: a foreign site could otherwise attach to /pty and type.
+  if (!originAllowed({ method: 'UPGRADE', headers: req.headers })) { sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
   wss.handleUpgrade(req, sock, head, (ws) => (url.pathname === '/pty' ? ptySocket(ws, url) : liveSocket(ws)));
 });
 

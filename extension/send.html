@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Send to aimeros</title>
+<link rel="stylesheet" href="ui.css">
+<style>body { width: 440px; padding: 16px; } body.window { width: auto; }</style>
+<body>
+<h1><img src="icons/icon-32.png" alt="">Send to aimeros</h1>
+<div id="need" hidden><p>Set the aimeros address first.</p><button class="primary" id="setup">Open settings</button></div>
+<form id="form" hidden>
+  <div id="quoteBox"><div class="quote" id="quote"></div><div class="src" id="src"></div></div>
+  <label for="dest">To</label>
+  <select id="dest"></select>
+  <label for="prompt">Prompt</label>
+  <textarea id="prompt" placeholder="What should the agent do with this?"></textarea>
+  <div class="acts"><div class="status" id="status"></div><span class="muted"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span><button class="primary" id="send" type="submit">Send</button></div>
+</form>
+<script src="lib/shared.js"></script>
+<script src="send.js"></script>
+</body>
+</html>
