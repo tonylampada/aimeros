@@ -34,7 +34,7 @@ function view(t) {
     cwd: (t.foreground && t.foreground.cwd) || t.cwd, agent: agentKind(t),
     fg: t.foreground && (path.basename((t.foreground.argv || [])[0] || '') || t.foreground.name), title: t.title || null,
     state: t.state, status: (t.status && t.status.state) || null, status_ms: t.status_ms || null,
-    cols: t.cols, rows: t.rows, says: says.filter((s) => s.to === t.address).length,
+    cols: t.cols, rows: t.rows, says: unread(t.address),
   };
 }
 async function refresh() {
@@ -53,6 +53,13 @@ const SAY_FILE = path.join(STATE, 'say.jsonl');
 let says = [];
 try { says = fs.readFileSync(SAY_FILE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch {}
 function saveSays() { fs.writeFileSync(SAY_FILE, says.map((s) => JSON.stringify(s)).join('\n') + '\n'); }
+// The badge counts what the user has not seen: a say is seen once its conversation is open in a window.
+function unread(addr) { return says.filter((s) => s.to === addr && !s.seen).length; }
+function markSeen(addr) {
+  let n = 0;
+  for (const s of says) if (s.to === addr && !s.seen) { s.seen = true; n++; }
+  if (n) { saveSays(); refreshSoon(); }
+}
 
 // ---- websockets: one for list/chat pushes, one per pty ----
 const clients = new Set();
@@ -239,6 +246,7 @@ const server = http.createServer(async (req, res) => {
       const { to, text } = JSON.parse(await body(req));
       if (!to || !text) return json(res, 400, { error: 'need to and text' });
       const s = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), to, text, ts: new Date().toISOString(), pinned: false };
+      if ([...clients].some((c) => c.watch === to)) s.seen = true;
       says.push(s);
       saveSays();
       broadcast({ type: 'say', say: s });
@@ -278,7 +286,7 @@ function liveSocket(ws) {
   ws.on('message', (m) => {
     try {
       const msg = JSON.parse(m);
-      if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; }
+      if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) markSeen(ws.watch); }
     } catch {}
   });
   ws.on('close', () => clients.delete(ws));

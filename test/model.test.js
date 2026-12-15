@@ -73,7 +73,7 @@ test('the title fallback order', () => {
 test('a conversation carries agent, status, says and cwd; a space carries aimeros\'s own state', () => {
   const ts = [term('t1', { labels: inSpace('spA', 'tb1'), status: { app: 'claude-code', state: 'blocked' }, status_ms: 7, foreground: { name: 'claude', argv: ['/usr/bin/claude'], cwd: '/w/a' } }), term('t2', { labels: inSpace('spA', 'tb2') })];
   const state = { theme: 'nord', spaces: { spA: { theme: 'dracula', panes: [{ id: 'p1' }], active: 'p1' } } };
-  const s = build({ doc, terminals: ts, state, says: [{ to: 't1' }, { to: 't1' }, { to: 't2' }] });
+  const s = build({ doc, terminals: ts, state, says: [{ to: 't1' }, { to: 't1' }, { to: 't1', seen: true }, { to: 't2' }] });
   assert.equal(s.theme, 'nord');
   assert.deepEqual(s.spaces[0].convs[0], {
     address: 't1', tab: 'tb1', parent: null, depth: 0, title: 'Claude Code', agent: 'claude-code',
