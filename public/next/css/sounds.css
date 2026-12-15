@@ -1,0 +1,14 @@
+/* Settings → Sounds (features/sound-settings.js). Scoped to .am-sounds so the section can move. */
+.am-sounds { display: grid; gap: 10px; font-size: 13px; color: var(--fg-2); }
+.am-sounds p { margin: 0; }
+.am-sounds h4 { margin: 6px 0 0; font-size: 13px; color: var(--fg); }
+.am-sounds .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--fg); font-weight: 600; }
+.am-sounds input[type=checkbox] { accent-color: var(--acc); width: 18px; height: 18px; }
+.am-sounds .vol { display: grid; gap: 4px; }
+.am-sounds input[type=range] { width: 100%; accent-color: var(--acc); }
+.am-sounds .evs { display: grid; gap: 8px; }
+.am-sounds .ev { display: grid; grid-template-columns: 1fr 9em 40px; align-items: center; gap: 8px; }
+.am-sounds :is(select, button) { min-width: 0; height: 36px; border: 1px solid var(--line-2); border-radius: 10px; padding: 0 10px; color: var(--fg); background: var(--bg); font: 14px var(--sans); cursor: pointer; }
+.am-sounds button:disabled { opacity: .6; cursor: default; }
+.am-sounds .pv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.am-sounds .pv button { font-weight: 600; }

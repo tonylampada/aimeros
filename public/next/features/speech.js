@@ -32,6 +32,11 @@ function audio() {
   return ctx;
 }
 
+// The one AudioContext of the page, shared with notification sounds (sounds.js): iOS starts only one from a tap.
+export function audioContext() {
+  return window.AudioContext || window.webkitAudioContext ? audio() : null;
+}
+
 export function primeAudio() {
   if (paused || !(window.AudioContext || window.webkitAudioContext)) return;
   const c = audio();
