@@ -2,7 +2,7 @@
 
 ## Combinadas, ainda não feitas
 
-- [ ] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver com o aimeros visível. A base (push, presença dos sons, mudo por space) já existe.
+- [x] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver com o aimeros visível. A base (push, presença dos sons, mudo por space) já existe.
 - [ ] **Extensão no Safari** (iPad e iPhone): precisa de um Mac com Xcode.
 - [ ] **Login dentro do painel browser**: sites como o Slack abrem deslogados no iframe (cookies de terceiros).
 
