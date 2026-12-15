@@ -30,7 +30,9 @@ export function mount(AM) {
     { id: 'sounds', label: 'Sounds', icon: 'volume', scoped: true,
       over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
       mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
-    // Extension: add its section here once extension/ lands (connected or not, and its unlocked domains).
+    // Device-wide too: what the browser extension's content script says about itself on this page.
+    { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext.seen, ext.version, ext.unlocked],
+      mount: extension },
   ];
 
   // ---------- the theme: a compact dropdown that previews on the whole window as the pointer or arrows move ----------
@@ -85,6 +87,22 @@ export function mount(AM) {
       if (k) { e.preventDefault(); set(at + k); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); commit(opts[at].dataset.theme); } else if (e.key === 'Tab') hide();
     };
     picker = { shown, hide, el: box.querySelector('.tpick') };
+  }
+
+  // ---------- the browser extension (extension/README.md): it answers a hello with its version and unlocked domains ----------
+  const ext = { seen: false, version: '', unlocked: [] };
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== window || !m || m.aimeros !== 'ext' || m.type !== 'state') return;
+    Object.assign(ext, { seen: true, version: String(m.version || ''), unlocked: Array.isArray(m.unlocked) ? m.unlocked.map(String) : [] });
+    draw();
+  });
+  function extension(box) {
+    window.postMessage({ aimeros: 'page', type: 'hello' }, location.origin);
+    const list = ext.unlocked.length ? ext.unlocked.map((d) => row(esc(d), '')).join('') : row('None yet', '', { sub: note('A site that refuses to be framed offers "Unlock" in its pane.') });
+    box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${ext.seen ? `Connected${ext.version ? ` · v${esc(ext.version)}` : ''}` : 'Not detected'}</span>`,
+      { sub: note(ext.seen ? 'The aimeros extension is running in this browser.' : 'Install it from the extension/ folder of the aimeros repo (see its README), then reload this page.') }))}
+      ${ext.seen ? group(list, { title: 'Unlocked domains' }) : ''}</div>`;
   }
 
   // ---------- drawing ----------

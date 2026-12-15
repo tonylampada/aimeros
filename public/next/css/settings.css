@@ -83,6 +83,10 @@
 .am-sounds .pv { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 10px 14px; }
 .am-sounds .pv .btn { padding: 0 6px; }
 
+/* ---------- extension ---------- */
+#settings .estat { font-size: 13px; color: var(--fg-3); }
+#settings .estat.on { color: var(--ok); font-weight: 600; }
+
 /* ---------- phone: a list that pushes into a section ---------- */
 @media (max-width: 639px) {
   #settings .shead { flex-wrap: wrap; padding: 6px 8px 8px 14px; row-gap: 6px; }

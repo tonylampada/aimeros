@@ -20,7 +20,7 @@ test('a full screen with a section nav; ×, Esc and back each close it', async (
   await page.click('#settings-btn');
   const r = await page.evaluate(() => { const b = document.querySelector('#settings').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
   assert.deepEqual(r, [0, 0, 1440, 900], 'it covers the window');
-  assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds']);
+  assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds', 'Extension']);
   assert.equal(await page.getAttribute('#settings .snav [data-section].on', 'data-section'), 'appearance');
   await page.waitForSelector('#settings .tbtn');
   await page.click('#settings [data-section="sounds"]');
@@ -68,6 +68,21 @@ test('the scope switch: All spaces or the current space; Notifications has none'
   await page.click('#settings [data-section="appearance"]');
   await page.click('#settings [data-unset="theme"]');
   await page.waitForFunction((id) => window.AM.state.spaces.find((s) => s.id === id).theme === null, t.spaces[0].id);
+  await page.keyboard.press('Escape');
+  await gone();
+});
+
+test('Extension: not detected, then connected with its unlocked domains once the content script answers', async () => {
+  await page.click('#settings-btn');
+  await page.click('#settings [data-section="extension"]');
+  await page.waitForSelector('#extension .estat');
+  assert.match(await page.textContent('#extension .estat'), /Not detected/);
+  assert.ok(await page.locator('#settings .sscope').isHidden(), 'device-wide');
+  // what extension/content.js posts on this page
+  await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'state', version: '0.1.0', unlocked: ['example.com', 'docs.example.org'] }, location.origin));
+  await page.waitForSelector('#extension .estat.on');
+  assert.match(await page.textContent('#extension .estat'), /Connected · v0\.1\.0/);
+  assert.deepEqual(await page.locator('#extension .sgroup').nth(1).locator('.sn').allTextContents(), ['example.com', 'docs.example.org']);
   await page.keyboard.press('Escape');
   await gone();
 });
