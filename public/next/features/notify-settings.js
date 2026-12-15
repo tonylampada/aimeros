@@ -34,10 +34,11 @@ const subscription = async () => {
 };
 
 // The global switch for pushes from spaces (GET /api/settings → push, and the live `settings` message). Default on.
-let pushGlobal = { on: true };
+const PUSH_DEFAULTS = { on: true, blocked: true, long: true, schedule: true, longMin: 2 };
+let pushGlobal = { ...PUSH_DEFAULTS };
 export const globalPush = () => pushGlobal;
 export function trackPush(AM) {
-  const update = (settings) => { if (settings) pushGlobal = { on: true, ...settings.push }; };
+  const update = (settings) => { if (settings) pushGlobal = { ...PUSH_DEFAULTS, ...settings.push }; };
   AM.get('/api/settings').then(update).catch(() => {});
   AM.on('live', (m) => { if (m.type === 'settings') update(m.settings); });
 }
@@ -59,14 +60,25 @@ function mountSpacePush(AM, box, space) {
 export function mountNotifySettings(AM, box, space) {
   if (space) return mountSpacePush(AM, box, space);
   const why = unsupported();
+  // The automatic pushes (lib/autopush.js): only when no aimeros page is visible.
+  const tog = (name, on) => `<input type="checkbox" class="tog" name="${name}"${on ? ' checked' : ''}>`;
+  const MINUTES = [1, 2, 3, 5, 10, 15, 30, 60];
+  const autoRows = () => group([
+    row('When an agent is waiting for you', tog('auto-blocked', pushGlobal.blocked), { sub: note('A permission or a question still open after 20 seconds.') }),
+    row('When a long task finishes', tog('auto-long', pushGlobal.long), { sub: note('With the start of the reply.') }),
+    row('A long task is', `<select name="longMin"${pushGlobal.long ? '' : ' disabled'}>${[...new Set([...MINUTES, pushGlobal.longMin])].sort((a, b) => a - b)
+      .map((m) => `<option value="${m}"${m === pushGlobal.longMin ? ' selected' : ''}>${m} min or more</option>`).join('')}</select>`),
+    row('When a schedule fails', tog('auto-schedule', pushGlobal.schedule), { sub: note('Unless the schedule says <code>notify: never</code>.') }),
+  ].join(''), { title: 'Automatic' }) + '<p class="sintro">Sent only when no aimeros window is in front of you, and never for a reply to what you just asked.</p>';
   const render = (status, sub) => {
     if (!box.isConnected) return;
     const acts = why ? '' : sub
       ? '<button type="button" class="btn" data-push="test">Send a test</button><button type="button" class="btn" data-push="off">Disable</button>'
       : '<button type="button" class="btn pri" data-push="on">Enable</button>';
-    box.innerHTML = `<p class="sintro">Agents can tell you about a long task done, a blocker or a failure while you are away. A tap opens that conversation.</p>
+    box.innerHTML = `<p class="sintro">While you are away, aimeros tells you when an agent waits for you, a long task finishes or a schedule fails, and agents can push on their own. A tap opens that conversation.</p>
       <div class="sgroup"><div class="srow"><div class="sl"><span class="sn">Push notifications</span><small class="st">${AM.ui.esc(status)}</small></div><div class="sc">${acts}</div></div></div>
-      ${group(row('From every space', `<input type="checkbox" class="tog" name="gpush"${pushGlobal.on ? ' checked' : ''}>`, { sub: note('A space can mute itself, or stay on, in its own scope.') }))}`;
+      ${group(row('From every space', `<input type="checkbox" class="tog" name="gpush"${pushGlobal.on ? ' checked' : ''}>`, { sub: note('A space can mute itself, or stay on, in its own scope.') }))}
+      ${autoRows()}`;
   };
 
   async function refresh() {
@@ -113,8 +125,16 @@ export function mountNotifySettings(AM, box, space) {
     AM.ui.toast(r.sent ? 'Sent' : r.removed ? 'This subscription expired: enable again' : 'The push service refused it');
   }
 
+  const AUTO = { 'auto-blocked': 'blocked', 'auto-long': 'long', 'auto-schedule': 'schedule' };
   box.onchange = (e) => {
-    if (e.target.name !== 'gpush') return;
+    const n = e.target.name;
+    if (AUTO[n] || n === 'longMin') {
+      const key = AUTO[n] || n;
+      const value = n === 'longMin' ? Number(e.target.value) : e.target.checked;
+      if (n === 'auto-long') box.querySelector('select[name=longMin]').disabled = !value;
+      return save(AM, '/api/settings', { push: { [key]: value } }).then(() => AM.ui.toast('Saved')).catch((err) => AM.ui.toast(err.message));
+    }
+    if (n !== 'gpush') return;
     save(AM, '/api/settings', { push: { on: e.target.checked } })
       .then(() => AM.ui.toast(e.target.checked ? 'Notifications on for every space' : 'Notifications muted for every space'))
       .catch((err) => AM.ui.toast(err.message));

@@ -18,7 +18,7 @@ Read [schedules.md](../skill/schedules.md). A schedule is `.aimeros/schedules/<n
 
 Use `aimeros say "The export finished in 24 seconds."` for a result, blocker or decision. The user can pin this highlighted message. It goes to your terminal unless you pass `--to <terminal>`.
 
-Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's phone while they are away: a long task done, a blocker, a failure. Never for a reply to what they just asked. A tap opens your conversation. Read [notify.md](../skill/notify.md).
+Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's phone while they are away. aimeros already pushes on its own for a blocked conversation, a long turn ending and a failed schedule: do not duplicate those. Never for a reply to what they just asked. A tap opens your conversation. Read [notify.md](../skill/notify.md).
 
 ## Running the CLI
 

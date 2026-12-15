@@ -125,7 +125,7 @@ module.exports = (ctx) => {
 };
 ```
 
-`ctx` holds: `route(method, path, handler)`, `hc`, `store`, `herdr`, `model` (`model.state()`, `model.spaceOf(address)`), `spaceFor({space, terminal})`, `terminals()` (the raw `terminal.list` array), `broadcast(msg)`, `act(kind, space, extra)`, `refresh()` (re-list terminals now), `STATE` (the state dir), `ROOT` (the repo root).
+`ctx` holds: `route(method, path, handler)`, `hc`, `store`, `herdr`, `model` (`model.state()`, `model.spaceOf(address)`), `spaceFor({space, terminal})`, `terminals()` (the raw `terminal.list` array), `broadcast(msg)`, `act(kind, space, extra)`, `refresh()` (re-list terminals now), `presence` (lib/presence.js: `looking()`, `list()`), `STATE` (the state dir), `ROOT` (the repo root). Routes add their own: `ctx.notify(body)` (notify.js, the body of `POST /api/notify`), `ctx.runner` (schedules.js), `ctx.autopush` (push-auto.js).
 
 - `path` is an exact path, or a prefix ending in `/*`.
 - `body` is the parsed JSON body of a POST, `{}` when empty.
@@ -173,7 +173,7 @@ module.exports = (ctx) => {
 
 ## The live socket
 
-`/live` is today's WebSocket. It keeps sending `terminals`, `chat`, `items`, `meta` and `say`, and keeps taking `{type: "watch", t}`. It gains:
+`/live` is today's WebSocket. It keeps sending `terminals`, `chat`, `items`, `meta` and `say`, and keeps taking `{type: "watch", t}`. It also takes `{type: "presence", visible, focus, conv}` from each page (docs/notifications.md, "Automatic pushes"). It gains:
 
 | Message | When |
 |---|---|

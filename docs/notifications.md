@@ -1,6 +1,6 @@
 # Push notifications
 
-Agents can send a push notification with `aimeros notify "text"`. A tap opens the agent's conversation.
+aimeros pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no aimeros window is in front of you. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
 
 ## Turn it on
 
@@ -10,6 +10,8 @@ Agents can send a push notification with `aimeros notify "text"`. A tap opens th
 4. **Send a test.** The button sends a notification to this device only. From a terminal, `aimeros notify "hello"` sends to every device.
 
 **Per space.** In a space's scope, Settings → Notifications shows only one switch: whether that space may push. It inherits the "From every space" switch of All spaces (default on) until the user sets it. The device list is global and shows only in All spaces.
+
+**Automatic.** In All spaces, Settings → Notifications has a switch for each automatic push and the length of a long task (see "Automatic pushes"). All on by default; with all three off only `aimeros notify` pushes.
 
 Disable removes this device. A device whose push service answers 404 or 410 (the user revoked permission, removed the app) is dropped on the next send.
 
@@ -26,9 +28,30 @@ Disable removes this device. A device whose push service answers 404 or 410 (the
 | `POST /api/push/subscribe` | `{subscription, device, label?}`: `subscription` is `PushSubscription.toJSON()`, `device` an id the page keeps | `{devices}` |
 | `POST /api/push/unsubscribe` | `{endpoint}` | `{removed, devices}` |
 | `POST /api/notify` | `{body, title?, terminal?, space?, url?, endpoint?}` | `{sent, failed, removed, devices, title, url}`, plus `muted: true` when the space is muted |
-| `PATCH /api/settings` | `{push: {on}}` | the global settings; `on` is the default for every space |
-| `PATCH /api/space/push` | `{space, push: {on} \| null}`; `{on: null}` or `null` inherits | `{space, push}` |
+| `PATCH /api/settings` | `{push: {on?, blocked?, long?, schedule?, longMin?}}` | the global settings; `on` is the default for every space |
+| `GET /api/presence` | | `{looking, pages: [{visible, focus, conv, at}]}` |
+| `PATCH /api/space/push` | `{space, push: {on} \| null}`; `{on: null}` or `null` inherits; a space overrides only `on` | `{space, push}` |
 
 `/api/notify` sends to every device, or only to `endpoint`. The tap opens `url`, else `/#/s/<space>/<terminal>`: `space` names a space (404 when unknown), else the terminal's own space is used. The writes refuse a foreign `Origin` like every route.
 
 A muted space (its `push.on` is false, or it inherits a false global one) sends nothing and answers `{sent: 0, muted: true}`; `aimeros notify` says so on stderr. A notify with no space, and the Settings test (`endpoint`), are never muted. `lib/push.js` holds the switch: `push.of(settings, space).on`. The global value is `settings.push` (GET /api/settings returns the effective `push` for `?space=`/`?terminal=`); a space's override is the store op `space.push` (`spaces[].push` in the state).
+
+Every push carries a `tag`: its conversation, else its space. A new push with the same tag replaces the one still showing (`renotify`), so a conversation has one notification at a time.
+
+## Automatic pushes
+
+The principle: push only what matters, and only when nobody is looking. A reply to what the user just asked never pushes.
+
+**Presence.** Each open page (`public/next/features/presence.js`) sends `{type: "presence", visible, focus, conv}` on `/live`: on `visibilitychange`, focus, blur, a conversation change, a reconnect, and every 25 s. `lib/presence.js` drops a page when its socket closes or after 75 s without a word. **Someone is looking** when any page is visible: the phone with aimeros in front, a desktop tab in front. Then no automatic push goes out; the in-app sounds cover that case.
+
+**Triggers.** `lib/autopush.js`, a pure rule engine, reads the terminal list every second (`lib/routes/push-auto.js`) and the runner's `notify` event:
+
+| Trigger | Switch | When | Body |
+|---|---|---|---|
+| Waiting for you | `push.blocked` | a conversation turns `blocked` and is still blocked 20 s later | `Waiting for you` |
+| A long task ended | `push.long` | `working` → `done`/`idle`, the turn having lasted `push.longMin` minutes (default 2) or more, counted from its first `working`; a stop at `blocked` stays inside the turn | the start of the agent's last reply (160 chars), else `finished` |
+| A schedule failed | `push.schedule` | a run ends `fail` or `timeout`, unless its schedule says `notify: never` | `<name> failed: <summary>` |
+
+The title is the space and conversation name. All three honor the space mute (`push.of(settings, space).on`) and presence, and go through `ctx.notify` (the same path as `POST /api/notify`). `aimeros notify` is not filtered by presence: the agent decided; the mute still applies.
+
+Settings: `aimeros settings set --global push.long false push.longMin 5` (`push.blocked`, `push.long`, `push.schedule`, `push.longMin` are global only).

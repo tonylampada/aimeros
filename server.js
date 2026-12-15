@@ -70,7 +70,8 @@ const store = require('./lib/store').open(STATE);
 const herdr = require('./lib/herdr').create({ hc });
 const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says });
 const { originAllowed } = require('./lib/routes');
-const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, STATE, ROOT: __dirname });
+const presence = require('./lib/presence').create();
+const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, presence, STATE, ROOT: __dirname });
 var reap = routes.ctx.tabs.reap;
 let stateTimer, stateRev = 0;
 function stateSoon() {
@@ -287,9 +288,10 @@ function liveSocket(ws) {
     try {
       const msg = JSON.parse(m);
       if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) markSeen(ws.watch); }
+      else if (msg.type === 'presence') presence.update(ws, msg);
     } catch {}
   });
-  ws.on('close', () => clients.delete(ws));
+  ws.on('close', () => { clients.delete(ws); presence.drop(ws); });
 }
 
 // Terminal mode: `hc attach` in a pty, bridged to xterm.js.
