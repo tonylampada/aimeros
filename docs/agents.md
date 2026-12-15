@@ -18,6 +18,8 @@ Read [schedules.md](../skill/schedules.md). A schedule is `.aimeros/schedules/<n
 
 Use `aimeros say "The export finished in 24 seconds."` for a result, blocker or decision. The user can pin this highlighted message. It goes to your terminal unless you pass `--to <terminal>`.
 
+Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's phone while they are away: a long task done, a blocker, a failure. Never for a reply to what they just asked. A tap opens your conversation. Read [notify.md](../skill/notify.md).
+
 ## Running the CLI
 
 `AIMEROS_URL` defaults to http://127.0.0.1:7330. Add `--json` to pane and space commands for structured output. Empty lists produce a note on stderr. Exit 1 indicates a failed request or test, exit 2 a usage error.

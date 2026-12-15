@@ -12,6 +12,7 @@ The user watches your terminal in a space with conversations and shared panes. R
 - **Show a file, page or live status** with `aimeros pane open <path-or-url>`. Read [panes.md](panes.md) for placement, switching and closing.
 - **Run something on a schedule** (a script or a Claude prompt, daily, on weekdays, every 2 h): write a file in the space's `.aimeros/schedules/`. Read [schedules.md](schedules.md).
 - **Highlight a decision, result or blocker** with `aimeros say "…"`. Keep it to one or two sentences.
+- **Reach the user while they are away** (a long task done, a blocker, a failure) with `aimeros notify "…"`: a push to their phone. Sparingly, and never for a reply to what they just asked. Read [notify.md](notify.md).
 
 A message can end with `<pane-ref pane="…" src="…" at="…" kind="…" line="…">snippet</pane-ref>` lines. Each is something the user pointed at in a pane: `src` is the file or URL, `at` the headings above it, `line` or `page` where it applies, and the text is what it says. Treat it as "this, here" and open `src` if you need more.
 

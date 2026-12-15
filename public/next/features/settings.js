@@ -1,16 +1,19 @@
 import { mountVoiceSettings } from './voice-settings.js';
 import { voiceFor } from './voice.js';
+import { mountNotifySettings, registerPush } from './notify-settings.js';
 export function mount(AM) {
   const { esc, icon, themes, themeVars } = AM.ui;
   let el = null, scope = 'global', section = 'theme', signature;
 
   const open = () => !!(el && el.isConnected);
+  registerPush();
   const card = (k, name, on) => `<button class="th${on ? ' on' : ''}" data-theme="${esc(k)}" style="${themeVars(k || AM.state.theme)}"><span class="pv"><i></i><i></i><i></i></span><span class="tn">${esc(name)}</span>${icon('check', 'ck')}</button>`;
 
   function draw() {
     if (!open()) return;
     const sp = AM.space();
     if (!sp) scope = 'global'; // a terminal in no space has only the global theme to change
+    if (section === 'notify' && el.querySelector('#notify')) return; // device-wide; it redraws itself
     const space = scope === 'space' ? sp : null;
     if (section === 'voice') {
       const next = JSON.stringify([scope, sp?.id, sp?.name, space?.voice, voiceFor(space)]);
@@ -21,10 +24,11 @@ export function mount(AM) {
     const cur = scope === 'global' ? (themes[AM.state.theme] ? AM.state.theme : 'aimeros') : sp.theme;
     const mb = el.querySelector('.mb'), top = mb ? mb.scrollTop : 0;
     el.innerHTML = `<div class="grab"></div><div class="mh"><span class="grow">Settings</span><button class="ib sm" data-dismiss aria-label="Close">${icon('x')}</button></div>
-      <div class="mb"><div class="seg"><button data-section="theme" class="${section === 'theme' ? 'on' : ''}">Theme</button><button data-section="voice" class="${section === 'voice' ? 'on' : ''}">Voice</button></div>
-      <div class="seg"><button data-scope="global" class="${scope === 'global' ? 'on' : ''}">Global</button>${sp ? `<button data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : ''}</div>
-      ${section === 'voice' ? '<form id="voice"></form>' : `<div class="themes">${scope === 'space' ? card('', 'Same as global', !themes[cur]) : ''}${Object.keys(themes).map((k) => card(k, themes[k].name, cur === k)).join('')}</div>`}</div>`;
+      <div class="mb"><div class="seg"><button data-section="theme" class="${section === 'theme' ? 'on' : ''}">Theme</button><button data-section="voice" class="${section === 'voice' ? 'on' : ''}">Voice</button><button data-section="notify" class="${section === 'notify' ? 'on' : ''}">Notifications</button></div>
+      ${section === 'notify' ? '<div id="notify"></div>' : `<div class="seg"><button data-scope="global" class="${scope === 'global' ? 'on' : ''}">Global</button>${sp ? `<button data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : ''}</div>
+      ${section === 'voice' ? '<form id="voice"></form>' : `<div class="themes">${scope === 'space' ? card('', 'Same as global', !themes[cur]) : ''}${Object.keys(themes).map((k) => card(k, themes[k].name, cur === k)).join('')}</div>`}`}</div>`;
     if (section === 'voice') mountVoiceSettings(AM, el.querySelector('#voice'), space);
+    if (section === 'notify') mountNotifySettings(AM, el.querySelector('#notify'));
     el.querySelector('.mb').scrollTop = top;
   }
 

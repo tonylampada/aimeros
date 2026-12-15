@@ -57,3 +57,5 @@ AIMEROS_PORT=7330
 Set `AIMEROS_HOST` to your Tailscale IP to reach it from your phone. `.env.example` lists the other variables.
 
 Configure dictation and spoken replies in **Settings → Voice**, globally or for one space. Empty service URLs turn them off. The [voice setup guide](skill/voice-setup.md) covers local Whisper and VoxCPM services and the CLI. Microphone access requires HTTPS or localhost. On Tailscale, `tailscale serve` gives you HTTPS.
+
+Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone the Home Screen web app: see [notifications](docs/notifications.md), then **Settings → Notifications → Enable**.
