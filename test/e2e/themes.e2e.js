@@ -1,7 +1,7 @@
-// The settings sheet and the theme table, in a real browser on a scratch core.
+// Settings → Appearance and the theme table, in a real browser on a scratch core.
 const test = require('node:test');
 const assert = require('node:assert');
-const { open, PHONE } = require('./harness');
+const { open } = require('./harness');
 
 let t, page;
 test.before(async () => {
@@ -17,29 +17,36 @@ const bgIs = (sel, want) => page.waitForFunction(([s, w]) => getComputedStyle(do
 const reload = async () => { await page.reload(); await page.waitForSelector('body[data-ready="1"]'); };
 const settings = async (scope) => {
   if (!(await page.locator('#settings').count())) await page.click('#settings-btn');
+  await page.click('#settings [data-section="appearance"]');
   await page.click(`#settings [data-scope="${scope}"]`);
 };
+const pick = async (key) => {
+  await page.click('#settings .tbtn');
+  await page.click(`#settings .topt[data-theme="${key}"]`);
+};
 
-test('settings: Dracula globally recolours the window behind the sheet', async () => {
+test('settings: Dracula globally recolours the window behind the screen', async () => {
   await settings('global');
-  const names = await page.locator('#settings .th .tn').allTextContents();
+  await page.click('#settings .tbtn');
+  const names = await page.locator('#settings .topt span').allTextContents();
   assert.ok(names.length >= 16, `${names.length} themes`);
   for (const n of ['Catppuccin Latte', 'Rosé Pine', 'Everforest Dark', 'Ayu Dark', 'GitHub Dark']) assert.ok(names.includes(n), n);
-  assert.ok(!names.includes('Same as global'), 'global scope has no "Same as global"');
-  await page.click('#settings .th[data-theme="dracula"]');
+  assert.ok(!names.some((n) => n.startsWith('Same as global')), 'global scope has no "Same as global"');
+  // each swatch previews its own theme
+  assert.equal(await bg('#settings .topt[data-theme="nord"] .sw'), NORD);
+  await page.click('#settings .topt[data-theme="dracula"]');
   await bgIs(':root', DRACULA);
-  assert.equal(await page.locator('#settings').count(), 1, 'the sheet stays open');
-  await page.waitForSelector('#settings .th.on[data-theme="dracula"]');
+  assert.equal(await page.locator('#settings').count(), 1, 'settings stays open');
+  await page.waitForFunction(() => window.AM.state.theme === 'dracula');
+  assert.match(await page.textContent('#settings .tbtn'), /Dracula/);
   // every row without a theme of its own follows
-  assert.equal(await bg(row(0)), DRACULA);
+  await bgIs(row(0), DRACULA);
   assert.equal(await bg(row(1)), DRACULA);
-  // each card previews itself
-  assert.equal(await bg('#settings .th[data-theme="nord"]'), NORD);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#settings').count(), 0);
+  await page.waitForSelector('#settings', { state: 'detached' });
 });
 
-test('a space theme: its row takes it, the window takes it once selected, "Same as global" returns it', async () => {
+test('a space theme: its row takes it, the window takes it once selected, "Use global" returns it', async () => {
   await t.api('/api/space/theme', { space: t.spaces[1].id, theme: 'nord' });
   await bgIs(row(1), NORD);
   assert.equal(await bg(':root'), DRACULA);
@@ -49,17 +56,20 @@ test('a space theme: its row takes it, the window takes it once selected, "Same 
 
   await settings('space');
   assert.equal(await page.locator('#settings [data-scope="space"]').textContent(), '⌨️ Review');
-  assert.equal(await page.locator('#settings .th .tn').first().textContent(), 'Same as global');
-  await page.waitForSelector('#settings .th.on[data-theme="nord"]');
-  await page.click('#settings .th[data-theme=""]');
+  assert.match(await page.textContent('#settings .srow .src'), /This space/);
+  assert.match(await page.textContent('#settings .tbtn'), /Nord/);
+  await page.click('#settings [data-unset="theme"]');
   await bgIs(':root', DRACULA);
   await bgIs(row(1), DRACULA);
   assert.equal((await t.get('/api/state')).spaces[1].theme, null);
-  await page.waitForSelector('#settings .th.on[data-theme=""]');
-  // and back to Nord, this time from the sheet
-  await page.click('#settings .th[data-theme="nord"]');
+  await page.waitForFunction(() => /Inherits All spaces/.test(document.querySelector('#settings .srow .src').textContent));
+  assert.match(await page.textContent('#settings .tbtn'), /Same as global · Dracula/);
+  // and back to Nord, this time from the dropdown
+  await pick('nord');
   await bgIs(':root', NORD);
+  await page.waitForFunction((id) => window.AM.state.spaces.find((s) => s.id === id).theme === 'nord', t.spaces[1].id);
   await page.keyboard.press('Escape');
+  await page.waitForSelector('#settings', { state: 'detached' });
 });
 
 test('both themes survive a reload', async () => {
@@ -71,22 +81,6 @@ test('both themes survive a reload', async () => {
   await bgIs(':root', DRACULA);
   const st = await t.get('/api/state');
   assert.deepEqual([st.theme, st.spaces[0].theme, st.spaces[1].theme], ['dracula', null, 'nord']);
-});
-
-test('on the phone the sheet rises from the bottom', async () => {
-  const phone = await t.newPage({ viewport: PHONE });
-  try {
-    await phone.click('#hamb');
-    await phone.click('#settings-btn');
-    await phone.waitForSelector('#settings');
-    await phone.waitForFunction(() => document.querySelector('#settings').getAnimations().every((a) => a.playState === 'finished'));
-    const r = await phone.evaluate(() => { const b = document.querySelector('#settings').getBoundingClientRect(); return { left: b.left, width: b.width, bottom: b.bottom, top: b.top }; });
-    assert.equal(r.left, 0);
-    assert.equal(r.width, PHONE.width);
-    assert.equal(Math.round(r.bottom), PHONE.height);
-    assert.ok(r.top > PHONE.height * 0.3, 'the window stays in view above it');
-    assert.ok(!(await phone.evaluate(() => document.body.classList.contains('drawer'))), 'the drawer closed');
-  } finally { await phone.context().close(); }
 });
 
 // The table itself, read from the page: themes.js is an ES module the server serves, not one node can require.

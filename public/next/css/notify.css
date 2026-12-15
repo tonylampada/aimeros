@@ -1,9 +1,0 @@
-/* Notifications: one section, drawn by mountNotifySettings into whatever container it is given. */
-#notify { display: grid; gap: 10px; font-size: 13px; color: var(--fg-2); }
-#notify h3 { margin: 6px 0 0; font-size: 15px; color: var(--fg); }
-#notify p { margin: 0; line-height: 1.45; }
-#notify .st { color: var(--fg); }
-#notify .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-#notify button { height: 40px; border: 1px solid var(--line-2); border-radius: 10px; padding: 0 10px; color: var(--fg); background: var(--bg); font: 600 14px var(--sans); cursor: pointer; }
-#notify button.pri { color: var(--acc-ink); background: var(--acc); grid-column: 1 / -1; }
-#notify button:disabled { opacity: .6; }

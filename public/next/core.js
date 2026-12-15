@@ -48,6 +48,10 @@ const ICONS = {
   hide: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14 4.5v15M17 10l-1.5 2 1.5 2"/>',
   max: '<path d="M14 4.5h5.5V10M19.5 4.5l-6 6M10 19.5H4.5V14M4.5 19.5l6-6"/>',
   restore: '<path d="M19.5 10H14V4.5M14 10l6-6M4.5 14H10v5.5M10 14l-6 6"/>',
+  palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7c0-4.2-3.8-7.3-8.5-7.3z"/><circle cx="7.5" cy="11" r="1.2" class="f"/><circle cx="10" cy="7.3" r="1.2" class="f"/><circle cx="14.5" cy="7.3" r="1.2" class="f"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/>',
+  volume: '<path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  puzzle: '<path d="M9.5 4.5a2 2 0 0 1 4 0V6h4v4h-1.5a2 2 0 0 0 0 4H17.5v4.5h-12V14H7a2 2 0 0 0 0-4H5.5V6h4z"/>',
 };
 const icon = (n, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}">${ICONS[n] || ''}</svg>`;
 // Full Draw (public/logo/full-draw/mark.svg). It keeps its own gold in every theme, through --brand.

@@ -1,23 +1,41 @@
+// Settings → Voice: dictation and read-aloud, global or one space's override over them.
 import { voiceFor, spaceQuery, speech, request } from './voice.js';
+import { row, group, source, note } from './settings-kit.js';
+
+// The leaves a space can override, as paths into the voice object.
+const LEAVES = ['stt.url', 'stt.language', 'tts.url', 'tts.voice', 'tts.params.cfg_value', 'tts.params.inference_timesteps'];
+const getAt = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+function without(o, path) {
+  const copy = JSON.parse(JSON.stringify(o || {}));
+  const keys = path.split('.'), last = keys.pop();
+  const stack = [copy];
+  for (const k of keys) { const next = stack[stack.length - 1][k]; if (!next) return copy; stack.push(next); }
+  delete stack[stack.length - 1][last];
+  // drop the sections the delete emptied
+  for (let i = keys.length - 1; i >= 0; i--) if (!Object.keys(stack[i + 1]).length) delete stack[i][keys[i]];
+  return copy;
+}
 
 export function mountVoiceSettings(AM, form, space) {
   const { stt, tts } = voiceFor(space);
   const query = spaceQuery(space?.id);
+  const own = space?.voice || {};
+  const src = (path) => source(space, getAt(own, path) !== undefined, path);
+  const field = (name, attrs) => `<input name="${name}" ${attrs}>`;
   form.innerHTML = `
-    ${space ? '<button type="button" data-reset>Same as global</button>' : ''}
-    <h3><i data-service="stt"></i>Dictation</h3>
-    <label>STT URL<input name="stt" type="url" placeholder="Off"></label>
-    <label>Language<input name="language" placeholder="Auto" autocapitalize="none"></label>
-    <h3><i data-service="tts"></i>Read aloud</h3>
-    <label>TTS URL<input name="tts" type="url" placeholder="Off"></label>
-    <label>Voice<select name="voice"><option value="">Engine default</option></select></label>
-    <div class="params">
-      <label>Guidance (CFG)<input name="cfg" type="number" step="any" placeholder="Default"></label>
-      <label>Inference steps<input name="steps" type="number" min="1" placeholder="Default"></label>
-    </div>
-    <label class="auto"><input type="checkbox" name="auto">Auto-read new replies on this device</label>
-    <div class="voice-actions"><button type="button" data-speak="test">Test</button><button type="submit">Save</button></div>
-    <small hidden>Ask your agent: set up voice in aimeros</small>`;
+    ${group(
+      row('Server', field('stt', 'type="url" placeholder="Off"'), { sub: src('stt.url') || note('A Whisper-compatible URL. Empty turns dictation off.') })
+      + row('Language', field('language', 'placeholder="Auto" autocapitalize="none"'), { sub: src('stt.language') }),
+      { title: 'Dictation', extra: '<i data-service="stt"></i>' })}
+    ${group(
+      row('Server', field('tts', 'type="url" placeholder="Off"'), { sub: src('tts.url') || note('Empty turns read-aloud off.') })
+      + row('Voice', '<select name="voice"><option value="">Engine default</option></select>', { sub: src('tts.voice') })
+      + row('Guidance (CFG)', field('cfg', 'type="number" step="any" placeholder="Default"'), { sub: src('tts.params.cfg_value') })
+      + row('Inference steps', field('steps', 'type="number" min="1" placeholder="Default"'), { sub: src('tts.params.inference_timesteps') }),
+      { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
+    ${group(row('Auto-read new replies', '<input type="checkbox" class="tog" name="auto">', { sub: note('On this device only.') }))}
+    <div class="sacts">${space ? `<button type="button" class="btn" data-reset${Object.keys(own).length ? '' : ' disabled'}>Use global for all</button>` : ''}<span class="grow"></span><button type="button" class="btn" data-speak="test">Test</button><button type="submit" class="btn pri">Save</button></div>
+    <small class="hint" hidden>Ask your agent: set up voice in aimeros</small>`;
   const fields = form.elements;
   const picker = fields.voice;
   fields.stt.value = stt.url || '';
@@ -47,7 +65,7 @@ export function mountVoiceSettings(AM, form, space) {
       dot.className = service?.ok ? 'ok' : 'off';
       dot.title = service?.ok ? 'Connected' : service?.error || 'Off';
     }
-    form.querySelector('small').hidden = !!(status.stt?.ok && status.tts?.ok);
+    form.querySelector('.hint').hidden = !!(status.stt?.ok && status.tts?.ok);
   }
   probe();
   speech.paint();
@@ -56,20 +74,30 @@ export function mountVoiceSettings(AM, form, space) {
     probe();
     if (tts.url) speech.toggle('test', stt.language === 'pt' ? 'Olá, a voz está funcionando.' : 'Hello, voice is working.', space?.id, picker.value || null);
   };
+  const send = (voice) => request(space ? '/api/space/voice' : '/api/settings', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ space: space?.id, voice }),
+  });
   async function save(voice) {
     try {
-      await request(space ? '/api/space/voice' : '/api/settings', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ space: space?.id, voice }),
-      });
+      await send(voice);
       AM.ui.toast('Voice settings saved');
       probe();
     } catch (e) { AM.ui.toast(e.message); }
   }
   if (space) {
-    const reset = form.querySelector('[data-reset]');
-    reset.disabled = !space.voice;
-    reset.onclick = () => save(null);
+    form.querySelector('[data-reset]').onclick = () => save(null);
+    // One leaf back to the global value: the route merges and null means "auto", so clear and set the rest.
+    form.onclick = async (e) => {
+      const b = e.target.closest('[data-unset]');
+      if (!b || !LEAVES.includes(b.dataset.unset)) return;
+      const rest = without(own, b.dataset.unset);
+      try {
+        await send(null);
+        if (Object.keys(rest).length) await send(rest);
+        AM.ui.toast('Using the global setting');
+      } catch (err) { AM.ui.toast(err.message); }
+    };
   }
   // Send changed leaves only. Saving one voice must leave language, URLs and
   // engine parameters inherited when the global settings change later.

@@ -36,12 +36,11 @@ export function mountNotifySettings(AM, box) {
   const why = unsupported();
   const render = (status, sub) => {
     if (!box.isConnected) return;
-    box.innerHTML = `<h3>Notifications</h3>
-      <p>Agents can tell you about a long task done, a blocker or a failure while you are away. A tap opens that conversation.</p>
-      <p class="st">${AM.ui.esc(status)}</p>
-      ${why ? '' : sub
-        ? '<div class="acts"><button type="button" data-push="test">Send a test</button><button type="button" data-push="off">Disable</button></div>'
-        : '<div class="acts"><button type="button" data-push="on" class="pri">Enable</button></div>'}`;
+    const acts = why ? '' : sub
+      ? '<button type="button" class="btn" data-push="test">Send a test</button><button type="button" class="btn" data-push="off">Disable</button>'
+      : '<button type="button" class="btn pri" data-push="on">Enable</button>';
+    box.innerHTML = `<p class="sintro">Agents can tell you about a long task done, a blocker or a failure while you are away. A tap opens that conversation. This applies to this device.</p>
+      <div class="sgroup"><div class="srow"><div class="sl"><span class="sn">Push notifications</span><small class="st">${AM.ui.esc(status)}</small></div><div class="sc">${acts}</div></div></div>`;
   };
 
   async function refresh() {

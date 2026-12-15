@@ -1,73 +1,211 @@
+// Settings: a full screen the user goes into, changes things and leaves. Sections in a left nav on wide screens;
+// on a phone a list that pushes into a section. A scope switch on top picks "All spaces" or the current space.
+// It has its own history entries (one, plus one for a phone's section), so back and a back swipe close it.
+// Each section mounts into a box; a section is drawn again only when its own signature changes, so a half-typed
+// field survives the state pushes. Styles: css/settings.css.
 import { mountVoiceSettings } from './voice-settings.js';
 import { voiceFor } from './voice.js';
 import { mountNotifySettings, registerPush } from './notify-settings.js';
 import { mountSoundSettings } from './sound-settings.js';
+import { row, group, source, note } from './settings-kit.js';
+
+const NARROW = '(max-width: 639px)';
+
 export function mount(AM) {
   const { esc, icon, themes, themeVars } = AM.ui;
-  let el = null, scope = 'global', section = 'theme', signature;
-
-  const open = () => !!(el && el.isConnected);
   registerPush();
-  const card = (k, name, on) => `<button class="th${on ? ' on' : ''}" data-theme="${esc(k)}" style="${themeVars(k || AM.state.theme)}"><span class="pv"><i></i><i></i><i></i></span><span class="tn">${esc(name)}</span>${icon('check', 'ck')}</button>`;
+  const narrow = () => matchMedia(NARROW).matches;
+  let el = null, scope = 'global', section = null, depth = 0, pageSig = null, shellSig = null, picker = null;
+  const isOpen = () => !!(el && el.isConnected);
 
-  function draw() {
-    if (!open()) return;
-    const sp = AM.space();
-    if (!sp) scope = 'global'; // a terminal in no space has only the global theme to change
-    if (section === 'notify' && el.querySelector('#notify')) return; // device-wide; it redraws itself
-    const space = scope === 'space' ? sp : null;
-    if (section === 'voice') {
-      const next = JSON.stringify([scope, sp?.id, sp?.name, space?.voice, voiceFor(space)]);
-      if (signature === next && el.querySelector('#voice')) return;
-      signature = next;
-    }
-    if (section === 'sounds') {
-      const next = JSON.stringify(['sounds', scope, sp?.id, sp?.name, space?.sounds, AM.sounds.global]);
-      if (signature === next && el.querySelector('#sounds')) return;
-      signature = next;
-    }
-    // A stored key the table no longer has is drawn as the default, which is what the window shows for it.
-    const cur = scope === 'global' ? (themes[AM.state.theme] ? AM.state.theme : 'aimeros') : sp.theme;
-    const mb = el.querySelector('.mb'), top = mb ? mb.scrollTop : 0;
-    el.innerHTML = `<div class="grab"></div><div class="mh"><span class="grow">Settings</span><button class="ib sm" data-dismiss aria-label="Close">${icon('x')}</button></div>
-      <div class="mb"><div class="seg"><button data-section="theme" class="${section === 'theme' ? 'on' : ''}">Theme</button><button data-section="voice" class="${section === 'voice' ? 'on' : ''}">Voice</button><button data-section="notify" class="${section === 'notify' ? 'on' : ''}">Notifications</button><button data-section="sounds" class="${section === 'sounds' ? 'on' : ''}">Sounds</button></div>
-      ${section === 'notify' ? '<div id="notify"></div>' : `<div class="seg"><button data-scope="global" class="${scope === 'global' ? 'on' : ''}">Global</button>${sp ? `<button data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : ''}</div>
-      ${section === 'voice' ? '<form id="voice"></form>' : section === 'sounds' ? '<div id="sounds"></div>' : `<div class="themes">${scope === 'space' ? card('', 'Same as global', !themes[cur]) : ''}${Object.keys(themes).map((k) => card(k, themes[k].name, cur === k)).join('')}</div>`}`}</div>`;
-    if (section === 'voice') mountVoiceSettings(AM, el.querySelector('#voice'), space);
-    if (section === 'notify') mountNotifySettings(AM, el.querySelector('#notify'));
-    if (section === 'sounds') mountSoundSettings(AM, el.querySelector('#sounds'), space);
-    el.querySelector('.mb').scrollTop = top;
-  }
+  const SECTIONS = [
+    { id: 'appearance', label: 'Appearance', icon: 'palette', scoped: true,
+      over: (sp) => !!sp.theme, sig: (space) => [AM.state.theme, space && space.theme], mount: appearance },
+    { id: 'voice', label: 'Voice', icon: 'mic', scoped: true,
+      over: (sp) => !!(sp.voice && Object.keys(sp.voice).length), sig: (space) => [space && space.voice, voiceFor(space)],
+      mount: (box, space) => { box.innerHTML = '<form id="voice"></form>'; mountVoiceSettings(AM, box.firstChild, space); } },
+    // Device-wide: no scope, and it redraws itself.
+    { id: 'notify', label: 'Notifications', icon: 'bell', scoped: false, over: () => false, sig: () => [],
+      mount: (box) => { box.innerHTML = '<div id="notify"></div>'; mountNotifySettings(AM, box.firstChild); } },
+    { id: 'sounds', label: 'Sounds', icon: 'volume', scoped: true,
+      over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
+      mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
+    // Extension: add its section here once extension/ lands (connected or not, and its unlocked domains).
+  ];
 
-  function pick(k) {
-    // Mark the card now; the window follows on the state push a moment later.
-    el.querySelectorAll('.th').forEach((b) => b.classList.toggle('on', b.dataset.theme === k));
-    const p = scope === 'space' && AM.space()
-      ? AM.api('/api/space/theme', { space: AM.sel.space, theme: k || null })
-      : AM.api('/api/theme', { theme: k });
-    p.catch(draw);
-  }
+  // ---------- the theme: a compact dropdown that previews on the whole window as the pointer or arrows move ----------
+  const paint = (k) => {
+    const r = document.documentElement;
+    for (const d of themeVars(k).split(';')) { const i = d.indexOf(':'); r.style.setProperty(d.slice(0, i), d.slice(i + 1)); }
+  };
+  const restore = () => paint(AM.ui.theme().key);
+  const globalKey = () => (themes[AM.state.theme] ? AM.state.theme : 'aimeros');
 
-  AM.on('settings.open', (want) => {
-    section = 'theme';
-    scope = want === 'space' && AM.space() ? 'space' : 'global';
-    el = document.createElement('div');
-    el.id = 'settings'; el.className = 'msheet dyn';
-    el.onclick = (e) => {
-      if (e.target.closest('[data-dismiss]')) return AM.ui.closeOverlays();
-      const tab = e.target.closest('[data-section]');
-      if (tab) { section = tab.dataset.section; el.querySelector('.mb').scrollTop = 0; return draw(); }
-      const th = e.target.closest('.th');
-      if (th) return pick(th.dataset.theme);
-      const sc = e.target.closest('[data-scope]');
-      if (sc) { scope = sc.dataset.scope; draw(); }
+  function appearance(box, space) {
+    const g = globalKey();
+    const cur = space ? (space.theme || '') : g;
+    const name = (k) => (k ? (themes[k] || themes.aimeros).name : `Same as global · ${themes[g].name}`);
+    const sw = (k) => `<i class="sw" style="${themeVars(k || g)}"></i>`;
+    const keys = (space ? [''] : []).concat(Object.keys(themes));
+    const list = keys.map((k) => `<div role="option" class="topt" data-theme="${esc(k)}" aria-selected="${k === cur}">${sw(k)}<span>${esc(name(k))}</span>${icon('check', 'ck')}</div>`).join('');
+    box.innerHTML = group(row('Theme',
+      `<div class="tpick"><button type="button" class="tbtn" aria-haspopup="listbox" aria-expanded="false">${sw(cur)}<span>${esc(name(cur))}</span>${icon('chevdown')}</button><div class="tlist" role="listbox" tabindex="-1" hidden>${list}</div></div>`,
+      { sub: space ? source(space, !!space.theme, 'theme') : note('The window, and every space without a theme of its own.') }));
+    const btn = box.querySelector('.tbtn'), lst = box.querySelector('.tlist'), opts = [...lst.children];
+    let at = -1;
+    const shown = () => !lst.hidden;
+    const set = (i) => {
+      at = Math.max(0, Math.min(opts.length - 1, i));
+      opts.forEach((o, j) => o.classList.toggle('act', j === at));
+      opts[at].scrollIntoView({ block: 'nearest' });
+      paint(opts[at].dataset.theme || g);
     };
-    AM.ui.sheet(el, { clear: true });
+    const show = () => {
+      lst.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      set(Math.max(0, keys.indexOf(cur)));
+      lst.focus({ preventScroll: true });
+    };
+    const hide = (keep) => { lst.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (!keep) restore(); };
+    const commit = (k) => {
+      hide(true);
+      if (k === cur) return restore();
+      opts.forEach((o) => o.setAttribute('aria-selected', String(o.dataset.theme === k)));
+      btn.innerHTML = `${sw(k)}<span>${esc(name(k))}</span>${icon('chevdown')}`;
+      btn.focus({ preventScroll: true });
+      // The window keeps the preview until the state push brings the saved theme back through core.
+      const p = space ? AM.api('/api/space/theme', { space: space.id, theme: k || null }) : AM.api('/api/theme', { theme: k });
+      p.catch(() => { restore(); draw(true); });
+    };
+    btn.onclick = () => (shown() ? hide() : show());
+    btn.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); show(); } };
+    lst.onpointermove = (e) => { const o = e.target.closest('.topt'); if (o) { const i = opts.indexOf(o); if (i !== at) set(i); } };
+    lst.onclick = (e) => { const o = e.target.closest('.topt'); if (o) commit(o.dataset.theme); };
+    lst.onkeydown = (e) => {
+      const k = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8, Home: -999, End: 999 }[e.key];
+      if (k) { e.preventDefault(); set(at + k); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); commit(opts[at].dataset.theme); } else if (e.key === 'Tab') hide();
+    };
+    picker = { shown, hide, el: box.querySelector('.tpick') };
+  }
+
+  // ---------- drawing ----------
+  function draw(force) {
+    if (!isOpen()) return;
+    const sp = AM.space();
+    if (!sp) scope = 'global'; // a terminal in no space has only the global settings
+    if (!narrow() && !section) section = SECTIONS[0].id;
+    const sec = SECTIONS.find((s) => s.id === section) || null;
+    el.dataset.view = narrow() ? (sec ? 'section' : 'list') : 'split';
+    const space = scope === 'space' && sec && sec.scoped ? sp : null;
+
+    const shell = JSON.stringify([el.dataset.view, section, scope, sp && sp.id, sp && sp.name, sp && SECTIONS.map((s) => s.over(sp))]);
+    if (force || shell !== shellSig) {
+      shellSig = shell;
+      el.querySelector('.stitle').textContent = narrow() && sec ? sec.label : 'Settings';
+      const seg = el.querySelector('.sscope');
+      seg.hidden = !sp || (sec && !sec.scoped);
+      seg.innerHTML = sp ? `<button type="button" data-scope="global" class="${scope === 'global' ? 'on' : ''}">All spaces</button><button type="button" data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : '';
+      el.querySelector('.snav').innerHTML = SECTIONS.map((s) => `<button type="button" data-section="${s.id}" class="${s.id === section ? 'on' : ''}">${icon(s.icon, 'si')}<span class="grow">${s.label}</span>${scope === 'space' && sp && s.over(sp) ? '<i class="odot" title="This space overrides"></i>' : ''}${icon('chev', 'sch')}</button>`).join('');
+    }
+
+    const page = el.querySelector('.spage');
+    if (!sec) { pageSig = null; page.innerHTML = ''; return; }
+    const next = JSON.stringify([section, scope, sp && sp.id, sec.sig(space)]);
+    if (!force && next === pageSig) return;
+    const same = pageSig && JSON.parse(pageSig)[0] === section;
+    pageSig = next;
+    const top = same ? page.scrollTop : 0;
+    if (picker && picker.shown()) picker.hide();
+    picker = null;
+    page.innerHTML = `<div class="sinner" data-sec="${sec.id}">${sec.scoped && space ? `<p class="sintro">Changes here apply to <b>${esc(space.name)}</b> only. The rest follows All spaces.</p>` : ''}<div class="sbox"></div></div>`;
+    sec.mount(page.querySelector('.sbox'), space);
+    page.scrollTop = top;
+  }
+
+  // ---------- open, sections, close: each step that a back gesture should undo is a history entry ----------
+  function open(want) {
+    if (isOpen()) { if (want === 'space' && AM.space()) scope = 'space'; return draw(); }
+    AM.ui.closeOverlays();
+    scope = want === 'space' && AM.space() ? 'space' : 'global';
+    section = narrow() ? null : SECTIONS[0].id;
+    pageSig = shellSig = null;
+    el = document.createElement('div');
+    el.id = 'settings';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Settings');
+    el.innerHTML = `<header class="shead"><button type="button" class="ib sm sback" data-back aria-label="Back">${icon('left')}</button><span class="stitle grow"></span><div class="sscope seg"></div><button type="button" class="ib sm" data-dismiss aria-label="Close">${icon('x')}</button></header>
+      <div class="sbody"><nav class="snav" aria-label="Sections"></nav><div class="spage"></div></div>`;
+    el.onclick = click;
+    document.getElementById('overlays').appendChild(el);
+    history.pushState({ amSettings: 1 }, '');
+    depth = 1;
+    draw(true);
+    if (!narrow()) el.querySelector('[data-dismiss]').focus({ preventScroll: true });
+  }
+
+  function go(id) {
+    if (id === section && !narrow()) return;
+    section = id;
+    if (narrow() && depth === 1) { history.pushState({ amSettings: 2, section: id }, ''); depth = 2; }
     draw();
+  }
+
+  function back() {
+    if (depth === 2) return history.back(); // popstate draws the list
+    section = null;
+    draw();
+  }
+
+  function teardown() {
+    if (picker && picker.shown()) picker.hide();
+    picker = null;
+    if (el) el.remove();
+    el = null; depth = 0;
+    restore();
+  }
+
+  function close() {
+    if (!isOpen()) return;
+    const n = depth;
+    teardown();
+    if (n) history.go(-n);
+  }
+
+  function click(e) {
+    if (e.target.closest('[data-dismiss]')) return close();
+    if (e.target.closest('[data-back]')) return back();
+    if (picker && picker.shown() && !e.target.closest('.tpick')) picker.hide();
+    const s = e.target.closest('.snav [data-section]');
+    if (s) return go(s.dataset.section);
+    const sc = e.target.closest('[data-scope]');
+    if (sc && sc.dataset.scope !== scope) { scope = sc.dataset.scope; draw(); }
+    if (e.target.closest('[data-unset="theme"]')) AM.api('/api/space/theme', { space: AM.sel.space, theme: null }).catch(() => {});
+  }
+
+  window.addEventListener('popstate', () => {
+    if (!isOpen()) return;
+    const st = history.state;
+    if (st && st.amSettings === 2) { depth = 2; section = st.section; draw(); }
+    else if (st && st.amSettings === 1) { depth = 1; if (narrow()) section = null; draw(); }
+    else { depth = 0; teardown(); }
+  });
+  // A hash push while open (a notification's tap) moved on: leave the entries where they are.
+  window.addEventListener('hashchange', () => { if (isOpen()) { depth = 0; teardown(); } });
+  // Capture, so the theme list takes its own Escape and layout's handler sees it was used.
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !isOpen()) return;
+    e.preventDefault();
+    if (picker && picker.shown()) { e.stopPropagation(); picker.hide(); el.querySelector('.tbtn').focus(); return; }
+    close();
+  }, true);
+  matchMedia(NARROW).addEventListener('change', () => {
+    if (!isOpen()) return;
+    if (narrow() && depth === 1) section = null;
+    draw(true);
   });
 
-  AM.on('voice', () => { if (section === 'voice') draw(); });
-  AM.on('live', (m) => { if (m.type === 'settings' && section === 'sounds') setTimeout(draw); }); // after sounds.js took it
-  AM.on('state', draw);
-  AM.on('select', draw);
+  AM.on('settings.open', open);
+  AM.on('voice', () => draw());
+  AM.on('live', (m) => { if (m.type === 'settings') setTimeout(() => draw()); }); // after sounds.js took it
+  AM.on('state', () => { if (isOpen() && !(picker && picker.shown())) restore(); draw(); });
+  AM.on('select', () => draw());
 }
