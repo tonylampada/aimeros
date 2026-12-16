@@ -33,7 +33,7 @@ export function mount(AM) {
       over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
       mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
     // Device-wide too: what the browser extension's content script says about itself on this page.
-    { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext.seen, ext.version, ext.unlocked],
+    { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext.seen, ext.version, ext.unlocked, ext.latest],
       mount: extension },
   ];
 
@@ -92,19 +92,45 @@ export function mount(AM) {
   }
 
   // ---------- the browser extension (extension/README.md): it answers a hello with its version and unlocked domains ----------
-  const ext = { seen: false, version: '', unlocked: [] };
+  // Not detected: a download of the server's extension/ as a zip and the steps to load it. Older than the server's: the same
+  // download and how to replace it. The browser may sit on another machine, so the zip, not the folder, is the way in.
+  const ext = { seen: false, version: '', unlocked: [], latest: '' };
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (e.source !== window || !m || m.aimeros !== 'ext' || m.type !== 'state') return;
     Object.assign(ext, { seen: true, version: String(m.version || ''), unlocked: Array.isArray(m.unlocked) ? m.unlocked.map(String) : [] });
     draw();
   });
+  const older = (a, b) => {
+    const p = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
+    const x = p(a), y = p(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+    return false;
+  };
   function extension(box) {
     window.postMessage({ aimeros: 'page', type: 'hello' }, location.origin);
+    if (!ext.latest) AM.get('/api/extension').then((r) => { if (r && r.version) { ext.latest = String(r.version); draw(); } }).catch(() => {});
+    const stale = ext.seen && ext.version && ext.latest && older(ext.version, ext.latest);
+    const dl = `<a class="btn pri" id="ext-dl" href="/api/extension.zip" download>${icon('download')}Download extension (.zip)</a>`;
+    const where = `<span class="ecode"><code>chrome://extensions</code><button type="button" class="btn ic" data-copy-ext title="Copy" aria-label="Copy chrome://extensions">${icon('copy')}</button></span>`;
+    const steps = (update) => `<ol class="esteps">${update ? `
+      <li>Unzip it and put its files in place of the old extension folder's.</li>
+      <li>Open ${where} and click ↻ on aimeros.</li>
+      <li>Reload this page.</li>` : `
+      <li>Unzip it.</li>
+      <li>Open ${where} (paste it in the address bar) and turn on <b>Developer mode</b>.</li>
+      <li><b>Load unpacked</b> → the unzipped <code>aimeros-extension-${esc(ext.latest || '…')}</code> folder.</li>
+      <li>In the extension's <b>Options</b>, enter <code>${esc(location.origin)}</code> and press <b>Connect</b>.</li>
+      <li>Reload this page.</li>`}</ol>`;
+    const status = ext.seen ? `Connected${ext.version ? ` · v${esc(ext.version)}` : ''}` : 'Not detected';
     const list = ext.unlocked.length ? ext.unlocked.map((d) => row(esc(d), '')).join('') : row('None yet', '', { sub: note('A site that refuses to be framed offers "Unlock" in its pane.') });
-    box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${ext.seen ? `Connected${ext.version ? ` · v${esc(ext.version)}` : ''}` : 'Not detected'}</span>`,
-      { sub: note(ext.seen ? 'The aimeros extension is running in this browser.' : 'Install it from the extension/ folder of the aimeros repo (see its README), then reload this page.') }))}
+    box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${status}</span>`,
+      { sub: note(ext.seen ? 'The aimeros extension is running in this browser.' : 'Works in Chrome, Edge, Brave and other Chromium browsers.') }))}
+      ${stale ? group(row(`<span class="eupd">Update available: v${esc(ext.version)} → v${esc(ext.latest)}</span>`, dl, { sub: steps(true) }), { title: 'Update' }) : ''}
+      ${!ext.seen ? group(row('Install in this browser', dl, { sub: steps(false) })) : ''}
       ${ext.seen ? group(list, { title: 'Unlocked domains' }) : ''}</div>`;
+    const cp = box.querySelector('[data-copy-ext]');
+    if (cp) cp.onclick = () => navigator.clipboard.writeText('chrome://extensions').then(() => { cp.innerHTML = icon('check'); }, () => {});
   }
 
   // ---------- drawing ----------

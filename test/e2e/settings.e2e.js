@@ -127,11 +127,26 @@ test('Extension: not detected, then connected with its unlocked domains once the
   await page.waitForSelector('#extension .estat');
   assert.match(await page.textContent('#extension .estat'), /Not detected/);
   assert.ok(await page.locator('#settings .sscope').isHidden(), 'device-wide');
+  // the server's version, read from extension/manifest.json, names the folder in the steps
+  const latest = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'extension', 'manifest.json'), 'utf8')).version;
+  assert.equal(await page.getAttribute('#ext-dl', 'href'), '/api/extension.zip');
+  await page.waitForFunction((v) => document.querySelector('#extension .esteps').textContent.includes(`aimeros-extension-${v}`), latest);
+  const steps = await page.textContent('#extension .esteps');
+  for (const s of ['chrome://extensions', 'Developer mode', 'Load unpacked', 'Connect']) assert.ok(steps.includes(s), s);
+  assert.equal(await page.locator('#extension .eupd').count(), 0);
   // what extension/content.js posts on this page
   await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'state', version: '0.1.0', unlocked: ['example.com', 'docs.example.org'] }, location.origin));
   await page.waitForSelector('#extension .estat.on');
   assert.match(await page.textContent('#extension .estat'), /Connected · v0\.1\.0/);
-  assert.deepEqual(await page.locator('#extension .sgroup').nth(1).locator('.sn').allTextContents(), ['example.com', 'docs.example.org']);
+  // older than the server's: an update notice that keeps the download
+  assert.equal(await page.textContent('#extension .eupd'), `Update available: v0.1.0 → v${latest}`);
+  assert.ok(await page.locator('#ext-dl').isVisible());
+  assert.match(await page.textContent('#extension .esteps'), /click ↻/);
+  assert.deepEqual(await page.locator('#extension .sgroup').nth(2).locator('.sn').allTextContents(), ['example.com', 'docs.example.org']);
+  // up to date: neither
+  await page.evaluate((v) => window.postMessage({ aimeros: 'ext', type: 'state', version: v, unlocked: [] }, location.origin), latest);
+  await page.waitForSelector('#extension .eupd', { state: 'detached' });
+  assert.equal(await page.locator('#ext-dl').count(), 0);
   await page.keyboard.press('Escape');
   await gone();
 });

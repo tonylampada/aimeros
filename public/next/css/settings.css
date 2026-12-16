@@ -86,6 +86,14 @@
 /* ---------- extension ---------- */
 #settings .estat { font-size: 13px; color: var(--fg-3); }
 #settings .estat.on { color: var(--ok); font-weight: 600; }
+#settings a.btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+#settings a.btn svg, #settings .ecode .btn svg { width: 15px; height: 15px; }
+#settings .eupd { color: var(--warn); }
+#settings .esteps { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; color: var(--fg-2); }
+#settings .esteps b { color: var(--fg); font-weight: 600; }
+#settings .esteps code, #settings .ecode code { white-space: nowrap; font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
+#settings .ecode { display: inline-flex; align-items: center; gap: 4px; }
+#settings .ecode .btn.ic { width: 24px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; }
 
 /* ---------- phone: a list that pushes into a section ---------- */
 @media (max-width: 639px) {
