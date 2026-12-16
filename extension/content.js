@@ -1,6 +1,9 @@
 // In every frame of every page: answers the background's "what is selected here?", lets Esc stop reading aloud,
 // and on the aimeros page itself, speaks for the extension (installed? which domains are unlocked? unlock one).
 (function () {
+  // After the extension is reloaded or updated, this copy in an already open tab loses chrome.*: it then does nothing
+  // (the new copy takes over) instead of throwing "Extension context invalidated".
+  const alive = () => !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
   let speaking = false;
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'capture') { reply(globalThis.AimerosCapture.capture(window)); return; }
@@ -8,7 +11,7 @@
     if (msg.type === 'frameBlocked' && bridged) { post({ type: 'blocked', url: msg.url }); return; }
   });
   addEventListener('keydown', (e) => {
-    if (speaking && e.key === 'Escape') chrome.runtime.sendMessage({ type: 'stopSpeech' }).catch(() => {});
+    if (speaking && e.key === 'Escape' && alive()) chrome.runtime.sendMessage({ type: 'stopSpeech' }).catch(() => {});
   }, true);
 
   // ---------- the aimeros page ----------
@@ -17,6 +20,7 @@
   let bridged = false;
   const post = (m) => window.postMessage({ aimeros: 'ext', ...m }, location.origin);
   async function announce() {
+    if (!alive()) return;
     const { unlocked = [] } = await chrome.storage.local.get('unlocked');
     post({ type: 'state', version: chrome.runtime.getManifest().version, unlocked });
   }
@@ -28,7 +32,7 @@
     document.documentElement.dataset.aimerosExtension = chrome.runtime.getManifest().version;
     addEventListener('message', async (e) => {
       const m = e.data;
-      if (e.source !== window || !m || m.aimeros !== 'page') return;
+      if (e.source !== window || !m || m.aimeros !== 'page' || !alive()) return;
       if (m.type === 'hello') announce();
       else if (m.type === 'unlock') {
         const r = await chrome.runtime.sendMessage({ type: 'unlock', domain: m.domain }).catch((err) => ({ ok: false, error: err.message }));

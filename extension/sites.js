@@ -13,11 +13,15 @@
 
   // Calls `scan` once per frame while the page changes (sites build their hover toolbars on the fly), and when a
   // site is turned on or off; never while the site is off.
+  // After the extension is reloaded or updated, the scripts left in an open tab lose chrome.* (chrome.runtime.id goes
+  // away): they stop watching, and a click on one of their buttons removes it; the new scripts add fresh ones.
+  const alive = () => !root.chrome || !!(root.chrome.runtime && root.chrome.runtime.id);
   function watch(doc, scan) {
     let queued = false;
-    const run = () => { queued = false; if (!on(doc)) return; try { scan(); } catch {} };
+    const run = () => { queued = false; if (!alive()) { mo.disconnect(); return; } if (!on(doc)) return; try { scan(); } catch {} };
     const queue = () => { if (!queued) { queued = true; (root.requestAnimationFrame || setTimeout)(run); } };
-    new MutationObserver(queue).observe(doc.documentElement, { childList: true, subtree: true });
+    const mo = new MutationObserver(queue);
+    mo.observe(doc.documentElement, { childList: true, subtree: true });
     changed.push(queue); // a site turned back on in Options: scan again
     run();
   }
@@ -32,7 +36,7 @@
     if (color) b.firstChild.style.color = color;
     // mousedown would move focus and close the toolbar under the pointer on some sites
     b.addEventListener('mousedown', (e) => e.preventDefault());
-    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
+    b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!alive()) { b.remove(); return; } onClick(); });
     return b;
   }
 
@@ -301,5 +305,5 @@
   }
   const NAMES = SITES.map((s) => s.name);
 
-  root.AimerosSites = { slack, whatsapp, github, forHost, nameFor, setSites, onChange: (f) => changed.push(f), ready, NAMES, MARK, GOLD };
+  root.AimerosSites = { alive, slack, whatsapp, github, forHost, nameFor, setSites, onChange: (f) => changed.push(f), ready, NAMES, MARK, GOLD };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -6,6 +6,8 @@
   const S = globalThis.AimerosSites;
   if (!S || !S.nameFor(location.hostname)) return;
   window.__aimerosButtons = true;
+  // Buttons left by the scripts of the extension before a reload or update: dead, so make way for this one's.
+  for (const b of document.querySelectorAll('[data-aimeros]')) b.remove();
   let started = false;
   const apply = () => {
     const site = S.forHost(location.hostname);
