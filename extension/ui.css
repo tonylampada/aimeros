@@ -57,7 +57,6 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-wid
 .aicon.claude { background: color-mix(in srgb, var(--claude) 16%, transparent); color: var(--claude); }
 .aicon.codex { background: color-mix(in srgb, var(--codex) 14%, transparent); color: var(--codex); }
 .aicon.codex svg { stroke-width: 1.4; }
-.aicon.new { background: transparent; border: 1px dashed var(--line-2); color: var(--fg-3); }
 .sd { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--surface); background: var(--fg-3); }
 .sd.done, .sd.idle { background: var(--ok); }
 .sd.working { background: var(--acc); animation: am-breathe 1.6s ease-in-out infinite; }
@@ -121,7 +120,10 @@ body.send.window .composer textarea { flex: 1; max-height: none; }
 .opt { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 4px 8px 4px 12px; border-radius: 8px; cursor: pointer; }
 .opt .ct { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt .cr { flex: none; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fg-3); }
-.opt.new .ct { color: var(--fg-2); font-weight: 500; }
+.opt.solo { padding-left: 8px; }
+.opt.solo .stile { --sz: 20px; }
+.opt.solo .ct { flex: 0 1 auto; font-weight: 600; }
+.opt .cs { flex: 1; min-width: 0; font-size: 12px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt:hover { background: var(--surface-2); }
 .opt.act { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--acc-line); }
 .opt[aria-selected="true"] .ct { color: var(--acc); }

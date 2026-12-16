@@ -1,5 +1,5 @@
 // The browser extension (extension/), loaded unpacked in Playwright's Chromium against a scratch aimeros:
-// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, send to a new and to a live conversation, read aloud, and unlocking a framed site.
+// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, send to a live conversation, read aloud, and unlocking a framed site.
 // Branded Chrome no longer loads unpacked extensions from the command line, so this needs Playwright's Chromium;
 // it skips when none is installed.
 const test = require('node:test');
@@ -150,6 +150,7 @@ test('Slack: the aimeros button joins the hover toolbar once, and sends the whol
   assert.deepEqual(await btn.evaluate((b) => [b.getAttribute('aria-label'), b.title, b.nextElementSibling.dataset.qa, b.classList.contains('c-message_actions__button')]), ['Send to aimeros', 'Send to aimeros', 'more_message_actions', true]);
   const [mine, theirs] = await page.evaluate(() => [document.querySelector('[data-aimeros]'), document.querySelector('[data-qa="start_thread"]')].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
   assert.deepEqual(mine, theirs);
+  assert.equal(await btn.evaluate((b) => getComputedStyle(b.querySelector('svg')).color), 'rgb(243, 191, 96)'); // aimeros gold
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'slack-toolbar.png'), clip: { x: 0, y: 0, width: 720, height: 220 } });
   // Away and back: Slack builds a new toolbar, which gets its own one button.
   await page.mouse.move(5, 600);
@@ -228,7 +229,10 @@ async function selectIn(frame, selector) {
   await frame.evaluate((s) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(s)); getSelection().removeAllRanges(); getSelection().addRange(r); }, selector);
 }
 
-test('send: the selection of any frame, to a new Claude conversation, then to that live conversation', { skip }, async () => {
+test('send: the selection of any frame, typed into a live conversation', { skip }, async () => {
+  // A live Claude conversation to send to: the picker lists only existing ones.
+  await t.api('/api/tab/new', { space: t.spaces[0].id, run: 'claude' });
+  const conv = await until(async () => (await t.get('/api/state')).spaces[0].convs.find((c) => c.agent === 'claude-code' && c.state === 'live'));
   const page = await ctx.newPage();
   await page.goto(`${siteUrl}/ok`);
   await page.evaluate((u) => { document.body.insertAdjacentHTML('beforeend', `<iframe src="${u}/inner"></iframe>`); }, siteUrl);
@@ -245,24 +249,25 @@ test('send: the selection of any frame, to a new Claude conversation, then to th
   await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
   await pop.waitForSelector('#dest[data-value]');
   assert.equal(await pop.textContent('#quote'), '/inner');
-  await pick(pop, `new:${t.spaces[0].id}:claude`);
+  await pick(pop, `t:${conv.address}`);
   await pop.fill('#prompt', 'Look at this');
   const closed = pop.waitForEvent('close');
   await pop.click('#send');
   await closed;
-  const argv = await until(() => fs.existsSync(fake + '/argv') && fs.readFileSync(fake + '/argv', 'utf8'));
-  assert.equal(argv.split('\0')[0], `Look at this\n\n> /inner\n\nSource:\n- Page: site — ${siteUrl}/inner`);
+  const typedOf = (re) => until(() => fs.existsSync(fake + '/typed') && re.test(fs.readFileSync(fake + '/typed', 'utf8')) && fs.readFileSync(fake + '/typed', 'utf8'));
+  let typed = await typedOf(/- Page: site — http:\/\/localhost:\d+\/inner/);
+  assert.match(typed, /Look at this/);
+  assert.match(typed, /> \/inner/);
 
-  // The new conversation is now a live claude one: it is listed, and a send types into it.
-  const conv = await until(async () => (await t.get('/api/state')).spaces[0].convs.find((c) => c.agent === 'claude-code' && c.state === 'live'));
+  // Again, sent with Ctrl+Enter.
   await sw.evaluate(() => chrome.storage.session.set({ pending: { text: 'second', url: 'https://a.io/', title: 'A', at: Date.now() } }));
   const pop2 = await ctx.newPage();
   await pop2.goto(`chrome-extension://${extId}/send.html?window=1`);
   await pop2.waitForSelector('#dest[data-value]');
-  await pick(pop2, `t:${conv.address}`);
+  assert.equal(await pop2.getAttribute('#dest', 'data-value'), `t:${conv.address}`); // the last one, remembered
   await pop2.fill('#prompt', 'And this');
   await pop2.press('#prompt', 'Control+Enter');
-  const typed = await until(() => fs.existsSync(fake + '/typed') && /A — https:\/\/a\.io\//.test(fs.readFileSync(fake + '/typed', 'utf8')) && fs.readFileSync(fake + '/typed', 'utf8'));
+  typed = await typedOf(/A — https:\/\/a\.io\//);
   assert.match(typed, /And this/);
   assert.match(typed, /> second/);
   if (!pop2.isClosed()) await pop2.waitForEvent('close'); // it closes itself once sent
@@ -307,50 +312,74 @@ test('the panel: aimeros\'s default dark theme before the first connection, then
   await t.api('/api/theme', { theme: 'aimeros' });
 });
 
-test('the picker: every space with its conversations and "New …"; it works with the keyboard', { skip }, async () => {
+test('the picker: top-level conversations by space, a space with one is a single row, one with none is left out; it works with the keyboard', { skip }, async () => {
   const S0 = t.spaces[0].id;
+  // Export gets a second conversation; Lab has one; Empty has a shell only.
+  await t.api('/api/tab/new', { space: S0, run: 'claude' });
+  const lab = await t.api('/api/space/new', { name: '🧪 Lab', folder: fake });
+  await t.api('/api/tab/new', { space: lab.id, run: 'claude' });
+  await t.api('/api/space/new', { name: 'Empty', folder: fake });
+  const live = (sp) => sp.convs.filter((c) => c.agent === 'claude-code' && c.state === 'live').length;
+  await until(async () => { const st = await t.get('/api/state'); const by = (id) => st.spaces.find((x) => x.id === id); return live(by(S0)) === 2 && live(by(lab.id)) === 1; });
+
   await sw.evaluate(() => chrome.storage.session.set({ pending: { text: 'The export job times out after 30 s on large projects.', url: 'https://app.slack.com/client/T0EXAMPLE/C0123ABCD', title: 'general (Channel) - Example - Slack', site: 'slack', chat: '#general', author: 'Ana Souza', link: 'https://example.slack.com/archives/C0123ABCD/p1712345678000100', at: Date.now() } }));
-  await sw.evaluate((v) => chrome.storage.local.set({ lastDest: v }), `new:${S0}:claude`);
+  await sw.evaluate((v) => chrome.storage.local.set({ lastDest: v }), `new:${S0}:claude`); // from before 1.1.1: gone
   const pop = await ctx.newPage();
   await pop.setViewportSize({ width: 480, height: 600 });
   await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
   await pop.waitForSelector('#dest[data-value]');
-  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:claude`); // the last one, remembered
   if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, 'send-panel.png') });
   await pop.focus('#dest');
   await pop.keyboard.press('ArrowDown');
   await pop.waitForSelector('#pop:not([hidden])');
   assert.equal(await pop.evaluate(() => document.activeElement.id), 'filter');
-  // The space with its glyph and name, its live conversations with their agent icon, and the two "New" rows.
-  assert.equal(await pop.textContent('#list .gh .stile'), '📦');
-  assert.equal(await pop.textContent('#list .gh .nm'), 'Export');
-  const rows = await pop.$$eval('#list .opt', (els) => els.map((e) => [e.dataset.value, e.querySelector('.ct').textContent, !!e.querySelector('.aicon .sd') || e.classList.contains('new')]));
-  assert.deepEqual(rows.slice(-2).map((r) => r[1]), ['New Claude conversation', 'New Codex conversation']);
-  assert.ok(rows.every((r) => r[2]));
+  // Export: its glyph and name over its two conversations. Lab: one row, the space, its conversation beside it. No Empty, no "New".
+  const groups = await pop.$$eval('#list .grp', (gs) => gs.map((g) => [g.getAttribute('aria-label'), g.querySelector('.gh') ? g.querySelector('.gh .nm').textContent : null, [...g.querySelectorAll('.opt')].map((o) => [o.dataset.value.slice(0, 2), o.classList.contains('solo'), o.querySelector('.ct').textContent])]));
+  assert.deepEqual(groups.map((g) => g[0]).sort(), ['Export', 'Lab']);
+  const exp = groups.find((g) => g[0] === 'Export'), labG = groups.find((g) => g[0] === 'Lab');
+  assert.equal(exp[1], 'Export');
+  assert.deepEqual(exp[2].map((o) => o.slice(0, 2)), [['t:', false], ['t:', false]]);
+  assert.equal(labG[1], null);
+  assert.deepEqual(labG[2], [['t:', true, 'Lab']]);
+  assert.equal(await pop.textContent('#list .opt.solo .stile'), '🧪');
+  assert.ok(await pop.textContent('#list .opt.solo .cs'));
+  assert.doesNotMatch(await pop.textContent('#list'), /Empty|New /);
   if (SHOTS) { await new Promise((r) => setTimeout(r, 250)); await pop.screenshot({ path: path.join(SHOTS, 'send-picker.png') }); }
-  // The chosen row is the active one; ↓ moves on; Enter takes it.
+  // The stale "new:" one fell back to the first conversation, which is the active row; ↓ moves on, wraps; Enter takes it.
+  const rows = await pop.$$eval('#list .opt', (els) => els.map((e) => e.dataset.value));
+  assert.equal(rows.length, 3);
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), rows[0]);
   const act = () => pop.$eval('#list .opt.act', (e) => e.dataset.value);
-  assert.equal(await act(), `new:${S0}:claude`);
+  assert.equal(await act(), rows[0]);
   await pop.keyboard.press('ArrowDown');
-  assert.equal(await act(), `new:${S0}:codex`);
+  assert.equal(await act(), rows[1]);
+  await pop.keyboard.press('ArrowDown');
   await pop.keyboard.press('ArrowDown'); // wraps around
-  assert.equal(await act(), rows[0][0]);
-  await pop.keyboard.press('ArrowUp');
+  assert.equal(await act(), rows[0]);
+  await pop.keyboard.press('ArrowUp'); // and back
+  assert.equal(await act(), rows[2]);
+  const solo = await pop.$eval('#list .opt.solo', (e) => e.dataset.value);
+  await pop.keyboard.press('End');
+  assert.equal(await act(), rows[2]);
+  await pop.keyboard.press('Home');
+  assert.equal(await act(), rows[0]);
+  while ((await act()) !== solo) await pop.keyboard.press('ArrowDown');
   await pop.keyboard.press('Enter');
   await pop.waitForSelector('#pop[hidden]', { state: 'attached' });
-  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:codex`);
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), solo);
+  assert.equal(await pop.textContent('#dest .t2'), 'Lab');
   assert.equal(await pop.evaluate(() => document.activeElement.id), 'prompt');
-  // Type to filter: from the closed field, a letter opens it with that letter.
+  // Type to filter: from the closed field, a letter opens it with that letter; the space's name finds its single row.
   await pop.focus('#dest');
-  await pop.keyboard.type('new cl');
-  assert.equal(await pop.inputValue('#filter'), 'new cl');
-  assert.deepEqual(await pop.$$eval('#list .opt', (els) => els.map((e) => e.dataset.value)), [`new:${S0}:claude`]);
+  await pop.keyboard.type('lab');
+  assert.equal(await pop.inputValue('#filter'), 'lab');
+  assert.deepEqual(await pop.$$eval('#list .opt', (els) => els.map((e) => e.dataset.value)), [solo]);
   await pop.keyboard.type('zzz');
   assert.match(await pop.textContent('#list'), /Nothing matches/);
   // Esc closes the list, not the panel; a second Esc closes the panel.
   await pop.keyboard.press('Escape');
   await pop.waitForSelector('#pop[hidden]', { state: 'attached' });
-  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:codex`);
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), solo);
   assert.ok(!pop.isClosed());
   const closed = pop.waitForEvent('close');
   pop.keyboard.press('Escape').catch(() => {}); // the page goes away under the key

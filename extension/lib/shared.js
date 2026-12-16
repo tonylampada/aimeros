@@ -154,15 +154,16 @@
   const glyph = (name) => { const m = String(name || '').match(EMO); return m ? m[1] : (String(name || '').trim()[0] || '·').toUpperCase(); };
   const label = (name) => { const s = String(name || ''), m = s.match(EMO); return (m && s.slice(m[0].length).trim()) || s; };
 
-  // Where a capture can go: every live agent conversation, grouped by space, the most recent first.
+  // Where a capture can go: every live top-level agent conversation (not a sub-agent), grouped by space, the most
+  // recent first. A space with none is left out.
   function destinations(state) {
     const spaces = ((state && state.spaces) || []).map((sp) => {
-      const convs = (sp.convs || []).filter((c) => c.agent && c.state === 'live')
+      const convs = (sp.convs || []).filter((c) => c.agent && c.state === 'live' && !c.depth)
         .map((c) => ({ address: c.address, title: c.title || c.address, agent: c.agent, status: c.status, at: c.status_ms || 0 }))
         .sort((a, b) => b.at - a.at);
       return { id: sp.id, name: sp.name, glyph: glyph(sp.name), label: label(sp.name), theme: sp.theme || null, convs, at: convs.length ? convs[0].at : 0 };
     });
-    return spaces.sort((a, b) => b.at - a.at);
+    return spaces.filter((sp) => sp.convs.length).sort((a, b) => b.at - a.at);
   }
 
   // ---------- themes ----------

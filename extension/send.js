@@ -1,4 +1,4 @@
-// The send panel: what was captured, where it goes (a live conversation, or a new one in a space), and a prompt.
+// The send panel: what was captured, where it goes (a live top-level conversation), and a prompt.
 // Drawn in the user's aimeros theme; picking a destination tints it with that space's own, as the app does.
 const S = globalThis.AimerosShared;
 const T = globalThis.AimerosTheme;
@@ -11,7 +11,6 @@ let base, cap, spaces = [], value = '';
 const ICONS = {
   agent: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M6 18l2.1-2.1M15.9 8.1L18 6"/>',
   codex: [0, 60, 120].map((r) => `<rect x="9.2" y="3" width="5.6" height="18" rx="2.8" transform="rotate(${r} 12 12)"/>`).join(''),
-  plus: '<path d="M12 5v14M5 12h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   chevdown: '<path d="M6 9l6 6 6-6"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -61,8 +60,8 @@ function drawCapture() {
 }
 
 // ---------- the destination picker ----------
-// The app's sidebar in a list: each space with its glyph and name, in its own theme; its live conversations, the
-// most recent first, with their agent icon and status; then "New Claude / New Codex conversation".
+// The app's sidebar in a list: each space with its glyph and name, in its own theme; its live top-level
+// conversations, the most recent first, with their agent icon and status. A space with just one is a single row.
 const kind = (c) => (c.agent === 'codex' ? 'codex' : 'claude');
 const right = (c) => (c.status === 'working' ? '<span class="pulse"><i></i><i></i><i></i></span>' : c.status === 'blocked' ? '<span class="stl blocked">blocked</span>' : c.status === 'error' ? '<span class="stl error">error</span>' : '');
 const aicon = (c) => `<span class="aicon ${kind(c)}">${icon(kind(c) === 'codex' ? 'codex' : 'agent')}<span class="sd ${esc(c.status || 'idle')}"></span></span>`;
@@ -73,7 +72,6 @@ function options() {
   const out = [];
   for (const sp of spaces) {
     for (const c of sp.convs) out.push({ value: 't:' + c.address, sp, conv: c, text: `${c.title} ${sp.label}` });
-    for (const run of ['claude', 'codex']) out.push({ value: `new:${sp.id}:${run}`, sp, run, text: `new ${run} conversation ${sp.label}` });
   }
   return out;
 }
@@ -81,10 +79,9 @@ const find = (v) => options().find((o) => o.value === v);
 
 function drawPick() {
   const o = find(value);
-  if (!o) { $('dest').innerHTML = `<span class="tx"><span class="t1">${spaces.length ? 'Choose where it goes' : 'No spaces in aimeros'}</span></span>${icon('chevdown', 'chev')}`; return; }
-  const ico = o.conv ? aicon(o.conv) : `<span class="aicon new">${icon('plus')}</span>`;
-  const t1 = o.conv ? o.conv.title : `New ${o.run === 'codex' ? 'Codex' : 'Claude'} conversation`;
-  $('dest').innerHTML = `<span class="ico">${ico}${tile(o.sp)}</span><span class="tx"><span class="t1">${esc(t1)}</span><span class="t2">${esc(o.sp.label)}${o.conv && o.conv.status === 'working' ? ' · working' : o.conv && o.conv.status === 'blocked' ? ' · blocked' : ''}</span></span>${icon('chevdown', 'chev')}`;
+  if (!o) { $('dest').innerHTML = `<span class="tx"><span class="t1">${spaces.length ? 'Choose where it goes' : 'No conversations in aimeros'}</span></span>${icon('chevdown', 'chev')}`; return; }
+  const c = o.conv;
+  $('dest').innerHTML = `<span class="ico">${aicon(c)}${tile(o.sp)}</span><span class="tx"><span class="t1">${esc(c.title)}</span><span class="t2">${esc(o.sp.label)}${c.status === 'working' ? ' · working' : c.status === 'blocked' ? ' · blocked' : ''}</span></span>${icon('chevdown', 'chev')}`;
   $('dest').style.cssText = varsOf(o.sp);
   $('dest').dataset.value = value;
 }
@@ -99,15 +96,19 @@ function drawList() {
   for (const sp of spaces) {
     const rows = all.filter((o) => o.sp === sp && hit(o));
     if (!rows.length) continue;
-    html += `<div class="grp" role="group" aria-label="${esc(sp.label)}" style="${varsOf(sp)}"><div class="gh">${tile(sp)}<span class="nm">${esc(sp.label)}</span></div>`;
-    for (const o of rows) {
-      const sel = o.value === value;
-      if (o.conv) html += `<div class="opt" role="option" id="o-${esc(o.value)}" data-value="${esc(o.value)}" aria-selected="${sel}">${aicon(o.conv)}<span class="ct">${esc(o.conv.title)}</span><span class="cr">${right(o.conv)}${icon('check', 'ck')}</span></div>`;
-      else html += `<div class="opt new" role="option" id="o-${esc(o.value)}" data-value="${esc(o.value)}" aria-selected="${sel}"><span class="aicon new">${icon('plus')}</span><span class="ct">New ${o.run === 'codex' ? 'Codex' : 'Claude'} conversation</span><span class="cr">${icon('check', 'ck')}</span></div>`;
+    const attrs = (o) => `role="option" id="o-${esc(o.value)}" data-value="${esc(o.value)}" aria-selected="${o.value === value}"`;
+    const cr = (o) => `<span class="cr">${right(o.conv)}${icon('check', 'ck')}</span>`;
+    // One conversation: the space is the row, the conversation's title beside its name.
+    if (sp.convs.length === 1) {
+      const o = rows[0];
+      html += `<div class="grp" role="group" aria-label="${esc(sp.label)}" style="${varsOf(sp)}"><div class="opt solo" ${attrs(o)}>${tile(sp)}<span class="ct">${esc(sp.label)}</span><span class="cs">${esc(o.conv.title)}</span>${cr(o)}</div></div>`;
+      continue;
     }
+    html += `<div class="grp" role="group" aria-label="${esc(sp.label)}" style="${varsOf(sp)}"><div class="gh">${tile(sp)}<span class="nm">${esc(sp.label)}</span></div>`;
+    for (const o of rows) html += `<div class="opt" ${attrs(o)}>${aicon(o.conv)}<span class="ct">${esc(o.conv.title)}</span>${cr(o)}</div>`;
     html += '</div>';
   }
-  $('list').innerHTML = html || `<div class="empty">${spaces.length ? 'Nothing matches.' : 'No spaces in aimeros.'}</div>`;
+  $('list').innerHTML = html || `<div class="empty">${spaces.length ? 'Nothing matches.' : 'No conversations in aimeros.'}</div>`;
   const opts = rowsNow();
   const cur = opts.findIndex((el) => el.dataset.value === value);
   setActive(words.length ? 0 : cur >= 0 ? cur : 0);
@@ -192,21 +193,15 @@ async function send(e) {
   e.preventDefault();
   if (isOpen()) return;
   const dest = value, prompt = $('prompt').value;
-  if (!dest) return;
+  if (!dest.startsWith('t:')) return;
   const text = S.buildMessage({ ...cap, prompt });
   if (!text.trim()) return status('Nothing to send.', 'bad');
   $('send').disabled = true;
   $('send').classList.add('sending');
   status('Sending…');
   try {
-    if (dest.startsWith('t:')) {
-      const r = await api('/api/send', { t: dest.slice(2), text });
-      status(r.queued ? 'Queued: it is mid-turn.' : 'Sent.', 'ok');
-    } else {
-      const [, space, run] = dest.split(':');
-      await api('/api/tab/new', { space, run, prompt: text });
-      status('Started.', 'ok');
-    }
+    const r = await api('/api/send', { t: dest.slice(2), text });
+    status(r.queued ? 'Queued: it is mid-turn.' : 'Sent.', 'ok');
     $('send').classList.remove('sending');
     await chrome.storage.local.set({ lastDest: dest });
     setTimeout(close, 700);

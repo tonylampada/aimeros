@@ -7,7 +7,8 @@
   const S = root.AimerosShared;
   const elementOf = (node) => (node && node.nodeType === 1 ? node : node && node.parentElement) || null;
   const textOf = (el) => (el ? String(el.innerText != null && el.isConnected ? el.innerText : el.textContent) : '').replace(/ /g, ' ').trim();
-  // The aimeros mark (public/logo/full-draw/mark.svg), in the site's own icon colour.
+  // The aimeros mark (public/logo/full-draw/mark.svg), in the site's own icon colour, or aimeros gold (GOLD).
+  const GOLD = '#f3bf60';
   const MARK = '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" style="fill:currentColor;display:block"><path fill="none" stroke="currentColor" stroke-width=".72" d="M4 .6L1 8L4 15.4"/><path fill-rule="evenodd" d="M3 0Q16 8 3 16Q11 8 3 0"/><path fill-rule="evenodd" d="M0 7H11L10 4.5L16 8L10 11.5L11 9H0Z"/><path fill-rule="evenodd" transform="translate(13.5 2) scale(.45)" d="M0 -4Q.6 -.6 4 0Q.6 .6 0 4Q-.6 .6 -4 0Q-.6 -.6 0 -4"/></svg>';
 
   // Calls `scan` once per frame while the page changes: sites build their hover toolbars on the fly.
@@ -18,7 +19,7 @@
       .observe(doc.documentElement, { childList: true, subtree: true });
     run();
   }
-  function button(doc, cls, onClick) {
+  function button(doc, cls, onClick, color) {
     const b = doc.createElement('button');
     b.type = 'button';
     b.className = cls;
@@ -26,6 +27,7 @@
     b.setAttribute('aria-label', 'Send to aimeros');
     b.dataset.aimeros = 'send';
     b.innerHTML = MARK;
+    if (color) b.firstChild.style.color = color;
     // mousedown would move focus and close the toolbar under the pointer on some sites
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onClick(); });
@@ -104,8 +106,8 @@
           const more = tb.querySelector(slack.MORE);
           const native = more || tb.querySelector(slack.BUTTON);
           if (!msg || !native || !native.parentNode) continue;
-          // Slack's own classes give it the same size, colour and hover as its neighbours.
-          const b = button(doc, `${native.className} aimeros-action`, () => send(slack.fromMessage(msg, doc)));
+          // Slack's own classes give it the same size and hover as its neighbours; the mark itself is aimeros gold.
+          const b = button(doc, `${native.className} aimeros-action`, () => send(slack.fromMessage(msg, doc)), GOLD);
           native.parentNode.insertBefore(b, more || null);
         }
       });
@@ -155,7 +157,8 @@
     },
     buttons(doc, send) {
       let cur = null, hideT = 0;
-      const b = button(doc, 'aimeros-float', () => { if (cur && cur.isConnected) send(whatsapp.fromMessage(cur, doc)); hide(); });
+      // aimeros's own bubble, not one of WhatsApp's buttons: gold on dark, as the app's mark.
+      const b = button(doc, 'aimeros-float', () => { if (cur && cur.isConnected) send(whatsapp.fromMessage(cur, doc)); hide(); }, GOLD);
       b.style.cssText = 'position:fixed;z-index:2147483646;display:none;width:30px;height:30px;border-radius:50%;border:0;padding:6px;cursor:pointer;'
         + 'background:rgba(32,44,51,.92);color:#e9edef;box-shadow:0 1px 4px rgba(0,0,0,.35);';
       b.addEventListener('mouseenter', () => clearTimeout(hideT));
@@ -278,5 +281,5 @@
   ];
   const forHost = (host) => { const s = SITES.find((x) => x.host.test(String(host || ''))); return s ? s.rules : null; };
 
-  root.AimerosSites = { slack, whatsapp, github, forHost, MARK };
+  root.AimerosSites = { slack, whatsapp, github, forHost, MARK, GOLD };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

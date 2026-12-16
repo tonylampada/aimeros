@@ -145,7 +145,7 @@ module.exports = (ctx) => {
 | `POST /api/space/rename` | `{space, name}` | `{ok}` |
 | `POST /api/space/order` | `{ids}` | `{ok}` |
 | `POST /api/space/new` | `{name, folder}` | `{id, tab, terminal}` |
-| `POST /api/tab/new` | `{space, run, prompt?}`; `run` is `"shell"`, `"claude"` or `"codex"`; a `prompt` starts the agent on it (`claude <prompt>`), a 400 with a shell | `{tab, terminal}` |
+| `POST /api/tab/new` | `{space, run}`; `run` is `"shell"`, `"claude"` or `"codex"` | `{tab, terminal}` |
 | `POST /api/tab/rename` | `{space, tab, name}` | `{ok}` |
 | `POST /api/tab/order` | `{space, ids}` | `{ok}` |
 | `POST /api/tab/close` | `{space, tab}` | `{ok, space_closed}` |

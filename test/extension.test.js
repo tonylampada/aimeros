@@ -1,9 +1,8 @@
 // The browser extension (extension/): its pure logic, and what the server does for it:
-// extension origins may write, other sites may not (every write route and the sockets), and a new tab may start on a prompt.
+// extension origins may write, other sites may not (every write route and the sockets).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const WebSocket = require('ws');
 const S = require('../extension/lib/shared');
@@ -61,17 +60,19 @@ test('githubRef: issue and pull request numbers and titles', () => {
   assert.equal(S.githubRef('https://gitlab.com/o/r/issues/3', ''), null);
 });
 
-test('destinations: live agent conversations only, by space and most recent first', () => {
+test('destinations: live top-level agent conversations only, by space and most recent first; empty spaces left out', () => {
   const state = { spaces: [
-    { id: 'a', name: 'A', convs: [{ address: 't1', agent: 'claude-code', state: 'live', status_ms: 5, title: 'one' }, { address: 't2', agent: null, state: 'live', status_ms: 9 }] },
+    { id: 'a', name: 'A', convs: [{ address: 't1', agent: 'claude-code', state: 'live', status_ms: 5, title: 'one', depth: 0 }, { address: 't2', agent: null, state: 'live', status_ms: 9 },
+      { address: 't6', agent: 'claude-code', state: 'live', status_ms: 50, parent: 't1', depth: 1 }] },
+    { id: 'd', name: 'D', convs: [{ address: 't7', agent: 'claude-code', state: 'live', status_ms: 60, parent: 't1', depth: 1 }] },
     { id: 'b', name: 'B', convs: [{ address: 't3', agent: 'codex', state: 'live', status_ms: 7 }, { address: 't4', agent: 'codex', state: 'live', status_ms: 8, title: 'four' }, { address: 't5', agent: 'codex', state: 'finished', status_ms: 99 }] },
     { id: 'c', name: 'C', convs: [] },
   ] };
   const d = S.destinations(state);
-  assert.deepEqual(d.map((s) => s.id), ['b', 'a', 'c']);
+  assert.deepEqual(d.map((s) => s.id), ['b', 'a']);
   assert.deepEqual(d[0].convs.map((c) => [c.address, c.title]), [['t4', 'four'], ['t3', 't3']]);
   assert.deepEqual(d[1].convs.map((c) => c.address), ['t1']);
-  assert.deepEqual(S.destinations({ spaces: [{ id: 'x', name: '📦 Export', theme: 'nord', convs: [] }] }).map((s) => [s.glyph, s.label, s.theme]), [['📦', 'Export', 'nord']]);
+  assert.deepEqual(S.destinations({ spaces: [{ id: 'x', name: '📦 Export', theme: 'nord', convs: [{ address: 't1', agent: 'codex', state: 'live' }] }] }).map((s) => [s.glyph, s.label, s.theme]), [['📦', 'Export', 'nord']]);
   assert.deepEqual([S.glyph('plain'), S.label('plain')], ['P', 'plain']);
 });
 
@@ -200,16 +201,9 @@ test('originAllowed: no Origin, the same host and browser extensions write; othe
   assert.ok(originAllowed(req('https://evil.example', 'GET')));
 });
 
-let t, fake, argvFile;
-test.before(async () => {
-  // A stand-in `claude` on the scratch core's PATH: it writes down its arguments and waits.
-  fake = fs.mkdtempSync(path.join(os.tmpdir(), 'am-fake-'));
-  argvFile = path.join(fake, 'argv');
-  fs.writeFileSync(path.join(fake, 'claude'), `#!/bin/sh\nprintf '%s\\0' "$@" > ${JSON.stringify(argvFile)}\nexec sleep 600\n`, { mode: 0o755 });
-  process.env.PATH = `${fake}:${process.env.PATH}`;
-  t = await boot({ spaces: [{ name: '📦 Export', tabs: 1 }] });
-});
-test.after(async () => { await t.stop(); fs.rmSync(fake, { recursive: true, force: true }); });
+let t;
+test.before(async () => { t = await boot({ spaces: [{ name: '📦 Export', tabs: 1 }] }); });
+test.after(async () => { await t.stop(); });
 
 const post = (p, body, origin) => fetch(t.url + p, {
   method: 'POST', headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify(body),
@@ -247,15 +241,4 @@ test('a foreign site cannot open the live socket or a terminal socket', async ()
   assert.equal(await opens('/live', t.url), true);
   assert.equal(await opens('/live', 'chrome-extension://abcdefghijklmnop'), true);
   assert.equal(await opens('/live'), true);
-});
-
-test('tab/new with a prompt starts the agent on it', async () => {
-  const prompt = 'Summarise this\n\n> a "quoted" line';
-  const r = await t.api('/api/tab/new', { space: t.spaces[0].id, run: 'claude', prompt });
-  assert.ok(r.terminal);
-  for (let i = 0; i < 100 && !fs.existsSync(argvFile); i++) await new Promise((ok) => setTimeout(ok, 50));
-  assert.deepEqual(fs.readFileSync(argvFile, 'utf8').split('\0').filter(Boolean), [prompt]);
-  const status = (n) => (e) => e.status === n;
-  await assert.rejects(t.api('/api/tab/new', { space: t.spaces[0].id, run: 'shell', prompt: 'x' }), status(400));
-  await assert.rejects(t.api('/api/tab/new', { space: t.spaces[0].id, run: 'claude', prompt: 5 }), status(400));
 });
