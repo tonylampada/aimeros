@@ -45,7 +45,8 @@ export function voiceFor(space) {
   const v = space?.voice;
   return {
     stt: { ...globalVoice.stt, ...v?.stt },
-    tts: { ...globalVoice.tts, ...v?.tts, params: { ...globalVoice.tts?.params, ...v?.tts?.params } },
+    tts: { ...globalVoice.tts, ...v?.tts, params: { ...globalVoice.tts?.params, ...v?.tts?.params },
+      voices: { ...globalVoice.tts?.voices, ...v?.tts?.voices } },
   };
 }
 
@@ -104,6 +105,10 @@ export const speech = {
       const on = b.dataset.speak === current?.key;
       b.setAttribute('aria-pressed', String(on));
       if (b.dataset.speak === 'test') b.textContent = on ? 'Stop' : 'Test';
+      else if (b.hasAttribute('data-preview')) {
+        b.textContent = on ? '■' : '▶';
+        b.setAttribute('aria-label', on ? 'Stop the preview' : 'Preview this voice');
+      }
       else {
         b.textContent = on ? '■' : '🔊';
         b.setAttribute('aria-label', on ? 'Stop reading' : 'Read aloud');

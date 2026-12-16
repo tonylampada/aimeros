@@ -29,10 +29,10 @@ test('terminal voice overrides survive global changes and the CLI sends speech b
   await once(engine, 'listening');
   t.after(() => engine.close());
   const url = 'http://127.0.0.1:' + engine.address().port;
-  await run('settings', 'set', 'voice.tts.voice', 'Nora', 'voice.stt.language', 'pt');
+  await run('settings', 'set', 'voice.tts.voices.pt', 'Nora', 'voice.stt.language', 'pt');
   await run('settings', 'set', '--global', 'voice.stt.url', url, 'voice.tts.url', url,
     'voice.stt.language', 'en', 'voice.tts.params.cfg_value', '2', 'voice.tts.params.inference_timesteps', '14');
-  assert.equal(await run('settings', 'get', '--global', 'voice.tts.voice'), null);
+  assert.equal(await run('settings', 'get', '--global', 'voice.tts.voices.pt'), null);
   const status = await run('voice', 'status');
   assert.equal(status.stt.ok, true);
   assert.deepEqual(status.tts.voices, ['Nora']);
@@ -42,9 +42,9 @@ test('terminal voice overrides survive global changes and the CLI sends speech b
   assert.deepEqual(speech.params, { cfg_value: 2, inference_timesteps: 14 });
   assert.ok(requests['/transcribe'].includes(audio));
   assert.match(requests['/transcribe'].toString(), /name="language"\r\n\r\npt/);
-  assert.equal(open(app.stateDir).state.spaces[app.spaces[0].id].voice.tts.voice, 'Nora');
+  assert.equal(open(app.stateDir).state.spaces[app.spaces[0].id].voice.tts.voices.pt, 'Nora');
   await run('settings', 'set', 'voice', 'null');
-  assert.equal(await run('settings', 'get', 'voice.tts.voice'), null);
+  assert.equal(await run('settings', 'get', 'voice.tts.voices.pt'), null);
 });
 
 test('disconnect cancels an in-flight OpenAI transcription', { timeout: 8000 }, async (t) => {
@@ -81,26 +81,33 @@ test('a space overrides only the voice and the language; stale engine overrides 
   await fetch(app.url + '/api/settings', { method: 'PATCH', body: JSON.stringify({ voice: { stt: { url: 'http://a.test' }, tts: { url: 'http://b.test', params: { cfg_value: 1 } } } }) });
 
   // Engine keys are refused, alone or beside allowed ones, and nothing is stored.
-  for (const voice of [{ stt: { url: 'http://x.test' } }, { tts: { params: { cfg_value: 3 } } }, { tts: { voice: 'Nora', url: 'http://x.test' } }]) {
+  for (const voice of [{ stt: { url: 'http://x.test' } }, { tts: { params: { cfg_value: 3 } } }, { tts: { voices: { pt: 'Nora' }, url: 'http://x.test' } },
+    { tts: { voice: 'Nora' } }, { tts: { voices: { fr: 'Nora' } } }]) {
     const r = await patch({ voice });
     assert.equal(r.status, 400, JSON.stringify(voice));
     assert.match((await r.json()).error, /global only/);
   }
   assert.equal(open(app.stateDir).state.spaces[sp.id]?.voice, undefined);
-  assert.equal((await patch({ voice: { tts: { voice: 'Nora' }, stt: { language: 'pt' } } })).status, 200);
+  assert.equal((await patch({ voice: { tts: { voices: { pt: 'Nora' } }, stt: { language: 'pt' } } })).status, 200);
+  assert.equal((await patch({ voice: { tts: { voices: { en: 'Ada' } } } })).status, 200);
 
   // An override written before the rule: its engine keys stay stored but count for nothing.
   const store = open(app.stateDir);
-  assert.deepEqual(store.state.spaces[sp.id].voice, { tts: { voice: 'Nora' }, stt: { language: 'pt' } });
+  assert.deepEqual(store.state.spaces[sp.id].voice, { tts: { voices: { pt: 'Nora', en: 'Ada' } }, stt: { language: 'pt' } });
+  const settings = await (await fetch(app.url + '/api/settings?space=' + sp.id)).json();
+  assert.deepEqual(settings.voice.tts.voices, { pt: 'Nora', en: 'Ada' });
+  const global = await (await fetch(app.url + '/api/settings')).json();
+  assert.deepEqual(global.voice.tts.voices, { pt: null, en: null });
   const { spaceVoice, mergeSpace } = require('../lib/voice');
   const stale = { stt: { url: 'http://old.test', language: 'pt' }, tts: { url: 'http://old.test', voice: 'Nora', params: { cfg_value: 9 } } };
   assert.deepEqual(spaceVoice(stale), { stt: { language: 'pt' }, tts: { voice: 'Nora' } });
   assert.equal(spaceVoice({ stt: { url: 'http://old.test' } }), null);
-  assert.deepEqual(mergeSpace(stale, { tts: { voice: 'Ada' } }), { stt: { language: 'pt' }, tts: { voice: 'Ada' } });
+  // The old single voice is kept (and still read) for the languages the space has not set again.
+  assert.deepEqual(mergeSpace(stale, { tts: { voices: { en: 'Ada' } } }), { stt: { language: 'pt' }, tts: { voices: { en: 'Ada' }, voice: 'Nora' } });
   const { effective } = require('../lib/voice');
-  const ctx = { store: { state: { settings: { voice: { stt: { url: 'http://a.test', language: null }, tts: { url: 'http://b.test', voice: null, params: { cfg_value: 1 } } } } } },
+  const ctx = { store: { state: { settings: { voice: { stt: { url: 'http://a.test', language: null }, tts: { url: 'http://b.test', voices: { pt: null, en: null }, params: { cfg_value: 1 } } } } } },
     spaceFor: () => ({ voice: stale }) };
-  assert.deepEqual(effective(ctx, new URL('http://x/?space=s')), { stt: { url: 'http://a.test', language: 'pt' }, tts: { url: 'http://b.test', voice: 'Nora', params: { cfg_value: 1 } } });
+  assert.deepEqual(effective(ctx, new URL('http://x/?space=s')), { stt: { url: 'http://a.test', language: 'pt' }, tts: { url: 'http://b.test', voices: { pt: 'Nora', en: 'Nora' }, params: { cfg_value: 1 } } });
 
   // The CLI refuses an engine key in a space before it asks.
   const env = { ...app.env, HC_TERMINAL_ID: sp.tabs[0].terminal };

@@ -10,7 +10,7 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   const conv = space.tabs[0].terminal;
   await page.evaluate(conv => AM.select({ conv, mode: 'chat' }), conv);
   await page.route('**/api/voice/status*', r => r.fulfill({ json: { stt: { ok: true }, tts: { ok: true } } }));
-  await page.route('**/api/tts/voices*', r => r.fulfill({ json: { voices: [{ id: 'nora', name: 'Nora' }] } }));
+  await page.route('**/api/tts/voices*', r => r.fulfill({ json: { voices: [{ id: 'nora', name: 'Nora', langs: ['en'] }] } }));
   const spoken = [];
   await page.route('**/api/tts/speech*', async r => {
     spoken.push([new URL(r.request().url()).searchParams.get('space'), r.request().postDataJSON().text]);
@@ -25,10 +25,10 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   await page.click('#voice [type=submit]');
   await page.waitForSelector('#mic');
   await page.click('[data-scope=space]');
-  await page.selectOption('#voice select', 'nora');
+  await page.selectOption('#voice [name=voice-en]', 'nora');
   await page.click('#voice [type=submit]');
-  await page.waitForFunction(() => AM.space().voice?.tts?.voice === 'nora');
-  assert.deepEqual(await page.evaluate(() => AM.space().voice), { tts: { voice: 'nora' } });
+  await page.waitForFunction(() => AM.space().voice?.tts?.voices?.en === 'nora');
+  assert.deepEqual(await page.evaluate(() => AM.space().voice), { tts: { voices: { en: 'nora' } } });
   await page.click('#settings [data-dismiss]');
   await page.evaluate(t => {
     AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', text: 'Old', id: 'a' }] });
@@ -50,6 +50,68 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   await page.click('#voice [type=submit]');
   await page.waitForSelector('#mic', { state: 'hidden' });
   assert.equal(await page.locator('#msgs [data-speak]').count(), 0);
+});
+
+test('a voice per language: each select lists its own voices with their gender, previews and saves its slot', async t => {
+  const app = await open({ spaces: [{ name: 'Langs' }] });
+  t.after(app.stop);
+  const { page, spaces: [space] } = app;
+  page.setDefaultTimeout(6000);
+  await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', body: JSON.stringify({ voice: { tts: { url: 'http://localhost:8883' } } }) }));
+  await page.route('**/api/voice/status*', r => r.fulfill({ json: { stt: { ok: true }, tts: { ok: true } } }));
+  await page.route('**/api/tts/voices*', r => r.fulfill({ json: { voices: [
+    { id: 'ana', name: 'Ana', langs: ['pt'], gender: 'female' },
+    { id: 'nora', name: 'Nora', langs: ['en'], gender: 'female' },
+    { id: 'liam', name: 'Liam', langs: ['en'], gender: 'male' },
+    { id: 'echo', name: 'Echo' },
+  ] } }));
+  const spoken = [];
+  await page.route('**/api/tts/speech*', async r => {
+    const { text, voice } = r.request().postDataJSON();
+    spoken.push([new URL(r.request().url()).searchParams.get('space'), voice, text]);
+    await r.request().response();
+  });
+  await page.evaluate(() => AM.emit('settings.open'));
+  await page.click('[data-section=voice]');
+  const options = name => page.locator(`#voice [name=${name}] option`).allTextContents();
+  await page.waitForFunction(() => document.querySelectorAll('#voice [name=voice-en] option').length === 4);
+  assert.deepEqual(await options('voice-pt'), ['Engine default', 'Ana · female', 'Echo']);
+  assert.deepEqual(await options('voice-en'), ['Engine default', 'Nora · female', 'Liam · male', 'Echo']);
+  assert.match(await page.textContent('#voice'), /Portuguese voice[\s\S]*English voice/);
+
+  // ▶ reads a sample in that language with the voice selected, saved or not; ■ stops it.
+  await page.selectOption('#voice [name=voice-en]', 'liam');
+  await page.click('#voice [data-preview=en]');
+  await page.waitForSelector('#voice [data-preview=en][aria-pressed=true]');
+  assert.equal(await page.textContent('#voice [data-preview=en]'), '■');
+  await page.click('#voice [data-preview=en]');
+  await page.waitForSelector('#voice [data-preview=en][aria-pressed=false]');
+  assert.equal(await page.textContent('#voice [data-preview=en]'), '▶');
+  await page.selectOption('#voice [name=voice-pt]', 'ana');
+  await page.click('#voice [data-preview=pt]');
+  await page.click('#voice [data-preview=pt]');
+  assert.deepEqual(spoken.map(([sp, v]) => [sp, v]), [[null, 'liam'], [null, 'ana']]);
+  assert.match(spoken[0][2], /English/);
+  assert.match(spoken[1][2], /português/);
+
+  // Save writes both slots globally; a space overrides one and inherits the other.
+  await page.click('#voice [type=submit]');
+  await page.waitForFunction(() => fetch('/api/settings').then(r => r.json()).then(s => s.voice.tts.voices.pt === 'ana'));
+  const global = await page.evaluate(() => fetch('/api/settings').then(r => r.json()));
+  assert.deepEqual(global.voice.tts.voices, { pt: 'ana', en: 'liam' });
+  await page.click('[data-scope=space]');
+  await page.waitForFunction(() => document.querySelector('#voice [name=voice-en]')?.value === 'liam');
+  assert.equal(await page.inputValue('#voice [name=voice-pt]'), 'ana');
+  await page.selectOption('#voice [name=voice-pt]', 'echo');
+  await page.click('#voice [type=submit]');
+  await page.waitForFunction(() => AM.space().voice?.tts?.voices?.pt === 'echo');
+  assert.deepEqual(await page.evaluate(() => AM.space().voice), { tts: { voices: { pt: 'echo' } } });
+  const scoped = await page.evaluate(id => fetch('/api/settings?space=' + id).then(r => r.json()), space.id);
+  assert.deepEqual(scoped.voice.tts.voices, { pt: 'echo', en: 'liam' });
+  await page.waitForSelector('#voice [data-unset="tts.voices.pt"]');
+  await page.click('#voice [data-unset="tts.voices.pt"]');
+  await page.waitForFunction(() => !AM.space().voice);
+  assert.deepEqual(app.errors, []);
 });
 
 test('dictation posts mono WAV, edits at the caret and discards the next take', async t => {

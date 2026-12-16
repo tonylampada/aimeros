@@ -29,12 +29,12 @@ curl -fsS --max-time 5 "$tts/v1/voices"
 
 ## 2. Save the working endpoints
 
-Replace the example ID with the actual ID from the list. Omit fields already configured correctly. Leave language automatic unless the user requested a language. The last two fields tune VoxCPM and can be omitted for other engines.
+Replace the example IDs with IDs from the list: one voice whose `langs` has `pt`, one with `en` (a voice with no `langs` can fill either). Omit fields already configured correctly. Leave language automatic unless the user requested a language. The last two fields tune VoxCPM and can be omitted for other engines.
 
 ```sh
-voice_id='replace-with-listed-id'
+pt_voice='replace-with-a-listed-pt-id' en_voice='replace-with-a-listed-en-id'
 aimeros settings set --global voice.stt.url "$stt" voice.tts.url "$tts" \
-  voice.tts.voice "$voice_id" voice.tts.params.cfg_value 2 voice.tts.params.inference_timesteps 14
+  voice.tts.voices.pt "$pt_voice" voice.tts.voices.en "$en_voice" voice.tts.params.cfg_value 2 voice.tts.params.inference_timesteps 14
 ```
 
 ## 3. Verify from the user's space

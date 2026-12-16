@@ -75,7 +75,7 @@ test('the space scope shows only what a space can override: theme, voice, langua
   await page.click('#settings-btn');
   // All spaces: everything, the servers, engine knobs, auto-read and the devices included.
   await page.click('#settings [data-section="voice"]');
-  for (const n of ['stt', 'language', 'tts', 'voice', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
+  for (const n of ['stt', 'language', 'tts', 'voice-pt', 'voice-en', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
   await page.click('#settings [data-section="notify"]');
   await page.waitForSelector('#notify .st');
   assert.equal(await page.locator('#notify [name=gpush]').count(), 1, 'the global push switch');
@@ -96,8 +96,8 @@ test('the space scope shows only what a space can override: theme, voice, langua
   await page.click('#settings [data-section="voice"]');
   await page.waitForSelector('#voice [name=language]');
   for (const n of ['stt', 'tts', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 0, n + ' is global only');
-  assert.equal(await page.locator('#voice [name=voice]').count(), 1);
-  assert.equal(await page.locator('#voice .src').count(), 2, 'language and voice, each with its source');
+  for (const n of ['voice-pt', 'voice-en']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
+  assert.equal(await page.locator('#voice .src').count(), 3, 'language and the two voices, each with its source');
   await page.fill('#voice [name=language]', 'pt');
   await page.click('#voice [type=submit]');
   await page.waitForFunction((sid) => window.AM.state.spaces.find((s) => s.id === sid).voice?.stt?.language === 'pt', id);
