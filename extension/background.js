@@ -12,6 +12,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   chrome.contextMenus.create({ id: 'read', title: 'Read aloud with aimeros', contexts: ['selection'] });
   if (reason === 'install' && !(await baseUrl())) chrome.runtime.openOptionsPage();
   applyRules();
+  injectOpenTabs();
 });
 chrome.runtime.onStartup.addListener(() => applyRules());
 
@@ -40,7 +41,18 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 });
 
 // ---------- capture ----------
-const captureFrame = (tabId, frameId) => chrome.tabs.sendMessage(tabId, { type: 'capture' }, { frameId }).catch(() => null);
+// Content scripts reach only pages loaded after the extension was installed or updated: tabs open from before
+// get them injected on install, and a frame that still does not answer is read directly.
+const captureFrame = (tabId, frameId) => chrome.tabs.sendMessage(tabId, { type: 'capture' }, { frameId })
+  .catch(() => null)
+  .then((cap) => cap || chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['capture.js', 'content.js'] })
+    .then(() => chrome.tabs.sendMessage(tabId, { type: 'capture' }, { frameId }))
+    .catch(() => null));
+async function injectOpenTabs() {
+  for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['capture.js', 'content.js'] }).catch(() => {});
+  }
+}
 // A shortcut does not say which frame: ask them all and take the one that holds a selection.
 async function captureTab(tab) {
   if (!tab) return { text: '' };

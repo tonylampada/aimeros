@@ -7,7 +7,7 @@
   "action": { "default_title": "Send to aimeros", "default_popup": "send.html", "default_icon": { "32": "icons/icon-32.png" } },
   "options_ui": { "page": "options.html", "open_in_tab": true },
   "background": { "service_worker": "background.js" },
-  "permissions": ["contextMenus", "storage", "offscreen", "declarativeNetRequest", "webNavigation"],
+  "permissions": ["contextMenus", "storage", "offscreen", "declarativeNetRequest", "webNavigation", "scripting"],
   "host_permissions": ["<all_urls>"],
   "content_scripts": [{
     "matches": ["<all_urls>"],
