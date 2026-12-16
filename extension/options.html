@@ -3,22 +3,32 @@
 <meta charset="utf-8">
 <title>aimeros extension</title>
 <link rel="stylesheet" href="ui.css">
-<style>body { max-width: 560px; padding: 24px; margin: 0 auto; }</style>
-<body>
-<h1><img src="icons/icon-32.png" alt="">aimeros</h1>
-<label for="base">aimeros address</label>
-<form class="row" id="baseForm"><input id="base" placeholder="http://127.0.0.1:7330" autocomplete="off" spellcheck="false"><button class="primary" type="submit">Connect</button></form>
-<div class="status" id="status"></div>
-<p class="muted">The extension sends to this address only. If you limited its site access in the browser, Connect asks for this one.</p>
+<body class="opts">
+<header class="head"><span data-mark></span><span class="brand">aimeros</span><span class="what">Extension</span><span class="grow"></span><span class="muted" id="version"></span><span class="conn" id="conn"></span></header>
+<div class="page">
+  <div class="sgh">Connection</div>
+  <div class="sgroup">
+    <div class="srow"><form id="baseForm"><input class="field" id="base" placeholder="http://127.0.0.1:7330" autocomplete="off" spellcheck="false" aria-label="aimeros address"><button class="btn pri" type="submit">Connect</button></form></div>
+    <div class="srow"><div class="sl"><div class="status" id="status"></div><small>The extension sends to this address only. If you limited its site access in the browser, Connect asks for this one.</small></div></div>
+    <div class="srow theme-row"><div class="sl"><span class="sn">Theme</span><small id="themeName">aimeros's default, until it connects</small></div><div class="sc sw" id="swatch"></div></div>
+  </div>
 
-<h2>Shortcuts</h2>
-<p class="muted">Send to aimeros: <kbd id="kSend">—</kbd> · Read aloud: <kbd id="kRead">—</kbd> (again, or <kbd>Esc</kbd>, stops). <a href="#" id="shortcuts">Change them</a></p>
+  <div class="sgh">Shortcuts</div>
+  <div class="sgroup">
+    <div class="srow"><div class="sl"><span class="sn">Send to aimeros</span><small>The selection, or the page</small></div><div class="sc"><kbd id="kSend">—</kbd></div></div>
+    <div class="srow"><div class="sl"><span class="sn">Read aloud</span><small>Again, or <kbd>Esc</kbd>, stops</small></div><div class="sc"><kbd id="kRead">—</kbd></div></div>
+    <div class="srow"><div class="sl"><small>A button on every Slack and WhatsApp message and GitHub comment sends that one whole.</small></div><div class="sc"><button class="btn" id="shortcuts" type="button">Change shortcuts</button></div></div>
+  </div>
 
-<h2>Unlocked sites</h2>
-<p class="muted">These open in the aimeros browser pane even when they refuse to be framed. A domain covers its subdomains. Sites with a login may look logged out there.</p>
-<ul class="domains" id="domains"></ul>
-<form class="row" id="addForm" style="margin-top:8px"><input id="domain" placeholder="example.com" autocomplete="off" spellcheck="false"><button type="submit">Unlock</button></form>
+  <div class="sgh">Unlocked sites</div>
+  <div class="sgroup">
+    <ul class="domains" id="domains"></ul>
+    <div class="srow"><form id="addForm"><input class="field" id="domain" placeholder="example.com" autocomplete="off" spellcheck="false" aria-label="Domain to unlock"><button class="btn" type="submit">Unlock</button></form></div>
+  </div>
+  <p class="sfoot">These open in the aimeros browser pane even when they refuse to be framed. A domain covers its subdomains. Sites with a login may look logged out there.</p>
+</div>
 <script src="lib/shared.js"></script>
+<script src="lib/theme.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

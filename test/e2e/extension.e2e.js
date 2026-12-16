@@ -1,5 +1,5 @@
 // The browser extension (extension/), loaded unpacked in Playwright's Chromium against a scratch aimeros:
-// Slack capture on a fixture, send to a new and to a live conversation, read aloud, and unlocking a framed site.
+// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, send to a new and to a live conversation, read aloud, and unlocking a framed site.
 // Branded Chrome no longer loads unpacked extensions from the command line, so this needs Playwright's Chromium;
 // it skips when none is installed.
 const test = require('node:test');
@@ -12,7 +12,8 @@ const { chromium } = require('playwright-core');
 const { boot } = require('../helpers/core');
 
 const EXT = path.join(__dirname, '../../extension');
-const FIXTURE = path.join(__dirname, '../fixtures/extension/slack.html');
+const FIX = (name) => fs.readFileSync(path.join(__dirname, '../fixtures/extension', name), 'utf8');
+const SHOTS = process.env.EXT_SHOTS; // a folder: the panel and the options page are saved there at their real size
 
 function chromiumPath() {
   const root = path.join(os.homedir(), '.cache/ms-playwright');
@@ -89,17 +90,139 @@ test('options: the address is saved and the connection checked', { skip }, async
   await page.close();
 });
 
-test('Slack: the author and the permalink of the selected message, also when it is grouped under the one above', { skip }, async () => {
+// A fixture served at the real site's address, so the extension's content scripts run on it as they would there.
+// The page's own world gets the same scripts too, to call the capture directly.
+async function sitePage(url, fixture) {
+  await ctx.route(url.replace(/[?#].*$/, '').replace(/\/[^/]*$/, '/**'), (r) => r.fulfill({ contentType: 'text/html', body: FIX(fixture) }));
   const page = await ctx.newPage();
-  await page.goto('about:blank');
-  await page.setContent(fs.readFileSync(FIXTURE, 'utf8'));
-  await page.addScriptTag({ path: path.join(EXT, 'capture.js') });
+  await page.goto(url);
+  for (const f of ['lib/shared.js', 'sites.js', 'capture.js']) await page.addScriptTag({ path: path.join(EXT, f) });
+  return page;
+}
+const selectNodes = (page, from, to) => page.evaluate(([a, b]) => {
+  const r = document.createRange(); r.setStartBefore(document.querySelector(a)); r.setEndAfter(document.querySelector(b || a));
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+}, [from, to]);
+const capture = (page) => page.evaluate(() => { const c = AimerosCapture.capture(window); delete c.url; delete c.title; return c; });
+// What the button (or a shortcut) leaves for the send panel.
+async function watchPending() {
+  await sw.evaluate(() => {
+    globalThis.lastPending = null;
+    if (!globalThis.pendingWatch) globalThis.pendingWatch = chrome.storage.session.onChanged.addListener((c) => { if (c.pending && c.pending.newValue) globalThis.lastPending = c.pending.newValue; });
+  });
+  return async () => { const p = await until(() => sw.evaluate(() => globalThis.lastPending)); delete p.at; return p; };
+}
+// The panel a button opened, on that capture; closed once seen. A popup the browser shows is not a page: then
+// the capture having been taken is what tells it opened.
+async function panelShows(text) {
+  const panel = await until(async () => ctx.pages().find((x) => /\/send\.html/.test(x.url()))
+    || (!(await sw.evaluate(() => chrome.storage.session.get('pending'))).pending && 'popup'));
+  if (panel === 'popup') return;
+  await until(async () => (await panel.textContent('#quote').catch(() => null)) === text);
+  const src = await panel.textContent('#src');
+  await panel.close();
+  return src;
+}
+
+test('Slack: the author, the permalink and the channel of a selection; the header line it took in is dropped', { skip }, async () => {
+  const page = await sitePage('https://app.slack.com/client/T0EXAMPLE/C0123ABCD', 'slack.html');
   const read = (id) => page.evaluate((id) => AimerosCapture.slack(document, document.getElementById(id).firstChild), id);
   assert.deepEqual(await read('first'), { author: 'Ana Souza', link: 'https://example.slack.com/archives/C0123ABCD/p1712345678000100' });
   assert.deepEqual(await read('second'), { author: 'Ana Souza', link: 'https://example.slack.com/archives/C0123ABCD/p1712345690000200' });
   assert.deepEqual(await read('outside'), {});
+  // The whole message selected, sender and time included: the quote is the text alone.
+  await selectNodes(page, '#m1 [data-qa="message_sender_name"]', '#first');
+  assert.deepEqual(await capture(page), { text: 'The export job times out after 30 s on large projects.', site: 'slack', author: 'Ana Souza', link: 'https://example.slack.com/archives/C0123ABCD/p1712345678000100', chat: '#general' });
+  // A reply in a thread: its link names the thread.
+  await selectNodes(page, '#reply');
+  assert.equal((await capture(page)).link, 'https://example.slack.com/archives/C0123ABCD/p1712345700000300?thread_ts=1712345678.000100&cid=C0123ABCD');
   await page.close();
 });
+
+test('Slack: the aimeros button joins the hover toolbar once, and sends the whole message', { skip }, async () => {
+  const page = await sitePage('https://app.slack.com/client/T0EXAMPLE/C0123ABCD', 'slack.html');
+  const pending = await watchPending();
+  await page.hover('#m2 #second');
+  const btn = await page.waitForSelector('#m2 [data-qa="message-actions"] [data-aimeros]');
+  await new Promise((r) => setTimeout(r, 300)); // more mutations: still one
+  assert.equal(await page.locator('#m2 [data-aimeros]').count(), 1);
+  // Slack's own classes and place: before "more actions", the same size as its neighbours.
+  assert.deepEqual(await btn.evaluate((b) => [b.getAttribute('aria-label'), b.title, b.nextElementSibling.dataset.qa, b.classList.contains('c-message_actions__button')]), ['Send to aimeros', 'Send to aimeros', 'more_message_actions', true]);
+  const [mine, theirs] = await page.evaluate(() => [document.querySelector('[data-aimeros]'), document.querySelector('[data-qa="start_thread"]')].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
+  assert.deepEqual(mine, theirs);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'slack-toolbar.png'), clip: { x: 0, y: 0, width: 720, height: 220 } });
+  // Away and back: Slack builds a new toolbar, which gets its own one button.
+  await page.mouse.move(5, 600);
+  await page.hover('#m2 #second');
+  await page.waitForSelector('#m2 [data-qa="message-actions"] [data-aimeros]');
+  assert.equal(await page.locator('#m2 [data-aimeros]').count(), 1);
+  await page.click('#m2 [data-aimeros]');
+  const p = await pending();
+  assert.equal(p.text, 'Could someone look at the queue settings?');
+  assert.deepEqual([p.site, p.author, p.link, p.chat], ['slack', 'Ana Souza', 'https://example.slack.com/archives/C0123ABCD/p1712345690000200', '#general']);
+  assert.equal(p.url, 'https://app.slack.com/client/T0EXAMPLE/C0123ABCD');
+  // It opens the panel on that message.
+  const src = await panelShows(p.text);
+  if (src) assert.match(src, /Ana Souza · #general/);
+  // In the thread: the reply's link carries thread_ts.
+  const pending2 = await watchPending();
+  await page.hover('#t2');
+  await page.click('#t2 [data-aimeros]');
+  const q = await pending2();
+  assert.deepEqual([q.text, q.author, q.link], ['Raising the limit to 120 s fixed it here.', 'Rui Prado', 'https://example.slack.com/archives/C0123ABCD/p1712345700000300?thread_ts=1712345678.000100&cid=C0123ABCD']);
+  await panelShows(q.text);
+  await page.close();
+});
+
+test('WhatsApp: the sender, chat and time of a selected message; the button beside a hovered one', { skip }, async () => {
+  const page = await sitePage('https://web.whatsapp.com/', 'whatsapp.html');
+  await selectNodes(page, '#wa1');
+  assert.deepEqual(await capture(page), { text: 'Chapter four is shorter than I thought.', site: 'whatsapp', nolink: true, author: 'Bruno Lima', time: '09:15, 3/14/2026', chat: 'Book club' });
+  const pending = await watchPending();
+  await page.hover('#wa2');
+  const b = await page.waitForSelector('button[data-aimeros]', { state: 'visible' });
+  await b.click();
+  const p = await pending();
+  assert.deepEqual([p.text, p.author, p.chat, p.nolink], ["Let's meet on Thursday then.", 'Carla Dias', 'Book club', true]);
+  await panelShows(p.text);
+  await page.close();
+});
+
+test('GitHub: a comment\'s author and permalink, a diff\'s file and lines, a file view\'s lines; a button per comment', { skip }, async () => {
+  const page = await sitePage('https://github.com/acme/widgets/pull/7/files', 'github.html');
+  await selectNodes(page, '#c1');
+  assert.deepEqual(await capture(page), { text: 'The retry loop never backs off.', site: 'github', author: 'octo-dev', link: 'https://github.com/acme/widgets/issues/7#issuecomment-1001' });
+  await selectNodes(page, '#c2');
+  assert.deepEqual(await capture(page), { text: 'Agreed, add jitter.', site: 'github', author: 'pat-reviewer', link: 'https://github.com/acme/widgets/issues/7#issuecomment-1002' });
+  await selectNodes(page, '#d41', '#d42');
+  const sha = 'abc123def4567890abc123def4567890abc12345';
+  const d = await capture(page);
+  assert.match(d.text, /^const delay = base;\s+await sleep\(delay\);$/);
+  assert.deepEqual([d.site, d.code, d.link], ['github', { path: 'lib/retry.js', lines: [41, 42], ref: sha }, `https://github.com/acme/widgets/blob/${sha}/lib/retry.js#L41-L42`]);
+  // One button in each comment's header, before its "…" menu; a click sends that comment.
+  await page.waitForFunction(() => document.querySelectorAll('[data-aimeros]').length === 2);
+  const pending = await watchPending();
+  await page.click('[data-testid="comment-header"] [data-aimeros]');
+  const p = await pending();
+  assert.deepEqual([p.text, p.author, p.link], ['Agreed, add jitter.', 'pat-reviewer', 'https://github.com/acme/widgets/issues/7#issuecomment-1002']);
+  await panelShows(p.text);
+  await page.close();
+
+  const blob = await sitePage('https://github.com/acme/widgets/blob/main/lib/retry.js', 'github.html');
+  await blob.evaluate(() => { const ta = document.querySelector('#read-only-cursor-text-area'); ta.focus(); ta.setSelectionRange(ta.value.indexOf('function'), ta.value.indexOf('}')); });
+  const c = await capture(blob);
+  assert.deepEqual(c.code, { path: 'lib/retry.js', ref: 'main', lines: [2, 3] });
+  assert.equal(c.link, 'https://github.com/acme/widgets/blob/main/lib/retry.js#L2-L3');
+  assert.match(c.text, /^function next\(n\) \{\n {2}return base/);
+  await blob.close();
+});
+
+// The destination picker, by mouse.
+async function pick(page, value) {
+  await page.click('#dest');
+  await page.click(`#list .opt[data-value="${value}"]`);
+  assert.equal(await page.getAttribute('#dest', 'data-value'), value);
+}
 
 async function selectIn(frame, selector) {
   await frame.evaluate((s) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(s)); getSelection().removeAllRanges(); getSelection().addRange(r); }, selector);
@@ -120,9 +243,9 @@ test('send: the selection of any frame, to a new Claude conversation, then to th
   await sw.evaluate((c) => chrome.storage.session.set({ pending: { ...c, at: Date.now() } }), cap);
   const pop = await ctx.newPage();
   await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
-  await pop.waitForSelector('#dest option', { state: 'attached' });
+  await pop.waitForSelector('#dest[data-value]');
   assert.equal(await pop.textContent('#quote'), '/inner');
-  await pop.selectOption('#dest', `new:${t.spaces[0].id}:claude`);
+  await pick(pop, `new:${t.spaces[0].id}:claude`);
   await pop.fill('#prompt', 'Look at this');
   const closed = pop.waitForEvent('close');
   await pop.click('#send');
@@ -135,14 +258,114 @@ test('send: the selection of any frame, to a new Claude conversation, then to th
   await sw.evaluate(() => chrome.storage.session.set({ pending: { text: 'second', url: 'https://a.io/', title: 'A', at: Date.now() } }));
   const pop2 = await ctx.newPage();
   await pop2.goto(`chrome-extension://${extId}/send.html?window=1`);
-  await pop2.waitForSelector(`#dest option[value="t:${conv.address}"]`, { state: 'attached' });
-  await pop2.selectOption('#dest', `t:${conv.address}`);
+  await pop2.waitForSelector('#dest[data-value]');
+  await pick(pop2, `t:${conv.address}`);
   await pop2.fill('#prompt', 'And this');
   await pop2.press('#prompt', 'Control+Enter');
   const typed = await until(() => fs.existsSync(fake + '/typed') && /A — https:\/\/a\.io\//.test(fs.readFileSync(fake + '/typed', 'utf8')) && fs.readFileSync(fake + '/typed', 'utf8'));
   assert.match(typed, /And this/);
   assert.match(typed, /> second/);
   if (!pop2.isClosed()) await pop2.waitForEvent('close'); // it closes itself once sent
+  await page.close();
+});
+
+test('the panel: aimeros\'s default dark theme before the first connection, then the user\'s, and the destination space\'s', { skip }, async () => {
+  const bg = (page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+  const { base } = await sw.evaluate(() => chrome.storage.local.get('base'));
+  await sw.evaluate(() => chrome.storage.local.remove(['base', 'themeCache']));
+  let pop = await ctx.newPage();
+  await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
+  await pop.waitForSelector('#need:not([hidden])');
+  assert.equal(await bg(pop), '#111216');
+  await pop.close();
+  await sw.evaluate((base) => chrome.storage.local.set({ base }), base);
+
+  // The user's theme (Nord); a space with its own (Dracula) tints the panel when it is the destination.
+  await t.api('/api/theme', { theme: 'nord' });
+  const S0 = t.spaces[0].id;
+  await t.api('/api/space/theme', { space: S0, theme: 'dracula' });
+  await sw.evaluate(() => chrome.storage.local.remove('lastDest'));
+  await sw.evaluate(() => chrome.storage.session.set({ pending: { text: 'A line to send.', url: 'https://a.example/', title: 'A page', at: Date.now() } }));
+  pop = await ctx.newPage();
+  await pop.setViewportSize({ width: 480, height: 600 });
+  await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
+  await pop.waitForSelector('#dest[data-value]');
+  assert.equal(await bg(pop), '#282a36'); // the destination's space: Dracula
+  const cache = (await sw.evaluate(() => chrome.storage.local.get('themeCache'))).themeCache;
+  assert.equal(cache.theme, 'nord');
+  assert.equal(cache.spaces[S0], 'dracula');
+  assert.equal(Object.keys(cache.themes).length, 16);
+  await until(async () => (await pop.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(40, 42, 54)');
+  await t.api('/api/space/theme', { space: S0, theme: null });
+  await pop.close();
+  // Kept: the next panel wears the user's theme (Nord) from its first frame, before the server answers.
+  pop = await ctx.newPage();
+  await pop.route(`${t.url}/**`, (r) => new Promise((ok) => setTimeout(ok, 800)).then(() => r.continue()));
+  await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
+  await until(async () => (await bg(pop)) === '#2e3440');
+  await pop.close();
+  await t.api('/api/theme', { theme: 'aimeros' });
+});
+
+test('the picker: every space with its conversations and "New …"; it works with the keyboard', { skip }, async () => {
+  const S0 = t.spaces[0].id;
+  await sw.evaluate(() => chrome.storage.session.set({ pending: { text: 'The export job times out after 30 s on large projects.', url: 'https://app.slack.com/client/T0EXAMPLE/C0123ABCD', title: 'general (Channel) - Example - Slack', site: 'slack', chat: '#general', author: 'Ana Souza', link: 'https://example.slack.com/archives/C0123ABCD/p1712345678000100', at: Date.now() } }));
+  await sw.evaluate((v) => chrome.storage.local.set({ lastDest: v }), `new:${S0}:claude`);
+  const pop = await ctx.newPage();
+  await pop.setViewportSize({ width: 480, height: 600 });
+  await pop.goto(`chrome-extension://${extId}/send.html?window=1`);
+  await pop.waitForSelector('#dest[data-value]');
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:claude`); // the last one, remembered
+  if (SHOTS) await pop.screenshot({ path: path.join(SHOTS, 'send-panel.png') });
+  await pop.focus('#dest');
+  await pop.keyboard.press('ArrowDown');
+  await pop.waitForSelector('#pop:not([hidden])');
+  assert.equal(await pop.evaluate(() => document.activeElement.id), 'filter');
+  // The space with its glyph and name, its live conversations with their agent icon, and the two "New" rows.
+  assert.equal(await pop.textContent('#list .gh .stile'), '📦');
+  assert.equal(await pop.textContent('#list .gh .nm'), 'Export');
+  const rows = await pop.$$eval('#list .opt', (els) => els.map((e) => [e.dataset.value, e.querySelector('.ct').textContent, !!e.querySelector('.aicon .sd') || e.classList.contains('new')]));
+  assert.deepEqual(rows.slice(-2).map((r) => r[1]), ['New Claude conversation', 'New Codex conversation']);
+  assert.ok(rows.every((r) => r[2]));
+  if (SHOTS) { await new Promise((r) => setTimeout(r, 250)); await pop.screenshot({ path: path.join(SHOTS, 'send-picker.png') }); }
+  // The chosen row is the active one; ↓ moves on; Enter takes it.
+  const act = () => pop.$eval('#list .opt.act', (e) => e.dataset.value);
+  assert.equal(await act(), `new:${S0}:claude`);
+  await pop.keyboard.press('ArrowDown');
+  assert.equal(await act(), `new:${S0}:codex`);
+  await pop.keyboard.press('ArrowDown'); // wraps around
+  assert.equal(await act(), rows[0][0]);
+  await pop.keyboard.press('ArrowUp');
+  await pop.keyboard.press('Enter');
+  await pop.waitForSelector('#pop[hidden]', { state: 'attached' });
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:codex`);
+  assert.equal(await pop.evaluate(() => document.activeElement.id), 'prompt');
+  // Type to filter: from the closed field, a letter opens it with that letter.
+  await pop.focus('#dest');
+  await pop.keyboard.type('new cl');
+  assert.equal(await pop.inputValue('#filter'), 'new cl');
+  assert.deepEqual(await pop.$$eval('#list .opt', (els) => els.map((e) => e.dataset.value)), [`new:${S0}:claude`]);
+  await pop.keyboard.type('zzz');
+  assert.match(await pop.textContent('#list'), /Nothing matches/);
+  // Esc closes the list, not the panel; a second Esc closes the panel.
+  await pop.keyboard.press('Escape');
+  await pop.waitForSelector('#pop[hidden]', { state: 'attached' });
+  assert.equal(await pop.getAttribute('#dest', 'data-value'), `new:${S0}:codex`);
+  assert.ok(!pop.isClosed());
+  const closed = pop.waitForEvent('close');
+  pop.keyboard.press('Escape').catch(() => {}); // the page goes away under the key
+  await closed;
+});
+
+test('options: the theme row shows the theme in use', { skip }, async () => {
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 680, height: 760 });
+  await page.goto(`chrome-extension://${extId}/options.html`);
+  await until(async () => /Connected/.test(await page.textContent('#status')));
+  await until(async () => /Aimeros, from aimeros/.test(await page.textContent('#themeName')));
+  assert.equal(await page.locator('#swatch i').count(), 5);
+  assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+$/);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'options.png') });
   await page.close();
 });
 

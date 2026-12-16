@@ -16,14 +16,30 @@ Shortcuts are set at `chrome://extensions/shortcuts` (the options page links the
 
 ### Send to an agent
 
-Right-click a selection (or a page, a link, a frame) → **Send to aimeros**, press `Alt+Shift+S`, or click the toolbar button. A small panel shows what was captured and asks:
+Right-click a selection (or a page, a link, a frame) → **Send to aimeros**, press `Alt+Shift+S`, click the toolbar button, or click the aimeros mark on a message (below). A small panel shows what was captured and asks:
 
-- **To**: a live agent conversation, grouped by space with the most recent first, or **New Claude / New Codex conversation** in a space. The last choice is remembered.
+- **To**: a picker drawn like the app's sidebar. Each space with its emoji and name, in its own theme; its live agent conversations, the most recent first, with their agent icon and status (working, blocked, done); then **New Claude / New Codex conversation**. It works with the keyboard: `↓`, `Enter` or any letter opens it, typing filters, `↑`/`↓` move, `Enter` picks, `Esc` closes it (a second `Esc` closes the panel). The last choice is remembered.
 - **Prompt**: what the agent should do with it. `Ctrl+Enter` sends.
 
-The agent receives the prompt, then the selection as a quote, then a `Source:` block: the page title and URL, and when the page tells, the Slack message's author and permalink, or the GitHub issue or pull request number and title.
+The agent receives the prompt, then the selection as a quote, then a `Source:` block: the page title and URL, and what the site tells (below).
 
 A live conversation gets it typed in (`POST /api/send`; mid-turn it waits in the agent's queue). A new one starts with it as its first message (`POST /api/tab/new` with `prompt`).
+
+### Slack, WhatsApp and GitHub
+
+The rules for each site are in `sites.js`, in one place: what to read, and where the button goes.
+
+| Site | A selection tells | The aimeros button |
+|---|---|---|
+| Slack | the author, the permalink (with `thread_ts` for a reply in a thread), the channel or DM. When the selection took in the sender's name and time, the quote drops them. | In the toolbar Slack shows on hover over a message (reactions, reply, forward, save, ⋮), before ⋮, with Slack's own button classes. One click sends the whole message: its text without the name and time, the author, the permalink, the channel. |
+| WhatsApp Web | the sender, the chat (contact or group), the time. WhatsApp has no permalinks: the Source block says so, and the chat name stands in for one. | Beside the hovered message, a small floating button of the extension's own. WhatsApp's own hover menu (the bubble's ⌄) is built from obfuscated class names and opens in a React portal, so a button inside it would break with any WhatsApp release; the floating one depends only on the message's `data-pre-plain-text` and sits outside WhatsApp's DOM. |
+| GitHub | in a comment: its author and permalink (`#issuecomment-…`, `#discussion_r…`). In code (a pull request diff, or a file view): the file path, the line range and the commit or ref, with a `blob/…#Lx-Ly` link. The issue or pull request number and title, as before. | In each comment's header, before its "…" menu (the classic timeline and the React issue view). One click sends the comment's text, author and permalink. |
+
+Slack builds its toolbar on hover: a `MutationObserver` (at most once a frame) finds new toolbars and adds the button once per toolbar. When a site's markup changes and a selector no longer matches, no button is added and the extra fields are left out; the text, URL and title still go.
+
+### Theme
+
+The send panel and the options page wear the user's aimeros theme: the colours of `public/next/themes.js` (read from `/assets/themes.js`) and the active theme from `GET /api/state` (`theme`, and each space's `theme`). They are kept in `chrome.storage.local` (`themeCache`), so a page opens in the right colours before the server answers; before the first connection it is aimeros's default dark theme. The send panel takes the theme of the space it is sending to, as the app does per space. The type is aimeros's Inter, from the server, and the controls are the app's: the quote as a chat blockquote, the composer's box and round send button, Settings' grouped cards.
 
 ### Read aloud
 
@@ -51,7 +67,8 @@ The extension talks only to the address you set. aimeros accepts writes from bro
 - **Logged-out sites.** An unlocked site with a login may look logged out inside the pane: the browser treats its cookies there as third-party. Not handled in v1; open it in a tab.
 - **The rule matches the aimeros host, not its port.** Chrome's rules have no port, so another page served from the same host (say, a dev server on `127.0.0.1`) could also frame an unlocked domain.
 - **Unlock removes the whole CSP** of the framed page, not only `frame-ancestors`: Chrome's rules cannot edit one directive.
-- **Slack** is read from its web client's markup (sender name, timestamp link). When Slack changes it, the author and link are left out; the text, URL and title still go.
+- **Slack, WhatsApp and GitHub** are read from their web clients' markup (`sites.js`). When a site changes it, the button is not added and the author, link and chat are left out; the text, URL and title still go.
+- **GitHub refs with a slash** (`feature/x`) cannot be told from the path in a file view's address: the first segment is taken as the ref.
 - **Safari**: the code avoids Chrome-only APIs except `chrome.offscreen` (audio) and `chrome.action.openPopup`, which falls back to a small window. A Safari port needs another place to play audio.
 
 ## Files
@@ -60,16 +77,19 @@ The extension talks only to the address you set. aimeros accepts writes from bro
 |---|---|
 | `manifest.json` | permissions, the content script, the shortcuts |
 | `background.js` | the service worker: menus, shortcuts, capture, read aloud, unlock rules, failed-frame relay |
-| `lib/shared.js` | pure logic (message, rules, domains, destinations, speech chunks), tested by `test/extension.test.js` |
-| `capture.js`, `content.js` | the content script: the selection, Slack's author and link, `Esc`, the bridge to the aimeros page |
-| `send.html/js` | the send panel |
-| `options.html/js` | address, shortcuts, unlocked domains |
+| `lib/shared.js` | pure logic (message, rules, domains, destinations, header stripping, Slack/WhatsApp/GitHub parsing, themes, speech chunks), tested by `test/extension.test.js` |
+| `lib/theme.js` | the pages' theme: kept, applied, refreshed from the server |
+| `sites.js` | the per-site rules: Slack, WhatsApp Web, GitHub |
+| `capture.js`, `content.js`, `buttons.js` | the content scripts: the selection and what the site tells, `Esc`, the bridge to the aimeros page, the aimeros button on messages |
+| `send.html/js` | the send panel and its destination picker |
+| `options.html/js` | address, theme, shortcuts, unlocked domains |
+| `ui.css` | the pages' look, after `public/next/css` |
 | `offscreen.html/js` | plays the PCM stream from `/api/tts/speech` |
 
 ## Tests
 
-- `node --test test/extension.test.js` (part of `npm test`): the pure logic, the origin guard and `tab/new` with a prompt.
-- `node --test test/e2e/extension.e2e.js` (part of `npm run e2e`): loads this folder in Playwright's Chromium (branded Chrome no longer loads unpacked extensions from the command line) against a scratch aimeros, and checks the options page, Slack capture on a fixture, sending to a new and a live conversation, read aloud and `Esc`, and unlocking a framed site. It skips when no Playwright Chromium is installed (`npx playwright-core install chromium`).
+- `node --test test/extension.test.js` (part of `npm test`): the pure logic (header stripping, Slack thread links and channels, WhatsApp senders, GitHub code links, the theme table read against the app's own, the theme fetch, cache and fallbacks), the origin guard and `tab/new` with a prompt.
+- `node --test test/e2e/extension.e2e.js` (part of `npm run e2e`): loads this folder in Playwright's Chromium (branded Chrome no longer loads unpacked extensions from the command line) against a scratch aimeros, and checks the options page, capture and the button on made-up Slack, WhatsApp and GitHub fixtures (`test/fixtures/extension/`, served at the sites' addresses), the panel's theme (default, the user's, the destination space's), the picker with the keyboard, sending to a new and a live conversation, read aloud and `Esc`, and unlocking a framed site. It skips when no Playwright Chromium is installed (`npx playwright-core install chromium`). With `EXT_SHOTS=<folder>` it saves screenshots of the panel (480×600), the picker, the options page and the Slack toolbar.
 
 ## The page bridge
 

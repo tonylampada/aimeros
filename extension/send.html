@@ -3,19 +3,30 @@
 <meta charset="utf-8">
 <title>Send to aimeros</title>
 <link rel="stylesheet" href="ui.css">
-<style>body { width: 440px; padding: 16px; } body.window { width: auto; }</style>
-<body>
-<h1><img src="icons/icon-32.png" alt="">Send to aimeros</h1>
-<div id="need" hidden><p>Set the aimeros address first.</p><button class="primary" id="setup">Open settings</button></div>
-<form id="form" hidden>
-  <div id="quoteBox"><div class="quote" id="quote"></div><div class="src" id="src"></div></div>
-  <label for="dest">To</label>
-  <select id="dest"></select>
-  <label for="prompt">Prompt</label>
-  <textarea id="prompt" placeholder="What should the agent do with this?"></textarea>
-  <div class="acts"><div class="status" id="status"></div><span class="muted"><kbd>Ctrl</kbd>+<kbd>Enter</kbd></span><button class="primary" id="send" type="submit">Send</button></div>
-</form>
+<body class="send">
+<header class="head"><span data-mark></span><span class="brand">aimeros</span><span class="what">Send</span><span class="grow"></span><span class="conn" id="conn" title="aimeros"></span></header>
+<div class="need" id="need" hidden><span>Set the aimeros address first.</span><button class="btn pri" id="setup">Open settings</button></div>
+<main id="form" hidden>
+  <section class="cap" id="cap">
+    <div class="quote" id="quote"></div>
+    <div class="src" id="src"></div>
+  </section>
+  <div class="lbl" id="destLabel">To</div>
+  <div class="picker" id="picker">
+    <button type="button" class="pick" id="dest" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="destLabel dest"></button>
+    <div class="pop" id="pop" hidden>
+      <label class="filter"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg><input id="filter" placeholder="Find a conversation or space" autocomplete="off" spellcheck="false" role="combobox" aria-controls="list" aria-autocomplete="list" aria-expanded="true"></label>
+      <div class="list" id="list" role="listbox" aria-label="Destinations"></div>
+    </div>
+  </div>
+  <form class="composer" id="composer">
+    <textarea id="prompt" placeholder="What should the agent do with this?" rows="3"></textarea>
+    <div class="crow2"><div class="status" id="status"></div><span class="hint"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
+      <button class="sendb" id="send" type="submit" title="Send (Ctrl+Enter)" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></div>
+  </form>
+</main>
 <script src="lib/shared.js"></script>
+<script src="lib/theme.js"></script>
 <script src="send.js"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 // The service worker: context menus, shortcuts, reading aloud through the offscreen page, and the unlock rules.
 importScripts('lib/shared.js');
 const S = globalThis.AimerosShared;
+const CONTENT = ['lib/shared.js', 'sites.js', 'capture.js', 'content.js', 'buttons.js'];
 
 const local = (keys) => chrome.storage.local.get(keys);
 const baseUrl = async () => (await local('base')).base || null;
@@ -45,12 +46,12 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 // get them injected on install, and a frame that still does not answer is read directly.
 const captureFrame = (tabId, frameId) => chrome.tabs.sendMessage(tabId, { type: 'capture' }, { frameId })
   .catch(() => null)
-  .then((cap) => cap || chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['capture.js', 'content.js'] })
+  .then((cap) => cap || chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: CONTENT })
     .then(() => chrome.tabs.sendMessage(tabId, { type: 'capture' }, { frameId }))
     .catch(() => null));
 async function injectOpenTabs() {
   for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
-    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['capture.js', 'content.js'] }).catch(() => {});
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: CONTENT }).catch(() => {});
   }
 }
 // A shortcut does not say which frame: ask them all and take the one that holds a selection.
@@ -155,5 +156,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return gh ? { ...cap, github: gh } : cap;
     }));
     case 'applyRules': return answer(applyRules());
+    // The button on a Slack, WhatsApp or GitHub message: that message, captured by the page.
+    case 'openSend': return answer(openSend({ ...msg.cap, url: (msg.cap && msg.cap.url) || (sender.tab && sender.tab.url), title: (sender.tab && sender.tab.title) || (msg.cap && msg.cap.title) }, sender.tab));
   }
 });

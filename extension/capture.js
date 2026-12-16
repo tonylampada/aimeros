@@ -1,49 +1,39 @@
-// What a frame can tell about the selection: its text, and on Slack the message's author and permalink.
-// A content script (all frames). It only reads the DOM; test/e2e/extension.e2e.js runs it against a Slack fixture.
+// What a frame can tell about the selection: its text, and on the sites lib/sites.js knows (Slack, WhatsApp Web,
+// GitHub) who wrote it, where it was, and its link. A content script (all frames), loaded after lib/shared.js and
+// sites.js. It only reads the DOM; test/e2e/extension.e2e.js runs it against fixtures.
 (function (root) {
-  // Slack's markup: one message per [data-qa="message_container"] (older builds: .c-message_kit__message).
-  const MESSAGE = '[data-qa="message_container"], .c-message_kit__message, .c-virtual_list__item';
-  const SENDER = '[data-qa="message_sender_name"], .c-message__sender_button, .c-message__sender';
-  const STAMP = 'a.c-timestamp, a[data-qa="timestamp"], a[href*="/archives/"][href*="/p"]';
+  const sites = () => root.AimerosSites;
 
-  const elementOf = (node) => (node && node.nodeType === 1 ? node : node && node.parentElement) || null;
-
-  // A message grouped under the one above it has no sender of its own: walk up the list to the one that does.
-  function senderFor(msg) {
-    for (let m = msg, i = 0; m && i < 40; i++) {
-      const s = m.querySelector(SENDER);
-      if (s && s.textContent.trim()) return s.textContent.trim();
-      const item = m.closest('.c-virtual_list__item') || m;
-      m = item.previousElementSibling;
-    }
-    return null;
-  }
-
+  // Slack's author and permalink for a node (kept for callers that ask only that).
   function slack(doc, node) {
-    const el = elementOf(node);
-    const msg = el && el.closest(MESSAGE);
+    const msg = sites().slack.messageOf(node);
     if (!msg) return {};
+    const { author, link } = sites().slack.meta(msg, doc);
     const out = {};
-    const author = senderFor(msg);
     if (author) out.author = author;
-    const a = msg.querySelector(STAMP);
-    if (a && a.href) out.link = a.href;
+    if (link) out.link = link;
     return out;
   }
 
-  // The frame's selection, or nothing; `deep` reads Slack.
+  // The frame's selection, or nothing; on a known site, what the site tells about it.
   function capture(win) {
     win = win || root;
     const doc = win.document;
     const sel = win.getSelection && win.getSelection();
     let text = sel ? String(sel).trim() : '';
-    // A selection inside a text field is not in getSelection on every engine.
-    const active = doc.activeElement;
-    if (!text && active && /^(TEXTAREA|INPUT)$/.test(active.tagName) && typeof active.selectionStart === 'number') {
-      text = active.value.slice(active.selectionStart, active.selectionEnd).trim();
-    }
     const out = { text, url: win.location.href, title: doc.title };
-    if (/(^|\.)slack\.com$/.test(win.location.hostname) && sel && sel.rangeCount) Object.assign(out, slack(doc, sel.getRangeAt(0).startContainer));
+    const site = sites() && sites().forHost(win.location.hostname);
+    // A selection inside a text field: its value says it on every engine.
+    const active = doc.activeElement;
+    if (active && /^(TEXTAREA|INPUT)$/.test(active.tagName) && typeof active.selectionStart === 'number' && active.selectionEnd > active.selectionStart) {
+      out.text = active.value.slice(active.selectionStart, active.selectionEnd).trim();
+      // GitHub's file view keeps the code in a read-only text area: the selection there gives the lines.
+      if (out.text && site === sites().github && active.matches(site.BLOB_TEXT)) Object.assign(out, site.fromBlob(win, active) || {});
+      return out;
+    }
+    if (site && text && sel.rangeCount) {
+      try { Object.assign(out, site.fromSelection(sel.getRangeAt(0), text, doc, win)); } catch {}
+    }
     return out;
   }
 

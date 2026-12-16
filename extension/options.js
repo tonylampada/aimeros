@@ -1,16 +1,26 @@
 // Settings: the aimeros address (and access to it), the shortcuts, and the unlocked domains.
 const S = globalThis.AimerosShared;
+const T = globalThis.AimerosTheme;
 const $ = (id) => document.getElementById(id);
-const status = (text, kind = '') => { $('status').textContent = text; $('status').className = 'status ' + kind; };
+const status = (text, kind = '') => {
+  $('status').textContent = text; $('status').className = 'status ' + kind;
+  $('conn').className = 'conn ' + (kind === 'ok' ? 'on' : kind === 'bad' ? 'off' : '');
+};
+// The theme it wears, and a few of its colours.
+function drawTheme() {
+  const t = S.themeFor(T.cache);
+  $('themeName').textContent = T.cache ? `${t.name}, from aimeros (Settings → Theme there)` : "aimeros's default, until it connects";
+  $('swatch').innerHTML = ['bg', 's2', 'acc', 'ok', 'warn'].map((k) => `<i style="background:${t[k]}"></i>`).join('');
+}
 
 async function check(base) {
   if (!base) return status('Not set.', 'bad');
   if (!(await chrome.permissions.contains({ origins: [S.originPattern(base)] }))) return status('No access yet: press Connect.', 'bad');
   status('Checking…');
   try {
-    const r = await fetch(base + '/api/state');
-    if (!r.ok) throw new Error(`it answered ${r.status}`);
-    const st = await r.json();
+    T.font(base);
+    const st = await T.refresh(base);
+    drawTheme();
     const convs = st.spaces.reduce((n, s) => n + s.convs.filter((c) => c.agent && c.state === 'live').length, 0);
     status(`Connected: ${st.spaces.length} spaces, ${convs} live conversations.`, 'ok');
   } catch (e) {
@@ -38,7 +48,7 @@ async function drawDomains() {
   for (const d of unlocked) {
     const li = document.createElement('li');
     const name = document.createElement('span'); name.textContent = d;
-    const x = document.createElement('button'); x.textContent = '×'; x.title = `Lock ${d} again`; x.setAttribute('aria-label', `Remove ${d}`);
+    const x = document.createElement('button'); x.className = 'ib'; x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.title = `Lock ${d} again`; x.setAttribute('aria-label', `Remove ${d}`);
     x.onclick = async () => {
       const now = (await chrome.storage.local.get('unlocked')).unlocked || [];
       await chrome.storage.local.set({ unlocked: now.filter((v) => v !== d) });
@@ -64,6 +74,9 @@ chrome.commands.getAll().then((all) => {
 });
 
 (async () => {
+  $('version').textContent = 'v' + chrome.runtime.getManifest().version;
+  await T.load();
+  drawTheme();
   const { base } = await chrome.storage.local.get('base');
   if (base) $('base').value = base;
   check(base);

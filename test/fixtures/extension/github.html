@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- Made-up GitHub markup: a classic timeline comment, a comment in the React issue view, and a pull request diff. -->
+<html><head><meta charset="utf-8"><title>Retry loop never backs off · Issue #7 · acme/widgets · GitHub</title></head><body>
+<input type="hidden" name="commit_id" value="abc123def4567890abc123def4567890abc12345">
+<div class="timeline-comment-group js-minimizable-comment-group" id="issuecomment-1001">
+  <div class="timeline-comment unminimized-comment">
+    <div class="timeline-comment-header">
+      <div class="timeline-comment-actions"><details class="timeline-comment-action details-overlay"><summary aria-label="Show options" role="button">…</summary></details></div>
+      <h3 class="timeline-comment-header-text"><strong><a class="author Link--primary" href="/octo-dev" data-hovercard-type="user">octo-dev</a></strong> commented <a href="https://github.com/acme/widgets/issues/7#issuecomment-1001" class="Link--secondary js-timestamp"><relative-time datetime="2026-03-03T10:00:00Z">Mar 3</relative-time></a></h3>
+    </div>
+    <div class="edit-comment-hide"><div class="comment-body markdown-body js-comment-body"><p id="c1">The retry loop never backs off.</p></div></div>
+  </div>
+</div>
+<div data-testid="comment-viewer-outer-box" class="react-issue-comment">
+  <div data-testid="comment-header"><a data-testid="avatar-link" href="https://github.com/pat-reviewer">pat-reviewer</a> commented <a href="https://github.com/acme/widgets/issues/7#issuecomment-1002">yesterday</a>
+    <div class="actions"><button aria-label="Comment actions" aria-haspopup="true" type="button">…</button></div></div>
+  <div data-testid="markdown-body" class="markdown-body"><p id="c2">Agreed, add jitter.</p></div>
+</div>
+<div class="file js-file" data-tagsearch-path="lib/retry.js">
+  <div class="file-header" data-path="lib/retry.js">lib/retry.js</div>
+  <table class="diff-table"><tbody>
+    <tr><td class="blob-num" data-line-number="40"></td><td class="blob-num" data-line-number="41"></td><td class="blob-code"><span id="d41">const delay = base;</span></td></tr>
+    <tr><td class="blob-num" data-line-number="41"></td><td class="blob-num" data-line-number="42"></td><td class="blob-code"><span id="d42">await sleep(delay);</span></td></tr>
+  </tbody></table>
+</div>
+<textarea id="read-only-cursor-text-area" readonly>const base = 100;
+function next(n) {
+  return base * 2 ** n;
+}
+</textarea>
+</body></html>

@@ -71,6 +71,8 @@ test('destinations: live agent conversations only, by space and most recent firs
   assert.deepEqual(d.map((s) => s.id), ['b', 'a', 'c']);
   assert.deepEqual(d[0].convs.map((c) => [c.address, c.title]), [['t4', 'four'], ['t3', 't3']]);
   assert.deepEqual(d[1].convs.map((c) => c.address), ['t1']);
+  assert.deepEqual(S.destinations({ spaces: [{ id: 'x', name: '📦 Export', theme: 'nord', convs: [] }] }).map((s) => [s.glyph, s.label, s.theme]), [['📦', 'Export', 'nord']]);
+  assert.deepEqual([S.glyph('plain'), S.label('plain')], ['P', 'plain']);
 });
 
 test('speechChunks: sentences joined up to the limit; a long run-on is cut at spaces', () => {
@@ -79,6 +81,116 @@ test('speechChunks: sentences joined up to the limit; a long run-on is cut at sp
   const long = S.speechChunks('word '.repeat(50), 40);
   assert.ok(long.every((c) => c.length <= 40));
   assert.equal(long.join(' ').split(' ').length, 50);
+});
+
+test('buildMessage: a chat message (Slack, WhatsApp without a permalink) and GitHub code', () => {
+  const sl = S.buildMessage({ text: 'hi', url: 'https://app.slack.com/client/T1/C1', title: 'general', site: 'slack', chat: '#general', author: 'Ana', link: 'https://x.slack.com/archives/C1/p1?thread_ts=1.2&cid=C1' });
+  assert.equal(sl, '> hi\n\nSource:\n- Page: general — https://app.slack.com/client/T1/C1\n- Slack: #general\n- Author: Ana\n- Link: https://x.slack.com/archives/C1/p1?thread_ts=1.2&cid=C1');
+  const wa = S.buildMessage({ text: 'hi', url: 'https://web.whatsapp.com/', title: 'WhatsApp', site: 'whatsapp', nolink: true, chat: 'Book club', author: 'Bruno', time: '09:15, 3/14/2026' });
+  assert.match(wa, /- WhatsApp chat: Book club \(no permalinks there: the chat name stands in for one\)\n- Author: Bruno\n- Time: 09:15, 3\/14\/2026$/);
+  const code = S.buildMessage({ text: 'x', url: 'https://github.com/o/r/pull/7/files', code: { path: 'lib/a.js', lines: [41, 42], ref: 'abc' }, link: 'https://github.com/o/r/blob/abc/lib/a.js#L41-L42' });
+  assert.match(code, /- Code: lib\/a\.js lines 41–42 at abc\n- Link: https:\/\/github\.com\/o\/r\/blob\/abc\/lib\/a\.js#L41-L42/);
+  assert.match(S.buildMessage({ code: { path: 'a.js', lines: [3, 3] } }), /- Code: a\.js line 3$/);
+});
+
+test('stripHeader: a selection that took in the sender and the time loses them; the text keeps its own lines', () => {
+  const h = ['Ana Souza', '10:41 AM'];
+  assert.equal(S.stripHeader('Ana Souza\n10:41 AM\nThe export job times out.', h), 'The export job times out.');
+  assert.equal(S.stripHeader('Ana Souza  10:41 AM\nfirst\n\nsecond', h), 'first\n\nsecond');
+  assert.equal(S.stripHeader('10:41 AM\nAna Souza said so', h), 'Ana Souza said so'); // a line that only starts with a name stays
+  assert.equal(S.stripHeader('Ana Souza is right', h), 'Ana Souza is right');
+  assert.equal(S.stripHeader('Ana Souza', h), 'Ana Souza'); // nothing but the header: leave it
+  assert.equal(S.stripHeader('text', []), 'text');
+});
+
+test('Slack: the timestamp, the thread link, the channel from the tab title', () => {
+  assert.equal(S.slackTs('https://x.slack.com/archives/C1/p1712345678000100'), '1712345678.000100');
+  assert.equal(S.slackTs('https://x.slack.com/archives/C1'), null);
+  const reply = 'https://x.slack.com/archives/C0123ABCD/p1712345700000300';
+  assert.equal(S.slackThreadLink(reply, '1712345678.000100'), reply + '?thread_ts=1712345678.000100&cid=C0123ABCD');
+  assert.equal(S.slackThreadLink('https://x.slack.com/archives/C1/p1712345678000100', '1712345678.000100'), 'https://x.slack.com/archives/C1/p1712345678000100'); // the parent
+  assert.equal(S.slackThreadLink(reply + '?thread_ts=1.2&cid=C1', '9.9'), reply + '?thread_ts=1.2&cid=C1');
+  assert.equal(S.slackThreadLink(reply, null), reply);
+  assert.equal(S.slackChat('general (Channel) - Example - Slack'), '#general');
+  assert.equal(S.slackChat('! Rui Prado (DM) - Example - Slack'), 'Rui Prado');
+  assert.equal(S.slackChat('* ops-alerts (Private channel) - Example - Slack'), '#ops-alerts');
+  assert.equal(S.slackChat('Threads - Example - Slack'), 'Threads');
+  assert.equal(S.slackChat('Slack'), null);
+});
+
+test('WhatsApp: the sender and time of a message, from its data-pre-plain-text', () => {
+  assert.deepEqual(S.whatsappMeta('[09:15, 3/14/2026] Bruno Lima: '), { time: '09:15', date: '3/14/2026', author: 'Bruno Lima' });
+  assert.deepEqual(S.whatsappMeta('[9:15 PM, 14/03/2026] +1 555 0100: '), { time: '9:15 PM', date: '14/03/2026', author: '+1 555 0100' });
+  assert.equal(S.whatsappMeta('nothing'), null);
+});
+
+test('githubCode: a file view address → its repo, ref, path and lines; and back to a link', () => {
+  assert.deepEqual(S.githubCode('https://github.com/acme/widgets/blob/main/lib/retry.js#L10-L20'), { repo: 'acme/widgets', ref: 'main', path: 'lib/retry.js', lines: [10, 20] });
+  assert.deepEqual(S.githubCode('https://github.com/acme/widgets/blob/abc123/a%20b.md#L4'), { repo: 'acme/widgets', ref: 'abc123', path: 'a b.md', lines: [4, 4] });
+  assert.equal(S.githubCode('https://github.com/acme/widgets/pull/7'), null);
+  assert.equal(S.githubBlobLink({ repo: 'acme/widgets', ref: 'abc', path: 'lib/a b.js', lines: [3, 5] }), 'https://github.com/acme/widgets/blob/abc/lib/a%20b.js#L3-L5');
+  assert.equal(S.githubBlobLink({ repo: 'acme/widgets', ref: 'abc', path: 'a.js', lines: [3, 3] }), 'https://github.com/acme/widgets/blob/abc/a.js#L3');
+});
+
+// The app's own table and themeVars, read from public/next/themes.js (an ES module the server serves as-is).
+function appThemes() {
+  const vm = require('vm');
+  const src = fs.readFileSync(path.join(__dirname, '../public/next/themes.js'), 'utf8').replace(/^export /gm, '');
+  const box = {};
+  vm.runInNewContext(src + '\n;box.THEMES = THEMES; box.themeVars = themeVars;', { box });
+  return box;
+}
+
+test('themes: the table is read out of themes.js as the app has it, and themeVars gives the app\'s tokens', () => {
+  const app = appThemes();
+  const src = fs.readFileSync(path.join(__dirname, '../public/next/themes.js'), 'utf8');
+  const parsed = S.parseThemes(src);
+  assert.deepEqual(Object.keys(parsed), Object.keys(app.THEMES));
+  for (const [k, t] of Object.entries(app.THEMES)) {
+    const { ansi, ...colours } = t;
+    assert.deepEqual(parsed[k], colours, k);
+    // The same declarations as the app's inline style.
+    const mine = Object.entries(S.themeVars(parsed[k])).map(([n, v]) => `${n}:${v}`).join(';');
+    assert.equal(mine, app.themeVars(k), k);
+  }
+  const { ansi, ...def } = app.THEMES.aimeros;
+  assert.deepEqual(S.AIMEROS, def, 'the built-in default is the app\'s default');
+  assert.deepEqual(S.parseThemes('nothing here'), {});
+});
+
+test('themes: fetched with the state, kept, and the fallbacks when something is missing', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '../public/next/themes.js'), 'utf8');
+  const state = { theme: 'nord', spaces: [{ id: 's1', theme: 'dracula' }, { id: 's2', theme: null }] };
+  const seen = [];
+  const fakeFetch = (over = {}) => async (url) => {
+    seen.push(url);
+    const p = new URL(url).pathname;
+    if (over[p]) return over[p];
+    return p === '/api/state' ? { ok: true, json: async () => state } : { ok: true, text: async () => src };
+  };
+  const c = await S.fetchThemes('http://h:1', fakeFetch());
+  assert.deepEqual(seen.sort(), ['http://h:1/api/state', 'http://h:1/assets/themes.js']);
+  assert.equal(c.theme, 'nord');
+  assert.deepEqual(c.spaces, { s1: 'dracula', s2: null });
+  assert.equal(Object.keys(c.themes).length, 16);
+  assert.equal(c.state, state);
+  assert.equal(S.themeFor(c).key, 'nord');
+  assert.equal(S.themeFor(c, 's1').key, 'dracula');
+  assert.equal(S.themeFor(c, 's2').key, 'nord');
+  assert.equal(S.themeFor(c, 'gone').bg, '#2e3440');
+  // themes.js does not answer: the table kept from before; with none kept, the default alone.
+  const off = { '/assets/themes.js': { ok: false, status: 404 } };
+  const kept = await S.fetchThemes('http://h:1', fakeFetch(off), c);
+  assert.equal(Object.keys(kept.themes).length, 16);
+  const bare = await S.fetchThemes('http://h:1', fakeFetch(off), null);
+  assert.deepEqual(Object.keys(bare.themes), ['aimeros']);
+  assert.equal(S.themeFor(bare).key, 'aimeros'); // "nord" is not in the table
+  // The state does not answer: it throws, and the page keeps what it has.
+  await assert.rejects(S.fetchThemes('http://h:1', fakeFetch({ '/api/state': { ok: false, status: 500 } })), /500/);
+  // Before the first connection: the default dark theme.
+  assert.deepEqual(S.themeFor(null), { key: 'aimeros', ...S.AIMEROS });
+  assert.equal(S.themeVars(null)['--bg'], '#111216');
+  assert.equal(S.themeVars({ ...S.AIMEROS, light: 1 })['color-scheme'], 'light');
 });
 
 test('originAllowed: no Origin, the same host and browser extensions write; other sites do not', () => {
