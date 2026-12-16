@@ -1,4 +1,4 @@
-// Settings: the aimeros address (and access to it), the shortcuts, and the unlocked domains.
+// Settings: the aimeros address (and access to it), the shortcuts, the sites on or off, and the unlocked domains.
 const S = globalThis.AimerosShared;
 const T = globalThis.AimerosTheme;
 const $ = (id) => document.getElementById(id);
@@ -64,6 +64,21 @@ $('addForm').onsubmit = async (e) => {
   else status((r && r.error) || 'Could not unlock it.', 'bad');
 };
 chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.unlocked) drawDomains(); });
+
+// Slack, WhatsApp, GitHub: on unless turned off (chrome.storage.local "sites"); open tabs follow at once (sites.js).
+const toggles = () => [...document.querySelectorAll('#sites input[data-site]')];
+async function drawSites() {
+  const { sites = {} } = await chrome.storage.local.get('sites');
+  for (const el of toggles()) el.checked = sites[el.dataset.site] !== false;
+}
+for (const el of toggles()) {
+  el.onchange = async () => {
+    const { sites = {} } = await chrome.storage.local.get('sites');
+    await chrome.storage.local.set({ sites: { ...sites, [el.dataset.site]: el.checked } });
+  };
+}
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.sites) drawSites(); });
+drawSites();
 
 $('shortcuts').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); };
 chrome.commands.getAll().then((all) => {

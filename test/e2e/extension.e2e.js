@@ -1,5 +1,5 @@
 // The browser extension (extension/), loaded unpacked in Playwright's Chromium against a scratch aimeros:
-// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, send to a live conversation, read aloud, and unlocking a framed site.
+// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, the sites turned on and off, send to a live conversation, read aloud, and unlocking a framed site.
 // Branded Chrome no longer loads unpacked extensions from the command line, so this needs Playwright's Chromium;
 // it skips when none is installed.
 const test = require('node:test');
@@ -228,6 +228,42 @@ async function pick(page, value) {
 async function selectIn(frame, selector) {
   await frame.evaluate((s) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(s)); getSelection().removeAllRanges(); getSelection().addRange(r); }, selector);
 }
+
+test('options: a site turned off loses its button and its own capture in open tabs, and gets them back when turned on', { skip }, async () => {
+  const slackPage = await sitePage('https://app.slack.com/client/T0EXAMPLE/C0123ABCD', 'slack.html');
+  const ghPage = await sitePage('https://github.com/acme/widgets/pull/7/files', 'github.html');
+  await ghPage.waitForSelector('[data-aimeros]');
+  // The extension's own capture (its content scripts), as a shortcut takes it.
+  const grab = async (page, sel) => { await selectNodes(page, sel); await page.bringToFront(); return sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); const c = await captureTab(tab); delete c.url; delete c.title; return c; }, page.url()); };
+  assert.equal((await grab(slackPage, '#first')).site, 'slack');
+
+  const opts = await ctx.newPage();
+  await opts.goto(`chrome-extension://${extId}/options.html`);
+  const tog = (name) => opts.locator(`#sites input[data-site="${name}"]`);
+  for (const n of ['slack', 'whatsapp', 'github']) assert.ok(await tog(n).isChecked(), n); // all on by default
+  await tog('slack').uncheck();
+  assert.deepEqual((await sw.evaluate(() => chrome.storage.local.get('sites'))).sites, { slack: false });
+  // Slack: no button on hover, and a selection is just text; GitHub keeps its buttons.
+  await slackPage.hover('#m2 #second');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await slackPage.locator('[data-aimeros]').count(), 0);
+  assert.deepEqual(await grab(slackPage, '#first'), { text: 'The export job times out after 30 s on large projects.' });
+  assert.ok(await ghPage.locator('[data-aimeros]').count() > 0);
+  // GitHub off too: its buttons go at once, without a reload.
+  await tog('github').uncheck();
+  await until(async () => (await ghPage.locator('[data-aimeros]').count()) === 0);
+  // Back on: the buttons return on the next hover, and the capture tells the site again.
+  await tog('slack').check();
+  await tog('github').check();
+  await slackPage.mouse.move(5, 600);
+  await slackPage.hover('#m2 #second');
+  await slackPage.waitForSelector('#m2 [data-aimeros]');
+  assert.equal((await grab(slackPage, '#first')).site, 'slack');
+  await until(async () => (await ghPage.locator('[data-aimeros]').count()) > 0);
+  if (SHOTS) { await opts.setViewportSize({ width: 680, height: 900 }); await opts.screenshot({ path: path.join(SHOTS, 'options-sites.png'), fullPage: true }); }
+  await sw.evaluate(() => chrome.storage.local.remove('sites'));
+  await Promise.all([opts, slackPage, ghPage].map((p) => p.close()));
+});
 
 test('send: the selection of any frame, typed into a live conversation', { skip }, async () => {
   // A live Claude conversation to send to: the picker lists only existing ones.

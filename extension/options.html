@@ -20,6 +20,14 @@
     <div class="srow"><div class="sl"><small>A button on every Slack and WhatsApp message and GitHub comment sends that one whole.</small></div><div class="sc"><button class="btn" id="shortcuts" type="button">Change shortcuts</button></div></div>
   </div>
 
+  <div class="sgh">Sites</div>
+  <div class="sgroup" id="sites">
+    <label class="srow"><div class="sl"><span class="sn">Slack</span><small>The button in a message's toolbar; the author, link and channel of a selection</small></div><div class="sc"><input type="checkbox" class="tog" data-site="slack" aria-label="Slack"></div></label>
+    <label class="srow"><div class="sl"><span class="sn">WhatsApp</span><small>The button beside a message; the sender, chat and time of a selection</small></div><div class="sc"><input type="checkbox" class="tog" data-site="whatsapp" aria-label="WhatsApp"></div></label>
+    <label class="srow"><div class="sl"><span class="sn">GitHub</span><small>The button on a comment; the author and link of a comment, the file and lines of code</small></div><div class="sc"><input type="checkbox" class="tog" data-site="github" aria-label="GitHub"></div></label>
+  </div>
+  <p class="sfoot">Off: no button there, and a selection is sent as on any other page.</p>
+
   <div class="sgh">Unlocked sites</div>
   <div class="sgroup">
     <ul class="domains" id="domains"></ul>

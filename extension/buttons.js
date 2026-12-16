@@ -1,11 +1,25 @@
 // The "Send to aimeros" button on the sites lib/sites.js knows: in Slack's message toolbar, beside a WhatsApp
 // message, in a GitHub comment's header. A click sends that whole message to the send panel. Top frame only.
+// A site turned off in Options loses its buttons at once, and gets them back when turned on, without a reload.
 (function () {
   if (window.top !== window || window.__aimerosButtons) return; // injected again after an update: once is enough
-  const site = globalThis.AimerosSites && globalThis.AimerosSites.forHost(location.hostname);
-  if (!site || !site.buttons) return;
+  const S = globalThis.AimerosSites;
+  if (!S || !S.nameFor(location.hostname)) return;
   window.__aimerosButtons = true;
-  site.buttons(document, (cap) => {
-    chrome.runtime.sendMessage({ type: 'openSend', cap: { url: location.href, title: document.title, ...cap } }).catch(() => {});
-  });
+  let started = false;
+  const apply = () => {
+    const site = S.forHost(location.hostname);
+    if (site) {
+      if (started || !site.buttons) return;
+      started = true;
+      site.buttons(document, (cap) => {
+        chrome.runtime.sendMessage({ type: 'openSend', cap: { url: location.href, title: document.title, ...cap } }).catch(() => {});
+      });
+    } else {
+      // Off: the toolbar buttons go; WhatsApp's floating one is kept hidden (its hover handler stays quiet while off).
+      for (const b of document.querySelectorAll('[data-aimeros]')) { if (b.classList.contains('aimeros-float')) b.style.display = 'none'; else b.remove(); }
+    }
+  };
+  S.onChange(apply);
+  S.ready.then(apply);
 })();

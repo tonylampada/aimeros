@@ -11,12 +11,14 @@
   const GOLD = '#f3bf60';
   const MARK = '<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" style="fill:currentColor;display:block"><path fill="none" stroke="currentColor" stroke-width=".72" d="M4 .6L1 8L4 15.4"/><path fill-rule="evenodd" d="M3 0Q16 8 3 16Q11 8 3 0"/><path fill-rule="evenodd" d="M0 7H11L10 4.5L16 8L10 11.5L11 9H0Z"/><path fill-rule="evenodd" transform="translate(13.5 2) scale(.45)" d="M0 -4Q.6 -.6 4 0Q.6 .6 0 4Q-.6 .6 -4 0Q-.6 -.6 0 -4"/></svg>';
 
-  // Calls `scan` once per frame while the page changes: sites build their hover toolbars on the fly.
+  // Calls `scan` once per frame while the page changes (sites build their hover toolbars on the fly), and when a
+  // site is turned on or off; never while the site is off.
   function watch(doc, scan) {
     let queued = false;
-    const run = () => { queued = false; try { scan(); } catch {} };
-    new MutationObserver(() => { if (!queued) { queued = true; (root.requestAnimationFrame || setTimeout)(run); } })
-      .observe(doc.documentElement, { childList: true, subtree: true });
+    const run = () => { queued = false; if (!on(doc)) return; try { scan(); } catch {} };
+    const queue = () => { if (!queued) { queued = true; (root.requestAnimationFrame || setTimeout)(run); } };
+    new MutationObserver(queue).observe(doc.documentElement, { childList: true, subtree: true });
+    changed.push(queue); // a site turned back on in Options: scan again
     run();
   }
   function button(doc, cls, onClick, color) {
@@ -166,7 +168,7 @@
       const hide = () => { b.style.display = 'none'; cur = null; };
       (doc.body || doc.documentElement).append(b);
       doc.addEventListener('mouseover', (e) => {
-        if (e.target === b || b.contains(e.target)) return;
+        if (e.target === b || b.contains(e.target) || !on(doc)) return;
         const pre = whatsapp.messageOf(e.target);
         if (!pre) { if (cur) { clearTimeout(hideT); hideT = setTimeout(hide, 250); } return; }
         clearTimeout(hideT);
@@ -279,7 +281,25 @@
     { name: 'whatsapp', host: /^web\.whatsapp\.com$/, rules: whatsapp },
     { name: 'github', host: /^github\.com$/, rules: github },
   ];
-  const forHost = (host) => { const s = SITES.find((x) => x.host.test(String(host || ''))); return s ? s.rules : null; };
+  // Each site can be turned off in Options (chrome.storage.local "sites": {slack: false, …}; missing is on). Off: no
+  // button and no site-specific capture; forHost answers null for it, so a selection there is captured as on any page.
+  const off = new Set(), changed = [];
+  const siteOf = (host) => SITES.find((x) => x.host.test(String(host || ''))) || null;
+  const forHost = (host) => { const s = siteOf(host); return s && !off.has(s.name) ? s.rules : null; };
+  const nameFor = (host) => { const s = siteOf(host); return s ? s.name : null; };
+  function on(doc) { try { return !!forHost(doc.location.hostname); } catch { return true; } }
+  function setSites(v) {
+    off.clear();
+    for (const [k, yes] of Object.entries(v || {})) if (yes === false) off.add(k);
+    for (const f of changed) { try { f(); } catch {} }
+  }
+  let ready = Promise.resolve();
+  const store = root.chrome && root.chrome.storage && root.chrome.storage.local;
+  if (store) {
+    ready = store.get('sites').then((r) => setSites(r.sites)).catch(() => {});
+    root.chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.sites) setSites(c.sites.newValue); });
+  }
+  const NAMES = SITES.map((s) => s.name);
 
-  root.AimerosSites = { slack, whatsapp, github, forHost, MARK, GOLD };
+  root.AimerosSites = { slack, whatsapp, github, forHost, nameFor, setSites, onChange: (f) => changed.push(f), ready, NAMES, MARK, GOLD };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
