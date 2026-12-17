@@ -1,10 +1,11 @@
 import { runOf, runDot } from '/assets/features/schedules.js';
 // The sidebar: every space in its own theme with its tabs as small read-only icons, the current one open on
 // the conversation families (a tab with children), the terminals
-// that belong to no space, and Settings in the foot. On the phone it is the drawer.
+// that belong to no space, and the Menu button in the foot (features/menu.js). On the phone it is the drawer.
 // Spaces rename and reorder, a conversation renames, and `+` in the head makes a space: all saved to herdr
 // through the T3 routes. Rows carry data-rid / data-rename for the gesture engine.
 import { popover } from '/assets/features/tabs.js';
+import { mountFoot } from '/assets/features/menu.js';
 
 export function mount(AM) {
   const { esc, icon, glyph, label, themeVars, themeOf } = AM.ui;
@@ -13,20 +14,31 @@ export function mount(AM) {
 
   // aimeros keeps no status of its own: a space reads as blocked or working when herdr says one of its conversations is.
   const stateOf = (sp) => (sp.convs.some((c) => c.status === 'blocked') ? 'blocked' : sp.convs.some((c) => c.status === 'working') ? 'working' : 'idle');
-  const pill = (sp) => { const st = stateOf(sp); return st === 'idle' ? '' : `<span class="stl ${st}">${st}</span>`; };
-  const tile = (sp) => `<span class="stile"><span class="sg">${esc(glyph(sp.name))}</span><i class="sd ${stateOf(sp)}"></i></span>`;
+  // Unseen (lib/unseen.js): what ended, or stopped to wait, while nobody had it open. A space shows the most urgent.
+  const URGENT = ['error', 'blocked', 'done'];
+  const unseenOf = (sp) => { const all = sp.convs.filter((c) => c.unseen).map((c) => c.unseen); return { n: all.length, kind: URGENT.find((k) => all.includes(k)) || null }; };
+  const ring = (c) => (c.unseen ? ` data-unseen="${esc(c.unseen)}"` : '');
+  // A space the user is not in says how many are new, in place of its status.
+  const pill = (sp) => {
+    const un = unseenOf(sp), st = stateOf(sp);
+    if (un.n && sp.id !== AM.sel.space) return `<span class="stl new" data-unseen="${un.kind}">${un.n} new</span>`;
+    return st === 'idle' ? '' : `<span class="stl ${st}">${st}</span>`;
+  };
+  const tile = (sp) => { const un = unseenOf(sp); return `<span class="stile"><span class="sg">${esc(glyph(sp.name))}</span><i class="sd ${stateOf(sp)}"></i>${un.n ? `<i class="un" data-unseen="${un.kind}"></i>` : ''}</span>`; };
   const spaceRow = (sp) => `<div class="sprow ${stateOf(sp)} ${sp.id === AM.sel.space ? 'cur' : ''}" role="button" tabindex="0" data-space="${esc(sp.id)}" title="${esc(label(sp.name) || 'Untitled')}" data-rn style="${themeVars(themeOf(sp))}">${tile(sp)}<div class="grow"><div class="at" data-rename="space:${esc(sp.id)}">${esc(label(sp.name) || 'Untitled')}</div>${minis(sp)}</div>${pill(sp)}</div>`;
 
   const kind = (c) => (c.agent === 'claude-code' ? 'claude' : c.agent === 'codex' ? 'codex' : 'shell');
-  const agentIcon = (c) => `<span class="aicon ${kind(c)}">${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}<span class="sd ${esc(c.status || '')}"></span></span>`;
+  const agentIcon = (c) => `<span class="aicon ${kind(c)}"${ring(c)}>${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}<span class="sd ${esc(c.status || '')}"></span></span>`;
   const right = (c) => (c.says ? `<span class="badge">${c.says}</span>` : '')
     + (c.status === 'working' ? '<span class="pulse"><i></i><i></i><i></i></span>' : c.status === 'blocked' ? '<span class="stl blocked">blocked</span>' : c.status === 'error' ? '<span class="stl error">error</span>' : '');
   const convRow = (c) => `<div class="crow ${c.depth ? '' : 'root'} ${c.address === AM.sel.conv ? 'sel' : ''}" role="button" tabindex="0" data-conv="${esc(c.address)}" data-depth="${c.depth}" data-rn style="--d:${c.depth}">${agentIcon(c)}<span class="ct" data-rename="conv:${esc(c.address)}">${esc(c.title)}</span><span class="cr">${right(c)}</span></div>`;
   // The space's tabs at a glance, read only: what runs, and a dot only when it wants attention. The tab
   // strip is where you pick them, so the tree below keeps only conversations that spawned children.
   const LOUD = ['working', 'blocked', 'error'];
-  const mini = (c) => { const run = runOf(AM.state, c.address); return run ? `<span class="aicon mini clock ${c.address === AM.sel.conv ? 'on' : ''}" title="${esc(c.title)}">${icon('clock')}<span class="sd ${runDot(run.run, c)}"></span></span>` : agentMini(c); };
-  const agentMini = (c) => `<span class="aicon mini ${kind(c)} ${c.address === AM.sel.conv ? 'on' : ''}" title="${esc(c.title)}${LOUD.includes(c.status) ? ` · ${c.status}` : ''}">${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}${LOUD.includes(c.status) ? `<span class="sd ${c.status}"></span>` : ''}</span>`;
+  const NEW = { done: 'finished, not seen yet', blocked: 'blocked, not seen yet', error: 'error, not seen yet' };
+  const tip = (c) => esc(c.title) + (c.unseen ? ` · ${NEW[c.unseen]}` : LOUD.includes(c.status) ? ` · ${c.status}` : '');
+  const mini = (c) => { const run = runOf(AM.state, c.address); return run ? `<span class="aicon mini clock ${c.address === AM.sel.conv ? 'on' : ''}"${ring(c)} title="${tip(c)}">${icon('clock')}<span class="sd ${runDot(run.run, c)}"></span></span>` : agentMini(c); };
+  const agentMini = (c) => `<span class="aicon mini ${kind(c)} ${c.address === AM.sel.conv ? 'on' : ''}"${ring(c)} title="${tip(c)}">${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}${LOUD.includes(c.status) ? `<span class="sd ${c.status}"></span>` : ''}</span>`;
   function minis(sp) { const roots = sp.convs.filter((c) => !c.depth); return roots.length ? `<div class="minis">${roots.map(mini).join('')}</div>` : ''; }
   // Only the families: a tab with children, and its descendants. A lone tab is already in the strip.
   function families(convs) {
@@ -54,17 +66,9 @@ export function mount(AM) {
     side.querySelector('.sidescroll').scrollTop = top;
   }
 
-  // The foot is static: build it once so nothing in it is redrawn under a click.
-  $('#sidefoot').innerHTML = `<button id="sched-btn" title="Schedules">${icon('clock')}Schedules<span class="badge bad" hidden></span></button><button id="settings-btn" title="Settings">${icon('sliders')}Settings</button>`;
-  $('#settings-btn').onclick = () => { drawer(false); AM.emit('settings.open'); };
-  $('#sched-btn').onclick = () => { drawer(false); AM.emit('schedules.open'); };
-  // Failures nobody has looked at yet.
-  function badge() {
-    const n = (AM.state && AM.state.schedules && AM.state.schedules.failures) || 0;
-    const b = $('#sched-btn .badge');
-    b.hidden = !n; b.textContent = n;
-    $('#sched-btn').title = n ? `Schedules · ${n} failed` : 'Schedules';
-  }
+  // The foot is built once, so nothing in it is redrawn under a click: the Menu button, with the usage limits
+  // and the failed-schedules badge, opening on Schedules and Settings (features/menu.js).
+  mountFoot(AM, $('#sidefoot'), () => drawer(false));
 
   // ----- the drawer (phone) -----
   const drawer = (open) => document.body.classList.toggle('drawer', open);
@@ -149,7 +153,7 @@ export function mount(AM) {
     name.focus();
   };
 
-  AM.on('state', () => { selectWhenThere(); render(); badge(); });
+  AM.on('state', () => { selectWhenThere(); render(); });
   AM.on('select', render);
-  render(); badge();
+  render();
 }

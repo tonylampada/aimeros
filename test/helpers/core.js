@@ -99,6 +99,9 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
     const env = {
       ...c.env, AIMEROS_PORT: String(port), AIMEROS_HOST: '127.0.0.1', AIMEROS_STATE: stateDir,
       AIMEROS_HC_STATE: path.join(c.dir, 'state', 'herdr-core'), AIMEROS_URL: url,
+      AIMEROS_TEST: '1', // POST /api/test/status: a shell here has no agent status of its own
+      // Usage limits (lib/usage.js): empty homes, so nothing of the user's is read. POST /api/test/usage sets the figures.
+      AIMEROS_CODEX_HOME: path.join(c.dir, 'codex'), AIMEROS_CLAUDE_HOME: path.join(c.dir, 'claude'),
     };
     server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     server.stdout.on('data', (d) => { log += d; });

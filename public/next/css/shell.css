@@ -1,5 +1,5 @@
 /* The shell: tokens, the frame of layout A, the sidebar, space rows, the conversation tree, rename and
-   reorder, toasts, sheets, and the phone cut.
+   reorder, toasts, notices, sheets, and the phone cut.
    Chat, tab-strip, pane, settings and layout-mode styles live in their own files.
    Every colour is a token: core.js rewrites them per theme, on :root for the window and inline on each
    space row, so nothing here or in any feature stylesheet may hard-code a theme colour. */
@@ -57,11 +57,17 @@ svg .f { fill: currentColor; stroke: none; }
 .sd.blocked { background: var(--warn); }
 .sd.error { background: var(--bad); }
 @keyframes am-breathe { 50% { box-shadow: 0 0 0 4px var(--acc-soft); } }
+/* unseen (lib/unseen.js): it ended, or stopped to wait, while nobody had it open. A ring in the colour of what happened. */
+.aicon[data-unseen] { box-shadow: 0 0 0 1.5px var(--ok); }
+.aicon[data-unseen="blocked"] { box-shadow: 0 0 0 1.5px var(--warn); }
+.aicon[data-unseen="error"] { box-shadow: 0 0 0 1.5px var(--bad); }
 .stl { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; white-space: nowrap; flex: none; }
 .stl.working { color: var(--acc); background: var(--acc-soft); }
 .stl.blocked { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .stl.error { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
-.stl.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.stl.done, .stl.new { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.stl.new[data-unseen="blocked"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.stl.new[data-unseen="error"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: var(--acc-ink); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
 .pulse { display: flex; gap: 4px; }
 .pulse i { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: am-dot 1.2s infinite ease-in-out; }
@@ -139,6 +145,10 @@ svg .f { fill: currentColor; stroke: none; }
 .stile { --sz: 30px; width: var(--sz); height: var(--sz); border-radius: calc(var(--sz) * .3); flex: none; display: grid; place-items: center; position: relative; background: var(--bg); border: 1.5px solid var(--acc); color: var(--acc); font-weight: 700; font-size: calc(var(--sz) * .5); line-height: 1; }
 .stile .sg { display: block; transform: translateY(.02em); }
 .stile .sd { border-color: var(--surface); } .stile .sd.idle { display: none; }
+/* the space has unseen conversations: a dot at the top corner, in the colour of the most urgent */
+.stile .un { position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--surface); background: var(--ok); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 28%, transparent); }
+.stile .un[data-unseen="blocked"] { background: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 28%, transparent); }
+.stile .un[data-unseen="error"] { background: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 28%, transparent); }
 /* a row carries its space's theme inline, so everything in it reads that space's colours */
 .sprow { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 12px; text-align: left; cursor: pointer; background: var(--surface); color: var(--fg); border: 1px solid var(--line-2); }
 .sprow:hover { background: var(--surface-2); }
@@ -148,7 +158,7 @@ svg .f { fill: currentColor; stroke: none; }
 .minis { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .aicon.mini { width: 20px; height: 20px; border-radius: 6px; }
 .aicon.mini svg { width: 13px; height: 13px; }
-.aicon.mini.on { box-shadow: 0 0 0 1.5px var(--acc-line); }
+.aicon.mini.on:not([data-unseen]) { box-shadow: 0 0 0 1.5px var(--acc-line); }
 .aicon.mini .sd { width: 9px; height: 9px; right: -3px; bottom: -3px; border-color: var(--surface); }
 .sprow:hover .aicon.mini .sd { border-color: var(--surface-2); }
 
@@ -188,6 +198,27 @@ body.reordering iframe { pointer-events: none; }
 .msheet .mh { display: flex; align-items: center; padding: 4px 8px 6px 18px; font-weight: 650; font-size: 15px; flex: none; }
 .msheet .mb { overflow: auto; padding: 0 10px 14px; }
 .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(92vw, 560px); background: var(--surface-3); color: var(--fg); padding: 8px 14px; border-radius: 99px; font-size: 13px; z-index: 70; box-shadow: 0 8px 24px var(--shadow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* notices (features/notices.js): the card that comes with a sound. Each carries its space's theme inline. */
+#notices { position: fixed; right: 16px; bottom: 16px; z-index: 72; width: min(340px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.notice { pointer-events: auto; display: flex; align-items: center; gap: 11px; padding: 9px 6px 9px 12px; border-radius: 10px; cursor: pointer; background: var(--surface-2); color: var(--fg); border: 1px solid var(--line-2); border-left: 3px solid var(--ok); box-shadow: 0 8px 24px var(--shadow); animation: am-up .22s var(--ease); }
+.notice:hover { background: var(--surface-3); }
+.notice:focus-visible { outline: 2px solid var(--acc-line); outline-offset: 1px; }
+.notice[data-event="blocked"] { border-left-color: var(--warn); }
+.notice[data-event="error"], .notice[data-event="fail"] { border-left-color: var(--bad); }
+.notice[data-event="say"] { border-left-color: var(--acc); }
+.notice .aicon { width: 24px; height: 24px; border-radius: 7px; } .notice .aicon svg { width: 15px; height: 15px; }
+.notice .aicon.shell { background: var(--bg); }
+.notice .aicon .sd { border-color: var(--surface-2); } .notice .aicon .sd:not(.done, .idle, .working, .blocked, .error) { display: none; }
+.notice .nb { flex: 1; min-width: 0; }
+.notice .n1 { display: flex; gap: 5px; font-size: 13.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.notice .ns { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.notice .na { flex: none; color: var(--fg-3); }
+.notice .nc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.notice .n2 { font-size: 12.5px; line-height: 1.35; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice .n2:empty { display: none; }
+.notice .nx { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--fg-3); }
+.notice .nx svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.notice .nx:hover { background: var(--bg); color: var(--fg); }
 
 /* ---------- the phone cut: one column, the sidebar a drawer ---------- */
 @media (max-width: 899px) {
@@ -218,5 +249,9 @@ body.reordering iframe { pointer-events: none; }
   #mseg button svg { width: 19px; height: 19px; }
   #mseg button.on { background: var(--surface-3); color: var(--fg); }
   #mseg-count:empty { display: none; }
+  /* notices sit under the header and the chip row, so the composer and the keyboard stay free */
+  #notices { top: calc(env(safe-area-inset-top, 0px) + 108px); bottom: auto; left: 12px; right: 12px; width: auto; }
+  .notice { animation-name: am-pop; }
+  .notice .nx { width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

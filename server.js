@@ -37,9 +37,13 @@ function view(t) {
     cols: t.cols, rows: t.rows, says: unread(t.address),
   };
 }
+// Tests only (AIMEROS_TEST): a scratch core's shells have no agent status, so POST /api/test/status sets one.
+const fakeStatus = process.env.AIMEROS_TEST ? new Map() : null;
 async function refresh() {
   try {
     terminals = (await hc.call('terminal.list', {})).terminals;
+    if (fakeStatus) for (const t of terminals) if (fakeStatus.has(t.address)) t.status = { state: fakeStatus.get(t.address) };
+    unseen.observe(terminals);
     broadcast({ type: 'terminals', terminals: terminals.map(view) });
     stateSoon();
     if (typeof reap === 'function') reap().catch((e) => console.error('reap', e.message));
@@ -68,9 +72,13 @@ function broadcast(msg) { const s = JSON.stringify(msg); for (const c of clients
 // ---- spaces: herdr's doc + the terminals + aimeros's own store, as one state ----
 const store = require('./lib/store').open(STATE);
 const herdr = require('./lib/herdr').create({ hc });
-const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says });
 const { originAllowed } = require('./lib/routes');
 const presence = require('./lib/presence').create();
+// Unseen marks (lib/unseen.js): what ended while no visible page had it open, until one opens it.
+const unseen = require('./lib/unseen').open(path.join(STATE, 'unseen.json'), {
+  watched: (addr) => presence.list().some((p) => p.visible && p.conv === addr),
+});
+const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says, unseen: unseen.marks });
 const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, presence, STATE, ROOT: __dirname });
 var reap = routes.ctx.tabs.reap;
 let stateTimer, stateRev = 0;
@@ -263,6 +271,12 @@ const server = http.createServer(async (req, res) => {
       broadcast({ type: 'say', say: s });
       return json(res, 200, s);
     }
+    if (fakeStatus && url.pathname === '/api/test/status' && req.method === 'POST') {
+      const { terminal, status } = JSON.parse(await body(req));
+      fakeStatus.set(terminal, status || null);
+      await refresh();
+      return json(res, 200, { terminal, status: status || null });
+    }
     if (await routes.handle(req, res, url)) return;
     json(res, 404, { error: 'not found' });
   } catch (e) {
@@ -288,7 +302,11 @@ function liveSocket(ws) {
     try {
       const msg = JSON.parse(m);
       if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) markSeen(ws.watch); }
-      else if (msg.type === 'presence') presence.update(ws, msg);
+      else if (msg.type === 'presence') {
+        presence.update(ws, msg);
+        // A visible page with the conversation open has seen it, whichever mode it shows.
+        if (msg.visible && typeof msg.conv === 'string' && unseen.seen(msg.conv)) stateSoon();
+      }
     } catch {}
   });
   ws.on('close', () => { clients.delete(ws); presence.drop(ws); });

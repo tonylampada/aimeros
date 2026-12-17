@@ -42,7 +42,7 @@ Every push carries a `tag`: its conversation, else its space. A new push with th
 
 The principle: push only what matters, and only when nobody is looking. A reply to what the user just asked never pushes.
 
-**Presence.** Each open page (`public/next/features/presence.js`) sends `{type: "presence", visible, focus, conv}` on `/live`: on `visibilitychange`, focus, blur, a conversation change, a reconnect, and every 25 s. `lib/presence.js` drops a page when its socket closes or after 75 s without a word. **Someone is looking** when any page is visible: the phone with aimeros in front, a desktop tab in front. Then no automatic push goes out; the in-app sounds cover that case.
+**Presence.** Each open page (`public/next/features/presence.js`) sends `{type: "presence", visible, focus, conv}` on `/live`: on `visibilitychange`, focus, blur, a conversation change, a reconnect, and every 25 s. `lib/presence.js` drops a page when its socket closes or after 75 s without a word. **Someone is looking** when any page is visible: the phone with aimeros in front, a desktop tab in front. Then no automatic push goes out; the in-app sounds and their notices cover that case, and a conversation that ended unseen keeps a mark in the sidebar until it is opened (docs/internals.md, "Unseen").
 
 **Triggers.** `lib/autopush.js`, a pure rule engine, reads the terminal list every second (`lib/routes/push-auto.js`) and the runner's `notify` event:
 

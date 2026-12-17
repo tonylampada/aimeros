@@ -27,7 +27,8 @@ export function mountSoundSettings(AM, box, space) {
       (space
         ? row('Silent in this space', `<input type="checkbox" class="tog" name="silent"${own.on === false ? ' checked' : ''}>`, { sub: source(space, own.on != null, 'on') })
         : row('Play sounds', `<input type="checkbox" class="tog" name="on"${eff.on ? ' checked' : ''}>`, { sub: note('While aimeros is open in a tab or the Home Screen app. The conversation you are looking at stays quiet.') }))
-      + row('Volume', `<input type="range" name="volume" min="0" max="1" step="0.05" value="${eff.volume}">`, { sub: source(space, own.volume != null, 'volume') }))}
+      + row('Volume', `<input type="range" name="volume" min="0" max="1" step="0.05" value="${eff.volume}">`, { sub: source(space, own.volume != null, 'volume') })
+      + (space ? '' : row('Show a notice', `<input type="checkbox" class="tog" name="toast"${eff.toast !== false ? ' checked' : ''}>`, { sub: note('With each sound, a card that names the space and the conversation. Click it to open the conversation.') })))}
     ${group(EVENTS.map(([k, name]) => row(esc(name), `<select name="${k}">${options(k)}</select><button type="button" class="btn ic" data-try="${k}" aria-label="Play">▶</button>`, { sub: source(space, own[k] != null, k) })).join(''), { title: 'Events' })}
     ${group(`<div class="pv">${SOUNDS.map((n) => `<button type="button" class="btn" data-preview="${n}">${label(n)}</button>`).join('')}</div>`, { title: 'Preview' })}
     ${space ? `<div class="sacts"><button type="button" class="btn" data-reset${space.sounds ? '' : ' disabled'}>Use global for all</button></div>` : ''}`;
@@ -51,7 +52,7 @@ export function mountSoundSettings(AM, box, space) {
   };
   box.onchange = (e) => {
     const f = e.target;
-    if (f.name === 'on') save({ on: f.checked });
+    if (f.name === 'on' || f.name === 'toast') save({ [f.name]: f.checked });
     else if (f.name === 'silent') save({ on: f.checked ? false : null }); // unticked, the space follows the global switch
     else if (f.name === 'volume') save({ volume: volume() });
     else if (EVENTS.some(([k]) => k === f.name)) save({ [f.name]: f.value || null });

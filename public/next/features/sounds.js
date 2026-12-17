@@ -1,18 +1,20 @@
 // Notification sounds: short tones synthesized with WebAudio, played while the page is open.
-// Events: an agent finished its turn (reply), is waiting on the user (blocked), an `aimeros say` arrived (say),
-// a schedule ran (run) or failed (fail). Settings are global with a per-space override, like themes:
-// GET /api/settings → sounds, and spaces[].sounds in the state. Tests swap AM.sounds.player.
+// Events: an agent finished its turn (reply), is waiting on the user (blocked), stopped on an error (error),
+// an `aimeros say` arrived (say), a schedule ran (run) or failed (fail). Settings are global with a per-space
+// override, like themes: GET /api/settings → sounds, and spaces[].sounds in the state. Tests swap AM.sounds.player.
+// Every sound that plays also shows a notice naming where it came from (features/notices.js), unless `toast` is off.
 import { audioContext, primeAudio } from './speech.js';
 
 export const SOUNDS = ['ding', 'ping', 'pop', 'chime', 'knock', 'soft'];
 export const EVENTS = [
   ['reply', 'Reply arrived'],
   ['blocked', 'Waiting for you'],
+  ['error', 'Agent error'],
   ['say', 'Highlighted message'],
   ['run', 'Schedule done'],
   ['fail', 'Schedule failed'],
 ];
-const DEFAULTS = { on: false, volume: 0.6, reply: 'ding', blocked: 'knock', say: 'chime', run: 'pop', fail: 'soft' };
+const DEFAULTS = { on: false, volume: 0.6, toast: true, reply: 'ding', blocked: 'knock', error: 'soft', say: 'chime', run: 'pop', fail: 'soft' };
 const GAP = 4000; // at most one sound per event type in this many ms
 
 // One note: an oscillator through its own envelope into `out`.
@@ -66,7 +68,8 @@ export function mount(AM) {
     // A space's sounds: the global ones under its override.
     of(space) { return { ...global, ...(space && space.sounds) }; },
     // Plays `event` for the space with this id, unless sounds are off there, it is set to none, or it just played.
-    play(event, spaceId) {
+    // `note` says what the notice shows: {conv, text?} or {sched} (features/notices.js).
+    play(event, spaceId, note) {
       const space = (AM.state.spaces || []).find((s) => s.id === spaceId) || null;
       const s = sounds.of(space);
       const name = s[event];
@@ -75,6 +78,7 @@ export function mount(AM) {
       if (now - (last[event] || 0) < GAP) return false;
       last[event] = now;
       sounds.player(name, s.volume, event);
+      if (note && s.toast !== false && AM.notices) AM.notices.show({ event, space: spaceId, ...note });
       return true;
     },
   };
@@ -89,7 +93,7 @@ export function mount(AM) {
     if (m.type === 'settings') update(m.settings);
     else if (m.type === 'say' && m.say && !said.has(m.say.id)) {
       said.add(m.say.id);
-      if (Date.now() - Date.parse(m.say.ts) < 60000) sounds.play('say', spaceOf(m.say.to));
+      if (Date.now() - Date.parse(m.say.ts) < 60000) sounds.play('say', spaceOf(m.say.to), { conv: m.say.to, text: m.say.text });
     }
   });
 
@@ -106,8 +110,9 @@ export function mount(AM) {
         const was = status.get(c.address);
         status.set(c.address, c.status);
         if (first || was === c.status) continue;
-        if (c.status === 'blocked') sounds.play('blocked', sp.id);
-        else if (was === 'working' && (c.status === 'done' || c.status === 'idle') && !watching(c.address)) sounds.play('reply', sp.id);
+        if (c.status === 'blocked') sounds.play('blocked', sp.id, { conv: c.address });
+        else if (c.status === 'error') { if (!watching(c.address)) sounds.play('error', sp.id, { conv: c.address }); }
+        else if (was === 'working' && (c.status === 'done' || c.status === 'idle') && !watching(c.address)) sounds.play('reply', sp.id, { conv: c.address });
       }
     }
     for (const s of st.schedules?.list || []) {
@@ -115,8 +120,8 @@ export function mount(AM) {
       const was = runs.get(s.id);
       runs.set(s.id, id);
       if (first || !id || was === id || s.notify === 'never') continue;
-      if (s.last.result === 'ok') sounds.play('run', s.space);
-      else if (s.last.result === 'fail' || s.last.result === 'timeout') sounds.play('fail', s.space);
+      if (s.last.result === 'ok') sounds.play('run', s.space, { sched: s });
+      else if (s.last.result === 'fail' || s.last.result === 'timeout') sounds.play('fail', s.space, { sched: s });
     }
     first = false;
   }

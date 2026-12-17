@@ -32,9 +32,11 @@ export function mount(AM) {
     return null;
   }
   const kind = (c) => (c.agent === 'claude-code' ? 'claude' : c.agent === 'codex' ? 'codex' : 'shell');
-  const agentIcon = (c) => `<span class="aicon ${c ? kind(c) : 'shell'}">${icon(c && c.agent === 'codex' ? 'codex' : c && c.agent ? 'agent' : 'term')}${c ? `<span class="sd ${esc(c.status || '')}"></span>` : ''}</span>`;
+  // The ring of a conversation that ended, or stopped to wait, unseen (lib/unseen.js); opening the tab clears it.
+  const ring = (c) => (c && c.unseen ? ` data-unseen="${esc(c.unseen)}"` : '');
+  const agentIcon = (c) => `<span class="aicon ${c ? kind(c) : 'shell'}"${ring(c)}>${icon(c && c.agent === 'codex' ? 'codex' : c && c.agent ? 'agent' : 'term')}${c ? `<span class="sd ${esc(c.status || '')}"></span>` : ''}</span>`;
   // A schedule's run: a clock, with the run's dot (red when it failed, until the tab is closed).
-  const clockIcon = (found, c) => `<span class="aicon clock">${icon('clock')}<span class="sd ${runDot(found.run, c)}"></span></span>`;
+  const clockIcon = (found, c) => `<span class="aicon clock"${ring(c)}>${icon('clock')}<span class="sd ${runDot(found.run, c)}"></span></span>`;
   const titleOf = (tab, c, i) => (c ? c.title : tab.name) || `Tab ${i + 1}`;
 
   let saving = 0;   // requests out: the strip keeps what the gesture left on screen until they settle

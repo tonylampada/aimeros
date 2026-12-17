@@ -77,7 +77,7 @@ test('a conversation carries agent, status, says and cwd; a space carries aimero
   assert.equal(s.theme, 'nord');
   assert.deepEqual(s.spaces[0].convs[0], {
     address: 't1', tab: 'tb1', parent: null, depth: 0, title: 'Claude Code', agent: 'claude-code',
-    state: 'live', status: 'blocked', status_ms: 7, says: 2, cwd: '/w/a', fg: 'claude',
+    state: 'live', status: 'blocked', status_ms: 7, says: 2, cwd: '/w/a', fg: 'claude', unseen: null,
   });
   assert.equal(s.spaces[0].convs[1].agent, null);
   assert.deepEqual([s.spaces[0].theme, s.spaces[0].active, s.spaces[0].panes], ['dracula', 'p1', [{ id: 'p1' }]]);

@@ -30,6 +30,7 @@ test('sounds are off by default, and a state from before sounds reads the defaul
   assert.equal(s.on, false);
   assert.equal(s.reply, 'ding');
   assert.equal(typeof s.volume, 'number');
+  assert.deepEqual([s.toast, s.error], [true, 'soft'], 'a notice with each sound, and a sound for an agent error');
 });
 
 test('global sounds patch only the named fields, persist, broadcast, and refuse bad values', (t) => {
@@ -86,6 +87,8 @@ test('the CLI sets sounds globally and per space, one group per space call', () 
   assert.deepEqual([clear.path, clear.body], ['/api/space/sounds', { space: 'Research', sounds: null }]);
   assert.ok(parse(['settings', 'set', 'sounds.on', 'true', 'voice.stt.language', 'pt'], env).usage);
   assert.ok(parse(['settings', 'set', '--global', 'sounds.loud', '1'], env).usage);
+  const more = parse(['settings', 'set', '--global', 'sounds.toast', 'false', 'sounds.error', 'ping'], env);
+  assert.deepEqual(more.body, { sounds: { toast: false, error: 'ping' } });
   const v = parse(['settings', 'set', 'voice.stt.language', 'pt'], env);
   assert.equal(v.path, '/api/space/voice');
 });

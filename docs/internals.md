@@ -31,7 +31,8 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
         agent: "claude-code",                // "claude-code" | "codex" | null (a shell)
         state: "live",                       // "live" | "finished"
         status: "working",                   // "working" | "blocked" | "done" | "idle" | "error" | null
-        status_ms: 1797085061199, says: 0, cwd: "~/repos/exporter", fg: "claude" },
+        status_ms: 1797085061199, says: 0, cwd: "~/repos/exporter", fg: "claude",
+        unseen: null },                      // "done" | "blocked" | "error" | null; see "Unseen"; null on a child
       { address: "t4f", tab: null, parent: "t1j", depth: 1, … }
     ],
     panes: [
@@ -173,7 +174,7 @@ module.exports = (ctx) => {
 
 ## The live socket
 
-`/live` is today's WebSocket. It keeps sending `terminals`, `chat`, `items`, `meta` and `say`, and keeps taking `{type: "watch", t}`. It also takes `{type: "presence", visible, focus, conv}` from each page (docs/notifications.md, "Automatic pushes"). It gains:
+`/live` is today's WebSocket. It keeps sending `terminals`, `chat`, `items`, `meta` and `say`, and keeps taking `{type: "watch", t}`. It also takes `{type: "presence", visible, focus, conv}` from each page (docs/notifications.md, "Automatic pushes"); one with `visible` and a `conv` also clears that conversation's unseen mark ("Unseen"). It gains:
 
 | Message | When |
 |---|---|
@@ -284,6 +285,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 - Unit and HTTP tests are `test/<feature>.test.js` and run under `npm test`. Browser tests are `test/e2e/<feature>.e2e.js` and run under `npm run e2e`.
 - The phone viewport is `{ width: 390, height: 844 }` with `hasTouch: true`.
 - Each seeded tab runs `bash`. A test that needs a chat seeds it through `aimeros say`, which needs no agent.
+- A shell has no agent status. `boot()` starts the server with `AIMEROS_TEST=1`, which adds `POST /api/test/status {terminal, status}`: the server reads that status for the terminal from then on, and answers after its next terminal list. The route does not exist without the variable.
 - A scratch core is `HC_SESSION=<unique>` plus `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR` under a temp dir, with every other `HC_*` variable removed from the env. It starts on first use. Keep the temp dir path short (`/tmp/am-XXXXXX`): the core's socket path has to fit in 108 bytes.
 
 ## Details: state, store and routes
@@ -396,7 +398,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 - Reorder: `data-reorder="<list>"` on the container, `data-rid` on its children, `data-nodrag` on anything inside that must not start a drag. `commit(ids)` gets the new order, with the same resolve and reject handling.
 - **A feature that redraws its slot from the state checks `AM.ui.busy(slot)` first** and returns when it is true: a name is being typed or an item dragged in there, and a redraw would take the field away. The engine emits `state` when the gesture ends.
 - `AM.ui.rename.start(el)` starts an edit from code ("Add an aim").
-- The sidebar marks up: `.spblk[data-rid=<space>]` in `#tree[data-reorder="spaces"]`, `.sprow[data-space]` with `.at[data-rename="space:<id>"]`, `.crow[data-conv][data-depth]` with `.ct[data-rename="conv:<address>"]`. Each `.sprow` carries `.minis`: one read-only `.aicon.mini` per tab (`on` for the selected one, an `.sd` dot only when `working`, `blocked` or `error`). Under the current space, `.crow` rows list only families: a tab with children, and its descendants. A lone tab is picked in the tab strip. On the desk `#side-fold` toggles `body.sidefold`, a 60 px rail of space tiles, kept in `localStorage` under `aimeros.sidefold`.
+- The sidebar marks up: `.spblk[data-rid=<space>]` in `#tree[data-reorder="spaces"]`, `.sprow[data-space]` with `.at[data-rename="space:<id>"]`, `.crow[data-conv][data-depth]` with `.ct[data-rename="conv:<address>"]`. Each `.sprow` carries `.minis`: one read-only `.aicon.mini` per tab (`on` for the selected one, an `.sd` dot only when `working`, `blocked` or `error`, `data-unseen` for its ring; see "Unseen"). Under the current space, `.crow` rows list only families: a tab with children, and its descendants. A lone tab is picked in the tab strip. On the desk `#side-fold` toggles `body.sidefold`, a 60 px rail of space tiles, kept in `localStorage` under `aimeros.sidefold`.
 - The target picker: `#addr [data-target]` toggles `body.picking`. A pick emits `AM.on('pane.ref', {pane, src, at, kind, text, line?, page?, id?})`, which the chat puts in `#atts` as `.att.ref` and sends as one `<pane-ref …>text</pane-ref>` line per ref. An html pane's page gets `<script src="/assets/pick-in.js">` from the server and answers `postMessage({aimeros:'pick', on})` with `{aimeros:'picked', ref}`. `liftFiles` lifts the lines back into `item.refs`.
 
 **Tests**
@@ -441,6 +443,16 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 7. **`popover(AM, el, anchor)`** is exported from `features/tabs.js`: `el` under `anchor` on the desk, a bottom sheet on the phone, put up with `AM.ui.sheet`, so `Esc` and the scrim close it. `tabs.css` has what goes inside: `.tpop`, `.tmenu`, `.tconfirm`, `.tform`, `.tfield`, `.tacts`, `.tbtn` (`.primary`, `.danger`).
 8. **New space** is `#space-add` in `#sidetools`. A refusal (a folder that is not a directory) is toasted and the sheet stays for another try.
 9. **Tests.** Two clicks on one space row, conversation row or handle within 400 ms are a double-click, and now that every kind is registered that starts a rename. `shell.e2e.js` got `pick(i)`, which opens a space only when it is not open already. The engine swallows clicks for 150 ms after a drag, so a test waits that long before its next click.
+
+## Unseen
+
+A conversation that finished, or turned blocked or error, while no visible page had it open is unseen until one opens it. The marks are the server's, so every device shows the same ones.
+
+- **Server** (`lib/unseen.js`, pure; `server.js` feeds it every terminal list). A mark is `done` (`working` or `blocked` → `done`/`idle`), `blocked` or `error`: the last of these that happened unwatched. **Watched** means a page whose last presence message said `visible` with that `conv` (`lib/presence.js`, fresh for 75 s), in chat or terminal mode. Nothing is marked on first sight of a terminal. A new turn clears nothing: the mark stays through `working` and is rewritten when that turn ends unwatched. A presence message with `visible` and a `conv` clears that conversation's mark, so selecting it, or bringing its window back in front, is what "opened" means. A terminal that is gone or finished loses its mark.
+- **Kept** in `<AIMEROS_STATE>/unseen.json` as `{status, marks}`, both by address. The statuses are there so a turn that ends while the server restarts is still marked.
+- **State.** `convs[].unseen` (and `loose[].unseen`) is the mark, on top-level conversations only: a child reports to its parent, so it never carries one.
+- **Client.** `data-unseen="done|blocked|error"` on the `.aicon` draws a ring in `--ok`, `--warn` or `--bad`: on the sidebar's mini icon and conversation row (`sidebar.js`) and on the tab's icon (`tabs.js`). A space with unseen conversations gets `.stile .un[data-unseen]`, a dot at the tile's top corner in the colour of the most urgent (error, then blocked, then done), and, when it is not the selected space, `.stl.new` reading "N new" in place of its status pill.
+- **Notices** (`features/notices.js`, styles in `shell.css`). Every sound `AM.sounds.play` plays also calls `AM.notices.show`, unless `sounds.toast` is false, so a notice follows the sounds' rules exactly: the space's switch, `none`, the conversation being watched, one per event type every 4 s. `#notices` holds `.notice[data-event][data-conv]` cards, at most 4, each in its space's theme: the agent icon with a status dot, `space › conversation` (`.n1`), and what happened (`.n2`): `finished`, then `finished · <start of the reply>` once `GET /api/reply?t=<address>` (`{text}`, 160 chars, from the transcript) answers; `blocked`; `error`; the text of a `say`; `schedule ran` or `schedule failed` with the run's summary. It leaves after 6 s (not while the mouse is on it), `.nx` dismisses it, a click opens the conversation (a schedule whose run tab is closed opens Schedules), and selecting a conversation removes its notices. Bottom right on the desk; under the header and the chip row on the phone, clear of the composer.
 
 ## Details: panes in the browser
 
@@ -504,7 +516,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 ## Details: voice server
 
 - GET /api/settings returns `{voice:{stt:{url,language},tts:{url,voices:{pt,en},params}}}`. PATCH /api/settings accepts `{voice:<partial>}` and returns the full global settings. The server sends `{type:"settings",settings}` on /live at connect and after global writes. Empty URLs disable that service. A fresh state imports AIMEROS_WHISPER once, including a full transcription path.
-- **Sounds** (`lib/sounds.js`, `features/sounds.js`, `features/sound-settings.js`; its styles are in `css/settings.css`). GET /api/settings also returns `sounds: {on, volume, reply, blocked, say, run, fail}`, effective for `?space=`/`?terminal=`; PATCH /api/settings takes `{sounds: <partial>}`; PATCH /api/space/sounds takes `{space, sounds: <partial or null>}`, a null field drops it from the override, and the store op is `space.sounds` (`spaces[].sounds` in the state). Off by default. The page synthesizes six tones with WebAudio on speech.js's shared AudioContext (`audioContext()`), at most one per event type every 4 s. `reply` is a conversation going working → done/idle unless it is the open one in a focused, visible page; `blocked` is any change to blocked; `say` is a new `say` message; `run`/`fail` follow `state.schedules.list[].last` (a schedule with `notify: never` stays quiet). `AM.sounds.player` is the stub point for tests.
+- **Sounds** (`lib/sounds.js`, `features/sounds.js`, `features/sound-settings.js`; its styles are in `css/settings.css`). GET /api/settings also returns `sounds: {on, volume, toast, reply, blocked, error, say, run, fail}`, effective for `?space=`/`?terminal=`; PATCH /api/settings takes `{sounds: <partial>}`; PATCH /api/space/sounds takes `{space, sounds: <partial or null>}`, a null field drops it from the override, and the store op is `space.sounds` (`spaces[].sounds` in the state). Off by default. The page synthesizes six tones with WebAudio on speech.js's shared AudioContext (`audioContext()`), at most one per event type every 4 s. `reply` is a conversation going working → done/idle unless it is the open one in a focused, visible page; `blocked` is any change to blocked; `error` is any change to error, unless it is that open conversation; `say` is a new `say` message; `run`/`fail` follow `state.schedules.list[].last` (a schedule with `notify: never` stays quiet). `AM.sounds.player` is the stub point for tests. Each sound that plays comes with a notice unless `toast` is false ("Unseen", Notices).
 - PATCH /api/space/voice takes `{space,voice:<partial or null>}`, merges nested fields, and returns `{space,voice}`. Only `tts.voices.pt`, `tts.voices.en` and `stt.language` (`lib/voice.js` `SPACE_KEYS`); any other key is a 400. Older stored overrides of other keys are ignored (`spaceVoice`) by the effective settings and the state feed, and dropped on the next write. The state feed carries the partial override in `spaces[].voice`. Null clears the override. A null language or voice ID selects automatic detection or the engine default.
 - GET /api/settings and all voice endpoints accept `?space=<id or name>` or `?terminal=<address>` for effective settings. Omit both for global. The CLI defaults to the caller's space when available, with `--global` to bypass it.
 - GET /api/voice/status probes both services and returns `{stt:{url,ok,error?,latencyMs},tts:{url,ok,error?,latencyMs,voices}}`. GET /api/tts/voices returns `{voices:[...]}` with engine metadata intact.

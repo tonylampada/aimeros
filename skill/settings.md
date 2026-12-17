@@ -24,7 +24,7 @@ Choose each `voice_id` from the status response's `tts.voices`, by its `langs` (
 
 ## Sounds
 
-Short sounds the page plays while aimeros is open (not push). Off by default. `sounds.on` (`true`/`false`), `sounds.volume` (0–1), and one sound per event: `sounds.reply` (an agent finished its turn), `sounds.blocked` (waiting for the user), `sounds.say`, `sounds.run` (a schedule passed), `sounds.fail` (a schedule failed). A sound is `ding`, `ping`, `pop`, `chime`, `knock`, `soft` or `none`. In a space, `sounds.on false` silences it and `sounds null` brings the global ones back; set voice, sounds and push in separate calls there.
+Short sounds the page plays while aimeros is open (not push). Off by default. `sounds.on` (`true`/`false`), `sounds.volume` (0–1), and one sound per event: `sounds.reply` (an agent finished its turn), `sounds.blocked` (waiting for the user), `sounds.error` (an agent stopped on an error), `sounds.say`, `sounds.run` (a schedule passed), `sounds.fail` (a schedule failed). A sound is `ding`, `ping`, `pop`, `chime`, `knock`, `soft` or `none`. Each sound that plays also shows a small notice naming the space and the conversation; `sounds.toast false` (global) turns the notices off. In a space, `sounds.on false` silences it and `sounds null` brings the global ones back; set voice, sounds and push in separate calls there.
 
 ```sh
 aimeros settings set --global sounds.on true sounds.reply chime
