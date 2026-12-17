@@ -3,8 +3,6 @@
 
 .aicon.clock { background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand); }
 .badge.bad { background: var(--bad); color: var(--acc-ink); }
-#sidefoot #sched-btn .badge { margin-left: auto; }
-@media (min-width: 900px) { body.sidefold #sidefoot #sched-btn { position: relative; } body.sidefold #sidefoot #sched-btn .badge { position: absolute; top: 3px; right: 3px; font-size: 10px; min-width: 15px; height: 15px; } }
 
 /* squares: one per run, newest last */
 .rsq { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

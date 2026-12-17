@@ -203,7 +203,7 @@ test('a muted space sends no push and says so; a notify with no space, and Setti
 
   assert.deepEqual(await patch('/api/space/push', { space: quiet.id, push: { on: false } }), { space: quiet.id, push: { on: false } });
   assert.equal((await s.get('/api/settings?space=' + quiet.id)).push.on, false);
-  assert.deepEqual((await s.get('/api/settings')).push, { on: true, blocked: true, long: true, schedule: true, longMin: 2 });
+  assert.deepEqual((await s.get('/api/settings')).push, { on: true, blocked: true, long: true, schedule: true, usage: true, longMin: 2 });
   assert.equal((await patch('/api/space/push', { space: quiet.id, push: { long: false } })).error, 'unknown setting push.long', 'a space overrides only on');
   assert.deepEqual((await s.get('/api/state')).spaces.find((x) => x.id === quiet.id).push, { on: false });
 

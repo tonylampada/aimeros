@@ -1,6 +1,6 @@
 # Push notifications
 
-aimeros pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no aimeros window is in front of you. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
+aimeros pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no aimeros window is in front of you; and when Claude or Codex passes 90% of a usage limit. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
 
 ## Turn it on
 
@@ -11,7 +11,7 @@ aimeros pushes on its own when an agent waits for you, a long task finishes or a
 
 **Per space.** In a space's scope, Settings → Notifications shows only one switch: whether that space may push. It inherits the "From every space" switch of All spaces (default on) until the user sets it. The device list is global and shows only in All spaces.
 
-**Automatic.** In All spaces, Settings → Notifications has a switch for each automatic push and the length of a long task (see "Automatic pushes"). All on by default; with all three off only `aimeros notify` pushes.
+**Automatic.** In All spaces, Settings → Notifications has a switch for each automatic push and the length of a long task (see "Automatic pushes"). All on by default; with all of them off only `aimeros notify` pushes.
 
 Disable removes this device. A device whose push service answers 404 or 410 (the user revoked permission, removed the app) is dropped on the next send.
 
@@ -28,7 +28,7 @@ Disable removes this device. A device whose push service answers 404 or 410 (the
 | `POST /api/push/subscribe` | `{subscription, device, label?}`: `subscription` is `PushSubscription.toJSON()`, `device` an id the page keeps | `{devices}` |
 | `POST /api/push/unsubscribe` | `{endpoint}` | `{removed, devices}` |
 | `POST /api/notify` | `{body, title?, terminal?, space?, url?, endpoint?}` | `{sent, failed, removed, devices, title, url}`, plus `muted: true` when the space is muted |
-| `PATCH /api/settings` | `{push: {on?, blocked?, long?, schedule?, longMin?}}` | the global settings; `on` is the default for every space |
+| `PATCH /api/settings` | `{push: {on?, blocked?, long?, schedule?, usage?, longMin?}}` | the global settings; `on` is the default for every space |
 | `GET /api/presence` | | `{looking, pages: [{visible, focus, conv, at}]}` |
 | `PATCH /api/space/push` | `{space, push: {on} \| null}`; `{on: null}` or `null` inherits; a space overrides only `on` | `{space, push}` |
 
@@ -54,4 +54,6 @@ The principle: push only what matters, and only when nobody is looking. A reply 
 
 The title is the space and conversation name. All three honor the space mute (`push.of(settings, space).on`) and presence, and go through `ctx.notify` (the same path as `POST /api/notify`). `aimeros notify` is not filtered by presence: the agent decided; the mute still applies.
 
-Settings: `aimeros settings set --global push.long false push.longMin 5` (`push.blocked`, `push.long`, `push.schedule`, `push.longMin` are global only).
+**A usage limit.** `lib/usage.js` (docs/internals.md, "Usage limits") knows how much of the 5-hour and the weekly window Claude and Codex have used. When one is at 90% or more, one push goes out: title `Usage limit`, body `Claude: 5-hour limit at 92%, resets in 1h07`. Once per window: `$AIMEROS_STATE/usage.json` remembers it until that window resets, so neither a figure that keeps climbing nor a restart sends it again. The switch is `push.usage`, under the global `push.on`; with it off nothing is remembered, so turning it on tells a window still over the line. This push is the account's, not a conversation's: it has no space to mute it, a tap opens aimeros, and it goes out even while a page is in front, since nothing else in the app announces it.
+
+Settings: `aimeros settings set --global push.long false push.longMin 5` (`push.blocked`, `push.long`, `push.schedule`, `push.usage`, `push.longMin` are global only).

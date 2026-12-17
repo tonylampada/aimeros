@@ -126,7 +126,7 @@ module.exports = (ctx) => {
 };
 ```
 
-`ctx` holds: `route(method, path, handler)`, `hc`, `store`, `herdr`, `model` (`model.state()`, `model.spaceOf(address)`), `spaceFor({space, terminal})`, `terminals()` (the raw `terminal.list` array), `broadcast(msg)`, `act(kind, space, extra)`, `refresh()` (re-list terminals now), `presence` (lib/presence.js: `looking()`, `list()`), `STATE` (the state dir), `ROOT` (the repo root). Routes add their own: `ctx.notify(body)` (notify.js, the body of `POST /api/notify`), `ctx.runner` (schedules.js), `ctx.autopush` (push-auto.js).
+`ctx` holds: `route(method, path, handler)`, `hc`, `store`, `herdr`, `model` (`model.state()`, `model.spaceOf(address)`), `spaceFor({space, terminal})`, `terminals()` (the raw `terminal.list` array), `broadcast(msg)`, `act(kind, space, extra)`, `refresh()` (re-list terminals now), `presence` (lib/presence.js: `looking()`, `list()`), `STATE` (the state dir), `ROOT` (the repo root). Routes add their own: `ctx.notify(body)` (notify.js, the body of `POST /api/notify`), `ctx.runner` (schedules.js), `ctx.autopush` (push-auto.js), `ctx.usage` (usage.js).
 
 - `path` is an exact path, or a prefix ending in `/*`.
 - `body` is the parsed JSON body of a POST, `{}` when empty.
@@ -182,6 +182,7 @@ module.exports = (ctx) => {
 | `{type: "act", act: {kind, space, by, …}}` | after a route changed something. `kind` is the op name (`pane.open`, `pane.switch`, `pane.close`, `space.aim`, …). Pane kinds add `pane` (the id) and `title` |
 | `{type: "pane.changed", space, id}` | the file behind a pane changed on disk |
 | `{type: "files.changed", space, dir}` | a name came or went in a folder the Files pane listed (see "Files pane") |
+| `{type: "usage", usage}` | the usage limits changed (see "Usage limits"). Not sent on connect: a page asks `GET /api/usage` |
 
 ## Client (`public/next/`)
 
@@ -219,7 +220,7 @@ Slots in `index.html`. A feature fills its own and leaves the rest:
 
 | Slot | Owner |
 |---|---|
-| `#side` with `#tree`, `#loose`, `#sidefoot` | sidebar |
+| `#side` with `#tree`, `#loose`, `#sidefoot` | sidebar; `#sidefoot` is filled by `features/menu.js` ("Usage limits") |
 | `#left` | the left half's frame |
 | `#tabstrip` | tabs |
 | `#lhead` | the conversation's header: icon, title, sub-line, chat/terminal toggle, menu |
@@ -572,9 +573,27 @@ A schedule is a file: `<space folder>/.aimeros/schedules/<name>.sh` or `<name>.m
 - **After a run.** A shell run's screen (`terminal.read`, 5000 lines, cut after the exit line) goes to `<state>/runs/<id>.txt` and its summary is the last non-empty line before the exit line. A Claude run keeps its transcript path and the first line of the last assistant message. A passing run's tab closes after `AIMEROS_SCHED_GRACE` ms (10 000) through `ctx.tabs.close(space, tab, {keepSpace: true})`, which never closes a space's last tab. A failing one stays. `notify` `on-fail` (default) or `always` sends `{type: "act", act: {kind: "run.end", …}}`; `never` keeps its failures off the badge.
 - **Restart.** Open runs in the store are watched again when their terminal is live, else ended as `fail`.
 - **State.** `state.schedules = {list, failures}`. Each entry: `{id, name, kind: "shell"|"claude", description, preview (the body, up to 20 000 chars), folder, rel, file, space, spaceName, orphan, every, when, paused, error, timeout, notify, next, running, last: {id, result, ended, summary}, runs: [the last 30 as {id, result ("running" while open), started, ended, terminal, tab, summary}], unacked}`. `failures` counts failed runs not yet acked.
-- **Client** (`features/schedules.js`, `css/schedules.css`). `runOf(state, terminal)` and `runDot(run, conv)` let the tab strip and the sidebar draw a run's tab as a clock with its dot. `#runhead`, a row of `#left` under the strip, shows over a run's tab: name, result, when and next, Run now / Pause / Edit (Edit opens the file as a pane), and the run squares; a square opens its run's tab while it is open, else `#runview` with the output or transcript. The sidebar foot's Schedules button (above Settings) carries the failure badge and opens `#schedules`, every schedule with failures first and orphans last; opening it acks the failures. Closing a space's last tab says how many schedules will pause.
+- **Client** (`features/schedules.js`, `css/schedules.css`). `runOf(state, terminal)` and `runDot(run, conv)` let the tab strip and the sidebar draw a run's tab as a clock with its dot. `#runhead`, a row of `#left` under the strip, shows over a run's tab: name, result, when and next, Run now / Pause / Edit (Edit opens the file as a pane), and the run squares; a square opens its run's tab while it is open, else `#runview` with the output or transcript. Schedules in the sidebar's foot menu (`#sched-btn`, above Settings; "Usage limits") carries the failure badge, as the Menu button does, and opens `#schedules`, every schedule with failures first and orphans last; opening it acks the failures. Closing a space's last tab says how many schedules will pause.
 - **The Schedules pane.** A built-in pane kind: `POST /api/pane/open {target: "schedules"}` (CLI `aimeros pane open schedules`) stores `{kind: "schedules", title: "Schedules", path: null, url: null}`, one per space (opening it again switches to it); `/pane/<id>/raw` is a 404 for it. `panes.js` draws its handle as a clock with `Schedules · N` (N = the space's schedules), its address line as `<folder>/.aimeros/schedules`, offers it first in the adder, and fills its node through `AM.schedulesPane(node)`, set by `features/schedules.js`, which redraws it on every state. The pane lists the space's schedules as cards (icon, name, description, when and next, the last 14 squares, a pill: Succeeded, Failed, Running, Paused). A card opens to Run now / Pause or Resume, the script or prompt, and the last 10 runs (time, result, took, summary, Open run → `#runview`). New schedule opens a form (name, type, description, every, body) that posts to `/api/schedule/new`.
 - **Script preview.** The sheet's rows and the pane's cards show the body (first 12 lines, then Show all) with an Edit button that opens the file as a pane; folded by default in the sheet, open in the pane.
+
+## Usage limits
+
+How much of the 5-hour and the weekly window Claude and Codex have used, read on the machine that runs aimeros (`lib/usage.js`, `lib/routes/usage.js`) and shown in the sidebar's foot (`features/menu.js`, `css/menu.css`).
+
+```js
+usage = { claude, codex }                       // each null (nothing to show) or:
+{ at: 1797520357209,                            // when the figure was true, ms
+  five: { pct: 84, resets: 1797524677209 },     // the 5-hour window: 0-100, and when it ends (ms, or null); null when there is none
+  week: { pct: 41.6, resets: 1797779557209 } }  // the weekly window
+```
+
+- **Codex** writes its limits itself: a `token_count` event in `<codex home>/sessions/YYYY/MM/DD/*.jsonl` carries `rate_limits: {primary, secondary}`, each `{used_percent, window_minutes, resets_at}`. Which of the two is the 5-hour one depends on the plan, so `window_minutes` says it (300, or 10080). `readCodex` lists the last 7 day folders, takes the 3 files written last and reads the final 128 KB of each; the newest reading wins. `at` is the event's own time, so an idle Codex shows an old figure with its age.
+- **Claude** is asked: `GET https://api.anthropic.com/api/oauth/usage`, the endpoint Claude Code's own `/usage` reads, with the access token Claude Code keeps in `<claude home>/.credentials.json`. The reply's `five_hour` and `seven_day` are `{utilization, resets_at}` or null. The token goes to that host only, and is never logged or stored. aimeros never renews it: a token past its `expiresAt` is not sent, and Claude Code renews it the next time it runs. No file (on macOS Claude Code uses the Keychain), an expired token or a refusal all mean no new reading. The other source, the `rate_limits` field Claude Code gives a status line command, was left aside: it needs a hook in the user's own status line script, and says nothing while no session is drawing.
+- **Homes.** `AIMEROS_CODEX_HOME`, else `CODEX_HOME`, else `~/.codex`; `AIMEROS_CLAUDE_HOME`, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. Under `AIMEROS_TEST` only the `AIMEROS_*` ones count, so a test never reads the user's own, and `POST /api/test/usage {usage}` sets the figures.
+- **Polling.** Every 60 s: Codex's files each time, Claude every 5 minutes. `GET /api/usage` returns `{usage}` after the same poll; `?fresh=1` (the menu opening) asks Claude again when the last ask is a minute old or more. A failed ask keeps the last reading. A window whose `resets` has passed is dropped, on the server and in the page, and an agent with no window left is null. A change is broadcast as `{type: "usage", usage}`.
+- **The push** at 90% is in docs/notifications.md, "Automatic pushes". `crossed(usage, sent, {now})` is the rule, pure: `sent` maps `claude.five` to the time that window ends.
+- **The foot.** `mountFoot(AM, foot, done)` builds `#sidefoot` once: `#menu-btn` (the menu icon, "Menu", `.umini`, the `.badge.bad` of failed schedules) and `#sidemenu[role=menu]`, hidden until the button is pressed: `.usage`, `.msep`, `#sched-btn`, `#settings-btn`. `.umini` holds one `.uag.<agent>` per agent with data: its mark and two `.ubar[data-win]`, the 5 hours over the week; a window with no data keeps its place as `.ubar.none` (invisible), so the top bar is always the 5 hours. `.usage` holds per agent a `.uh` (mark, name, "updated 1 min ago") and one `.uln[data-agent][data-win]` per window with data: label, `.ubig` bar, `.up` percentage, `.ur` "resets 14:30 (in 1h12)", with the weekday when that is a day or more away. The fill's class is `ok` under 80%, `warn` from 80, `bad` from 95. No data at all: no bars, and the menu is only Schedules and Settings. The menu is absolute over the button inside `#side`, so it is the same in the phone's drawer; in the fold the button is its icon and the menu opens at 276 px beside the rail. Esc, a press outside `#sidefoot` or the button again close it; picking an item closes it and the drawer.
 
 ## The Changes pane
 

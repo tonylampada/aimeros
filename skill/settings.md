@@ -33,7 +33,7 @@ aimeros settings set --space Research sounds.on false
 
 ## Push
 
-`push.on` (default `true`) says whether agents in a space can send push notifications (`aimeros notify`). Globally it is the default for every space; in a space, `push.on false` mutes that space, `push.on true` keeps it on whatever the global default says, and `push.on null` inherits again. A notify with no space is never muted. A muted space also gets no automatic push. The automatic pushes are global only, all on by default: `push.blocked` (a conversation waiting for the user), `push.long` (a long turn ended), `push.schedule` (a schedule failed), and `push.longMin` (minutes a turn must last to count as long, 1 to 120, default 2). See [notify.md](notify.md).
+`push.on` (default `true`) says whether agents in a space can send push notifications (`aimeros notify`). Globally it is the default for every space; in a space, `push.on false` mutes that space, `push.on true` keeps it on whatever the global default says, and `push.on null` inherits again. A notify with no space is never muted. A muted space also gets no automatic push. The automatic pushes are global only, all on by default: `push.blocked` (a conversation waiting for the user), `push.long` (a long turn ended), `push.schedule` (a schedule failed), `push.usage` (Claude or Codex passed 90% of its 5-hour or weekly limit; once per window), and `push.longMin` (minutes a turn must last to count as long, 1 to 120, default 2). See [notify.md](notify.md).
 
 ```sh
 aimeros settings set --space Research push.on false

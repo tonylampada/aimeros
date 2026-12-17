@@ -16,7 +16,7 @@ const bg = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector
 const bgIs = (sel, want) => page.waitForFunction(([s, w]) => getComputedStyle(document.querySelector(s)).getPropertyValue('--bg').trim() === w, [sel, want]);
 const reload = async () => { await page.reload(); await page.waitForSelector('body[data-ready="1"]'); };
 const settings = async (scope) => {
-  if (!(await page.locator('#settings').count())) await page.click('#settings-btn');
+  if (!(await page.locator('#settings').count())) { await page.click('#menu-btn'); await page.click('#settings-btn'); }
   await page.click('#settings [data-section="appearance"]');
   await page.click(`#settings [data-scope="${scope}"]`);
 };

@@ -34,7 +34,7 @@ const subscription = async () => {
 };
 
 // The global switch for pushes from spaces (GET /api/settings → push, and the live `settings` message). Default on.
-const PUSH_DEFAULTS = { on: true, blocked: true, long: true, schedule: true, longMin: 2 };
+const PUSH_DEFAULTS = { on: true, blocked: true, long: true, schedule: true, usage: true, longMin: 2 };
 let pushGlobal = { ...PUSH_DEFAULTS };
 export const globalPush = () => pushGlobal;
 export function trackPush(AM) {
@@ -69,7 +69,8 @@ export function mountNotifySettings(AM, box, space) {
     row('A long task is', `<select name="longMin"${pushGlobal.long ? '' : ' disabled'}>${[...new Set([...MINUTES, pushGlobal.longMin])].sort((a, b) => a - b)
       .map((m) => `<option value="${m}"${m === pushGlobal.longMin ? ' selected' : ''}>${m} min or more</option>`).join('')}</select>`),
     row('When a schedule fails', tog('auto-schedule', pushGlobal.schedule), { sub: note('Unless the schedule says <code>notify: never</code>.') }),
-  ].join(''), { title: 'Automatic' }) + '<p class="sintro">Sent only when no aimeros window is in front of you, and never for a reply to what you just asked.</p>';
+    row('When a usage limit passes 90%', tog('auto-usage', pushGlobal.usage), { sub: note('Claude or Codex, the 5-hour or the weekly limit: once until it resets, even with aimeros in front of you.') }),
+  ].join(''), { title: 'Automatic' }) + '<p class="sintro">The first three are sent only when no aimeros window is in front of you, and never for a reply to what you just asked.</p>';
   const render = (status, sub) => {
     if (!box.isConnected) return;
     const acts = why ? '' : sub
@@ -125,7 +126,7 @@ export function mountNotifySettings(AM, box, space) {
     AM.ui.toast(r.sent ? 'Sent' : r.removed ? 'This subscription expired: enable again' : 'The push service refused it');
   }
 
-  const AUTO = { 'auto-blocked': 'blocked', 'auto-long': 'long', 'auto-schedule': 'schedule' };
+  const AUTO = { 'auto-blocked': 'blocked', 'auto-long': 'long', 'auto-schedule': 'schedule', 'auto-usage': 'usage' };
   box.onchange = (e) => {
     const n = e.target.name;
     if (AUTO[n] || n === 'longMin') {

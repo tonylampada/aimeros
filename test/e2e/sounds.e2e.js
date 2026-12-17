@@ -71,7 +71,7 @@ test('a silent space plays nothing; its override of one sound plays that one; Sa
 });
 
 test('Settings → Sounds: the switch saves, a preview plays through the real synth, a space can go silent', async () => {
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="sounds"]');
   await page.click('#settings [data-scope="global"]');
   await page.waitForSelector('#sounds .pv [data-preview="chime"]');

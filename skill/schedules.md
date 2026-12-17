@@ -40,7 +40,7 @@ Never close or edit an issue.
 
 - **Always write a one-line `description`.** It is shown under the name everywhere the schedule is listed (the Schedules sheet, the space's Schedules pane, the run's tab and `aimeros schedule ls`), and the fallback is rarely a good one.
 - **Pass or fail.** A script passes on exit 0. A Claude run passes when its turn ends done; it fails on an error, on the timeout (blocked on a question counts), or when the agent runs `aimeros run fail "<reason>"`. In a Claude schedule, tell the agent when to call it.
-- **What the user sees.** A passing run's tab closes itself after about 10 seconds. A failing one stays open with a red dot until the user closes it, and the sidebar's Schedules button counts it. Each run's last line (the script's last output line, or the agent's last message) is its summary.
+- **What the user sees.** A passing run's tab closes itself after about 10 seconds. A failing one stays open with a red dot until the user closes it, and the sidebar's Menu button counts it, as Schedules does inside that menu. Each run's last line (the script's last output line, or the agent's last message) is its summary.
 - **Missed runs.** If the machine was off at the due time, the schedule runs once on the next check. If the previous run is still going, the new one is skipped.
 - **The space owns it by folder.** When the space is closed the schedule pauses and shows as "no space". A new space on the same folder takes it back.
 - **History.** The last 200 runs per schedule are kept, with the shell output or the Claude transcript.

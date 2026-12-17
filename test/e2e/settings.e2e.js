@@ -17,7 +17,7 @@ const gone = (p = page) => p.waitForSelector('#settings', { state: 'detached' })
 
 test('a full screen with a section nav; ×, Esc and back each close it', async () => {
   const before = await page.evaluate(() => history.length);
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   const r = await page.evaluate(() => { const b = document.querySelector('#settings').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
   assert.deepEqual(r, [0, 0, 1440, 900], 'it covers the window');
   assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds', 'Extension']);
@@ -29,11 +29,11 @@ test('a full screen with a section nav; ×, Esc and back each close it', async (
   await page.click('#settings [data-dismiss]');
   await gone();
 
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.keyboard.press('Escape');
   await gone();
 
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.goBack();
   await gone();
   // the selection's hash survived all of it
@@ -43,7 +43,7 @@ test('a full screen with a section nav; ×, Esc and back each close it', async (
 
 test('the scope switch: All spaces or the current space', async () => {
   await page.click(`.sprow[data-space="${t.spaces[0].id}"]`);
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   assert.deepEqual(await page.locator('#settings [data-scope]').allTextContents(), ['All spaces', '📦 Export']);
   assert.equal(await page.getAttribute('#settings [data-scope].on', 'data-scope'), 'global');
   assert.equal(await page.locator('#settings .src').count(), 0, 'no inherit lines globally');
@@ -72,7 +72,7 @@ test('the scope switch: All spaces or the current space', async () => {
 test('the space scope shows only what a space can override: theme, voice, language, sounds, push', async () => {
   const id = t.spaces[0].id;
   await page.click(`.sprow[data-space="${id}"]`);
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   // All spaces: everything, the servers, engine knobs, auto-read and the devices included.
   await page.click('#settings [data-section="voice"]');
   for (const n of ['stt', 'language', 'tts', 'voice-pt', 'voice-en', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
@@ -122,7 +122,7 @@ test('the space scope shows only what a space can override: theme, voice, langua
 });
 
 test('Extension: not detected, then connected with its unlocked domains once the content script answers', async () => {
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="extension"]');
   await page.waitForSelector('#extension .estat');
   assert.match(await page.textContent('#extension .estat'), /Not detected/);
@@ -153,7 +153,7 @@ test('Extension: not detected, then connected with its unlocked domains once the
 
 test('the theme dropdown previews as the pointer and the arrows move, Esc reverts, a click saves', async () => {
   const start = await rootBg();
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings .tbtn');
   await page.hover('#settings .topt[data-theme="nord"]');
   assert.equal(await rootBg(), NORD, 'the whole window shows Nord');
@@ -177,7 +177,7 @@ test('on the phone: a list that pushes into a section, back returns, a back swip
   const phone = await t.newPage({ viewport: PHONE });
   try {
     await phone.click('#hamb');
-    await phone.click('#settings-btn');
+    await phone.click('#menu-btn'); await phone.click('#settings-btn');
     await phone.waitForSelector('#settings[data-view="list"]');
     assert.ok(await phone.locator('#settings .spage').isHidden());
     assert.ok(!(await phone.evaluate(() => document.body.classList.contains('drawer'))), 'the drawer closed');

@@ -24,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tabCount = () => page.locator('.htab').count();
 const row = (name) => `#schedules .srow:has(.rn:text-is("${name}"))`;
 async function openSheet() {
-  await page.click('#sched-btn');
+  await page.click('#menu-btn'); await page.click('#sched-btn');
   await page.waitForSelector('#schedules .srow');
 }
 
@@ -75,8 +75,9 @@ test('a failing run keeps its tab with a red dot, and the badge counts it until 
   await openSheet();
   await page.click(`${row('broken')} [data-act="run"]`);
   await page.waitForSelector('.htab[data-run] .aicon.clock .sd.error', { timeout: 15000 });
-  await page.waitForSelector('#sched-btn .badge:not([hidden])');
-  assert.equal(await page.locator('#sched-btn .badge').textContent(), '1');
+  await page.waitForSelector('#menu-btn .badge:not([hidden])');
+  assert.equal(await page.locator('#menu-btn .badge').textContent(), '1');
+  assert.equal(await page.locator('#sched-btn .badge').textContent(), '1', 'and on Schedules inside the menu');
   await sleep(1200); // past the grace: it stays
   assert.equal(await tabCount(), before + 1);
   assert.match(await page.locator('#runhead .rpill').textContent(), /Failed/);
@@ -84,7 +85,7 @@ test('a failing run keeps its tab with a red dot, and the badge counts it until 
 
   await openSheet();
   assert.equal(await page.locator('#schedules .srow').first().locator('.rn').textContent(), 'broken', 'failures on top');
-  await page.waitForSelector('#sched-btn .badge[hidden]', { state: 'attached' });
+  await page.waitForSelector('#menu-btn .badge[hidden]', { state: 'attached' });
   await page.click('#schedules [data-dismiss]');
 });
 

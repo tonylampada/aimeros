@@ -18,7 +18,7 @@ test('the service worker registers at the root and caches nothing', async () => 
 });
 
 test('Settings → Notifications offers Enable on a device that is not subscribed', async () => {
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="notify"]');
   await page.waitForSelector('#notify [data-push="on"]');
   assert.match(await page.textContent('#notify .st'), /Off for this device/);
@@ -27,7 +27,7 @@ test('Settings → Notifications offers Enable on a device that is not subscribe
 });
 
 test('the automatic pushes: on by default, each switch and the long-task length save', async () => {
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="notify"]');
   await page.waitForSelector('#notify [name=auto-blocked]');
   for (const n of ['auto-blocked', 'auto-long', 'auto-schedule']) assert.ok(await page.isChecked(`#notify [name=${n}]`), n);

@@ -135,7 +135,7 @@ test('the gesture engine: a registered rename saves through set, and a rejected 
 
 test('the Settings button emits settings.open', async () => {
   const seen = page.evaluate(() => new Promise((ok) => window.AM.on('settings.open', () => ok(true))));
-  await page.click('#settings-btn');
+  await page.click('#menu-btn'); await page.click('#settings-btn');
   assert.equal(await seen, true);
 });
 

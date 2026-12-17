@@ -1,0 +1,45 @@
+/* The sidebar's foot (features/menu.js): the Menu button with the usage limits as tiny bars, and the menu it opens upward. */
+#sidefoot { position: relative; }
+#menu-btn.open { background: var(--surface); color: var(--fg); }
+#menu-btn .umini { margin-left: auto; display: flex; align-items: center; gap: 9px; }
+#menu-btn .umini:empty { display: none; }
+#menu-btn .badge { margin-left: auto; }
+#menu-btn .umini:not(:empty) + .badge { margin-left: 0; }
+
+/* one agent: its mark, then 5 hours over the week */
+.uag { display: flex; align-items: center; gap: 4px; }
+#sidefoot .uag svg { width: 12px; height: 12px; }
+#sidefoot .uag.claude svg { color: var(--claude); }
+#sidefoot .uag.codex svg { color: var(--codex); stroke-width: 1.4; }
+.ubars { display: flex; flex-direction: column; gap: 2px; }
+.ubar { width: 22px; height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.ubar.none { visibility: hidden; }
+.ubar b, .ubig b { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--ok); }
+.ubar b.warn, .ubig b.warn { background: var(--warn); }
+.ubar b.bad, .ubig b.bad { background: var(--bad); }
+
+#sidemenu { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 2px); z-index: 40; padding: 6px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 -10px 36px var(--shadow); animation: am-pop .16s var(--ease); }
+#sidemenu[hidden] { display: none; }
+#sidemenu button { color: var(--fg); }
+#sidemenu button:hover { background: var(--surface-3); }
+#sidemenu button .badge { margin-left: auto; }
+#sidemenu .msep { border-top: 1px solid var(--line); margin: 6px 0; }
+#sidemenu .usage { padding: 4px 8px 2px; }
+.uh { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--fg); margin: 4px 0 6px; }
+.uln + .uh { margin-top: 10px; }
+.uh .aicon { width: 18px; height: 18px; border-radius: 6px; }
+#sidefoot .uh .aicon svg { width: 12px; height: 12px; color: inherit; }
+#sidefoot .uh small { font-weight: 400; font-size: 11px; }
+.uln { display: grid; grid-template-columns: 40px 1fr 34px; column-gap: 8px; align-items: center; font-size: 12px; color: var(--fg-2); }
+.ubig { height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; }
+.up { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg); }
+.ur { grid-column: 2 / 4; color: var(--fg-3); font-size: 11px; min-height: 5px; margin-bottom: 5px; }
+
+/* the fold: the button is its icon, the bars go, and the menu opens beside the rail at its usual width */
+@media (min-width: 900px) {
+  body.sidefold #menu-btn { position: relative; }
+  body.sidefold #menu-btn .umini { display: none; }
+  body.sidefold #menu-btn .badge { position: absolute; top: 3px; right: 3px; font-size: 10px; min-width: 15px; height: 15px; }
+  body.sidefold #sidemenu { right: auto; left: 6px; width: 276px; }
+  body.sidefold #sidemenu button { justify-content: flex-start; padding: 0 10px; font-size: 13.5px; gap: 10px; }
+}
