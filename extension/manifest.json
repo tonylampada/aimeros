@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "AimerOS",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "description": "Send what you read (a selection, a Slack or WhatsApp message, a GitHub comment) to an AimerOS agent, hear it read aloud, and open more sites in the AimerOS browser pane.",
   "icons": { "32": "icons/icon-32.png", "192": "icons/icon-192.png" },
   "action": { "default_title": "Send to AimerOS", "default_popup": "send.html", "default_icon": { "32": "icons/icon-32.png" } },
   "options_ui": { "page": "options.html", "open_in_tab": true },
   "background": { "service_worker": "background.js" },
-  "permissions": ["contextMenus", "storage", "offscreen", "declarativeNetRequest", "webNavigation", "scripting"],
+  "permissions": ["alarms", "contextMenus", "storage", "offscreen", "declarativeNetRequest", "webNavigation", "scripting"],
   "host_permissions": ["<all_urls>"],
   "content_scripts": [{
     "matches": ["<all_urls>"],

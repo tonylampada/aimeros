@@ -1,4 +1,5 @@
-// Settings: the aimeros address (and access to it), the shortcuts, the sites on or off, and the unlocked domains.
+// The extension's own page: the AimerOS address (and access to it), a page's request to connect, confirmed here,
+// and the way to the rest, which lives in AimerOS (Settings → Extension): sites on or off, unlocked sites, shortcuts.
 const S = globalThis.AimerosShared;
 const T = globalThis.AimerosTheme;
 const $ = (id) => document.getElementById(id);
@@ -6,94 +7,88 @@ const status = (text, kind = '') => {
   $('status').textContent = text; $('status').className = 'status ' + kind;
   $('conn').className = 'conn ' + (kind === 'ok' ? 'on' : kind === 'bad' ? 'off' : '');
 };
-// The theme it wears, and a few of its colours.
-function drawTheme() {
-  const t = S.themeFor(T.cache);
-  $('themeName').textContent = T.cache ? `${t.name}, from AimerOS (Settings → Theme there)` : "AimerOS's default, until it connects";
-  $('swatch').innerHTML = ['bg', 's2', 'acc', 'ok', 'warn'].map((k) => `<i style="background:${t[k]}"></i>`).join('');
+// Where the rest of the settings are: the app, opened on that section (public/next/features/settings.js).
+function drawMore(base) {
+  const a = $('more');
+  if (base) { a.href = base + '/?settings=extension'; a.removeAttribute('aria-disabled'); } else { a.removeAttribute('href'); a.setAttribute('aria-disabled', 'true'); }
 }
 
+// Resolves true when AimerOS answered.
 async function check(base) {
-  if (!base) return status('Not set.', 'bad');
-  if (!(await chrome.permissions.contains({ origins: [S.originPattern(base)] }))) return status('No access yet: press Connect.', 'bad');
+  drawMore(base);
+  if (!base) { status('Not set.', 'bad'); return false; }
+  if (!(await chrome.permissions.contains({ origins: [S.originPattern(base)] }))) { status('No access yet: press Connect.', 'bad'); return false; }
   status('Checking…');
   try {
     T.font(base);
     const st = await T.refresh(base);
-    drawTheme();
     const convs = st.spaces.reduce((n, s) => n + s.convs.filter((c) => c.agent && c.state === 'live').length, 0);
     status(`Connected: ${st.spaces.length} spaces, ${convs} live conversations.`, 'ok');
+    chrome.runtime.sendMessage({ type: 'sync' }).catch(() => {}); // its sites and unlocked domains, now
+    return true;
   } catch (e) {
     status(`Not reachable (${e.message}).`, 'bad');
+    return false;
   }
 }
 
+// From a click: the browser shows its access prompt only during a user gesture.
+async function connect(base) {
+  $('base').value = base;
+  const granted = await chrome.permissions.request({ origins: [S.originPattern(base)] }).catch((err) => { status(err.message, 'bad'); return false; });
+  await chrome.storage.local.set({ base });
+  if (!granted) { status('Access was not granted.', 'bad'); drawMore(base); return false; }
+  return check(base);
+}
 $('baseForm').onsubmit = async (e) => {
   e.preventDefault();
   const base = S.normalizeBase($('base').value);
   if (!base) return status('Not an http(s) address.', 'bad');
-  $('base').value = base;
-  // Asked from the click itself: the browser shows its prompt only during a user gesture.
-  const granted = await chrome.permissions.request({ origins: [S.originPattern(base)] }).catch((err) => { status(err.message, 'bad'); return false; });
-  await chrome.storage.local.set({ base });
-  if (!granted) return status('Access was not granted.', 'bad');
-  check(base);
+  await connect(base);
+  drawPair();
 };
 
-async function drawDomains() {
-  const { unlocked = [] } = await chrome.storage.local.get('unlocked');
-  const ul = $('domains');
-  ul.replaceChildren();
-  if (!unlocked.length) { const li = document.createElement('li'); li.className = 'none'; li.textContent = 'None yet. Unlock one here, or from the browser pane.'; ul.append(li); }
-  for (const d of unlocked) {
-    const li = document.createElement('li');
-    const name = document.createElement('span'); name.textContent = d;
-    const x = document.createElement('button'); x.className = 'ib'; x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'; x.title = `Lock ${d} again`; x.setAttribute('aria-label', `Remove ${d}`);
-    x.onclick = async () => {
-      const now = (await chrome.storage.local.get('unlocked')).unlocked || [];
-      await chrome.storage.local.set({ unlocked: now.filter((v) => v !== d) });
-    };
-    li.append(name, x);
-    ul.append(li);
-  }
+// ---------- a page asked to connect (background.js keeps the request, with the origin it came from) ----------
+// Nothing is connected until Connect is pressed here. A request goes stale after ten minutes.
+const PAIR_MS = 10 * 60 * 1000, HOLD_MS = 800;
+let shownPair = null, held = 0;
+function holdConnect() {
+  $('pairYes').disabled = true;
+  clearTimeout(held);
+  held = setTimeout(() => { $('pairYes').disabled = false; }, HOLD_MS);
 }
-$('addForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const r = await chrome.runtime.sendMessage({ type: 'unlock', domain: $('domain').value });
-  if (r && r.ok) $('domain').value = '';
-  else status((r && r.error) || 'Could not unlock it.', 'bad');
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('pair').hidden) holdConnect(); });
+async function drawPair() {
+  const [{ pair }, { base }] = await Promise.all([chrome.storage.session.get('pair'), chrome.storage.local.get('base')]);
+  const ok = !!pair && S.normalizeBase(pair.origin) === pair.origin && Date.now() - pair.at < PAIR_MS && pair.origin !== base;
+  $('pair').hidden = !ok;
+  if (!ok) { shownPair = null; return null; }
+  // A question that just appeared cannot be answered for a moment: the page that asked may have got the user
+  // clicking, and the next click of that run must not land on Connect.
+  if (shownPair !== pair.at) { shownPair = pair.at; holdConnect(); }
+  $('pairOrigin').textContent = pair.origin;
+  $('pairWas').textContent = base ? ` It is connected to ${base} now, and would leave it.` : '';
+  return pair;
+}
+$('pairNo').onclick = async () => { await chrome.storage.session.remove('pair'); drawPair(); };
+$('pairYes').onclick = async () => {
+  const pair = await drawPair();
+  if (!pair) return;
+  const ok = await connect(pair.origin);
+  await chrome.storage.session.remove('pair');
+  await drawPair();
+  if (!ok) return;
+  // Back to the page that asked; a tab opened only for the question goes away.
+  await chrome.tabs.update(pair.tabId, { active: true }).catch(() => {});
+  if (location.hash === '#connect') { const me = await chrome.tabs.getCurrent(); if (me) chrome.tabs.remove(me.id).catch(() => {}); }
 };
-chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.unlocked) drawDomains(); });
-
-// Slack, WhatsApp, GitHub: on unless turned off (chrome.storage.local "sites"); open tabs follow at once (sites.js).
-const toggles = () => [...document.querySelectorAll('#sites input[data-site]')];
-async function drawSites() {
-  const { sites = {} } = await chrome.storage.local.get('sites');
-  for (const el of toggles()) el.checked = sites[el.dataset.site] !== false;
-}
-for (const el of toggles()) {
-  el.onchange = async () => {
-    const { sites = {} } = await chrome.storage.local.get('sites');
-    await chrome.storage.local.set({ sites: { ...sites, [el.dataset.site]: el.checked } });
-  };
-}
-chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.sites) drawSites(); });
-drawSites();
-
-$('shortcuts').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); };
-chrome.commands.getAll().then((all) => {
-  for (const c of all) {
-    if (c.name === 'send') $('kSend').textContent = c.shortcut || 'not set';
-    if (c.name === 'read') $('kRead').textContent = c.shortcut || 'not set';
-  }
-});
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'session' && c.pair) drawPair(); });
 
 (async () => {
   $('version').textContent = 'v' + chrome.runtime.getManifest().version;
   await T.load();
-  drawTheme();
   const { base } = await chrome.storage.local.get('base');
   if (base) $('base').value = base;
+  drawPair();
   check(base);
-  drawDomains();
 })();

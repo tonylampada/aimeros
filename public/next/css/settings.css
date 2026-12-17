@@ -94,6 +94,14 @@
 #settings .esteps code, #settings .ecode code { white-space: nowrap; font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
 #settings .ecode { display: inline-flex; align-items: center; gap: 4px; }
 #settings .ecode .btn.ic { width: 24px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; }
+#settings .estat + .btn { margin-left: 6px; }
+#settings .enote { margin: -8px 4px 14px; font-size: 12px; line-height: 1.45; color: var(--fg-3); }
+#settings .sl small code { font: 11.5px var(--mono); color: var(--fg-2); }
+#settings .edom .sn { font: 13px var(--mono); overflow-wrap: anywhere; }
+#settings .edom .btn.ic svg { width: 15px; height: 15px; }
+#settings .eadd { display: flex; gap: 6px; flex: 1; min-width: 0; }
+#settings .eadd input { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: 13.5px var(--sans); }
+#settings kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--fg-2); background: var(--surface-2); }
 
 /* ---------- phone: a list that pushes into a section ---------- */
 @media (max-width: 639px) {

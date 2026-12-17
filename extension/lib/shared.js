@@ -52,6 +52,24 @@
     }];
   }
 
+  // ---------- the settings kept on the server ----------
+  // Sites on or off and the unlocked domains live in AimerOS (GET /api/extension → settings), shared by every
+  // connected browser; chrome.storage.local keeps the last ones read ("sites", "unlocked") for when it is away.
+  const SITES = ['slack', 'whatsapp', 'github'];
+  // The sites turned off: missing is on, in the browser's own {slack: false} as in the server's full map.
+  const sitesOff = (sites) => SITES.filter((s) => !!sites && sites[s] === false);
+  const sameList = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
+  // Did this browser set anything of its own before the settings moved to the server? Only then is there something to bring up.
+  const ownSettings = ({ sites, unlocked } = {}) => sitesOff(sites).length > 0 || (Array.isArray(unlocked) && unlocked.length > 0);
+  // What to write in chrome.storage.local so it holds the server's settings: only the keys that differ.
+  function settingsDiff(mine, theirs) {
+    const out = {};
+    if (!theirs) return out;
+    if (theirs.sites && !sameList(sitesOff(mine && mine.sites), sitesOff(theirs.sites))) out.sites = Object.fromEntries(SITES.map((s) => [s, theirs.sites[s] !== false]));
+    if (Array.isArray(theirs.unlocked) && !sameList(mine && mine.unlocked, theirs.unlocked)) out.unlocked = [...theirs.unlocked].sort();
+    return out;
+  }
+
   // The message an agent receives: the prompt, then the quote, then where it came from.
   // `chat` is the Slack channel or DM, or the WhatsApp chat; `nolink` says the site has no permalinks (WhatsApp),
   // so the chat name stands in for one. `code` is a GitHub file and line range.
@@ -238,7 +256,7 @@
   const api = {
     normalizeBase, originPattern, domainOf, covers, unlockedFor, cleanDomain, rulesFor, RULE_BASE, buildMessage, githubRef, destinations, speechChunks,
     stripHeader, slackTs, slackThreadLink, slackChat, whatsappMeta, githubCode, githubBlobLink, glyph, label,
-    AIMEROS, parseThemes, themeVars, fetchThemes, themeFor,
+    AIMEROS, parseThemes, themeVars, fetchThemes, themeFor, SITES, sitesOff, sameList, ownSettings, settingsDiff,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AimerosShared = api;

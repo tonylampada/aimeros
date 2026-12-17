@@ -40,3 +40,13 @@ aimeros settings set --space Research push.on false
 aimeros settings set --global push.on true
 aimeros settings set --global push.longMin 5 push.schedule false
 ```
+
+## Browser extension
+
+The browser extension's settings are global and shared by every browser connected to this AimerOS (the user also sees them in Settings → Extension). `extension.sites.slack`, `extension.sites.whatsapp`, `extension.sites.github` (`true`/`false`, default `true`): whether that site gets the AimerOS button on its messages and its own capture (author, link, chat). `extension.unlocked`: the domains that may open in the browser pane even when they refuse to be framed, as one comma-separated list that replaces the stored one (`''` empties it); a domain covers its subdomains. A connected browser follows a change within a minute, at once when AimerOS is open in it.
+
+```sh
+aimeros settings get --global extension
+aimeros settings set --global extension.sites.slack false
+aimeros settings set --global extension.unlocked "example.com,docs.example.org"
+```

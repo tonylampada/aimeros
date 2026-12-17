@@ -1,4 +1,5 @@
-// The service worker: context menus, shortcuts, reading aloud through the offscreen page, and the unlock rules.
+// The service worker: context menus, shortcuts, reading aloud through the offscreen page, the settings read from
+// the AimerOS server (sites on or off, unlocked domains), the unlock rules, and a page's request to connect.
 importScripts('lib/shared.js');
 const S = globalThis.AimerosShared;
 const CONTENT = ['lib/shared.js', 'sites.js', 'capture.js', 'content.js', 'buttons.js'];
@@ -14,8 +15,9 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install' && !(await baseUrl())) chrome.runtime.openOptionsPage();
   applyRules();
   injectOpenTabs();
+  watchSettings();
 });
-chrome.runtime.onStartup.addListener(() => applyRules());
+chrome.runtime.onStartup.addListener(() => { applyRules(); watchSettings(); });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'send') {
@@ -122,16 +124,99 @@ function applyRules(list) {
 }
 chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && (changes.unlocked || changes.base)) applyRules(); });
 
-// The domain's rule goes in before the page hears of it, so the frame it reloads is let through.
+// ---------- the settings kept on the server ----------
+// Sites on or off and the unlocked domains are AimerOS's (GET /api/extension → settings), the same for every
+// connected browser. They are read when the browser starts, when the address is set, when the AimerOS page says they
+// changed (content.js, at once), when a Slack, WhatsApp or GitHub tab opens, and once a minute. What was read is kept
+// in chrome.storage.local ("sites", "unlocked"): the content scripts and the rules follow that copy, so they keep
+// working while AimerOS is away.
+const SYNC_EVERY_MIN = 1, SOFT_MS = 30000;
+function watchSettings() {
+  chrome.alarms.create('sync', { periodInMinutes: SYNC_EVERY_MIN });
+  sync();
+}
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'sync') sync(); });
+
+async function server(base, path, body) {
+  const r = await fetch(base + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `AimerOS answered ${r.status}`);
+  return data;
+}
+// The server's settings become this browser's: the rule first, then the copy the pages and tabs follow.
+async function adopt(theirs) {
+  const diff = S.settingsDiff(await local(['sites', 'unlocked']), theirs);
+  if (diff.unlocked) await applyRules(diff.unlocked);
+  if (Object.keys(diff).length) await chrome.storage.local.set(diff);
+}
+async function pull() {
+  const base = await baseUrl();
+  if (!base) return { ok: false, error: 'not connected' };
+  lastSync = Date.now();
+  let { settings } = await server(base, '/api/extension');
+  if (!settings) return { ok: false, error: 'this AimerOS is older than the extension' }; // the local copy stays in use
+  // Once: what this browser had of its own from before 1.2.0 goes up. A server with nothing set takes it whole;
+  // one that has settings keeps them and only adds this browser's unlocked domains.
+  const mine = await local(['sites', 'unlocked', 'migrated']);
+  if (!mine.migrated) {
+    if (S.ownSettings(mine)) settings = await server(base, '/api/extension/migrate', { sites: mine.sites || {}, unlocked: mine.unlocked || [] });
+    await chrome.storage.local.set({ migrated: true });
+  }
+  await adopt(settings);
+  return { ok: true };
+}
+// One read at a time, and at most one more waiting behind it (it will see whatever changed meanwhile).
+// `soft`: a tab that merely opened asks, and is answered from a read made in the last half minute.
+let lastSync = 0, running = null, waiting = null;
+function sync({ soft = false } = {}) {
+  if (soft && (running || Date.now() - lastSync < SOFT_MS)) return running || Promise.resolve({ ok: true });
+  if (!running) {
+    running = pull().catch((e) => ({ ok: false, error: e.message })).finally(() => { running = null; });
+    return running;
+  }
+  waiting ||= running.then(() => { waiting = null; return sync(); });
+  return waiting;
+}
+chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.base && changes.base.newValue) sync(); });
+
+// From the AimerOS page's pane: the domain's rule goes in before the page hears of it, so the frame it reloads is
+// let through; the server keeps the domain, and what it answers is what this browser holds.
 async function unlock(domain) {
   const d = S.cleanDomain(domain);
   if (!d) return { ok: false, error: 'not a domain' };
-  const { unlocked = [] } = await local('unlocked');
-  const next = unlocked.includes(d) ? unlocked : [...unlocked, d].sort();
-  await applyRules(next);
-  await chrome.storage.local.set({ unlocked: next });
-  return { ok: true, domain: d, unlocked: next };
+  const { base, unlocked = [] } = await local(['base', 'unlocked']);
+  if (!base) return { ok: false, error: 'not connected' };
+  await applyRules(unlocked.includes(d) ? unlocked : [...unlocked, d].sort());
+  try {
+    const settings = await server(base, '/api/extension/unlock', { domain: d });
+    await adopt(settings);
+    return { ok: true, domain: d, unlocked: settings.unlocked };
+  } catch (e) {
+    await applyRules();
+    return { ok: false, error: e.message };
+  }
 }
+
+// ---------- a page asks to be this extension's AimerOS ----------
+// The page only asks (content.js, on a click there). Its origin is taken from where the message came from, never
+// from what it says, and nothing is saved here: the options page opens with the question, and only a click on its
+// Connect button sets the address (options.js).
+async function pairRequest(sender) {
+  const tab = sender.tab;
+  const origin = tab && sender.frameId === 0 ? S.normalizeBase(sender.origin || sender.url || tab.url) : null;
+  if (!origin || !/^https?:/.test(origin)) return { ok: false, error: 'not a page that can connect' };
+  if (origin === (await baseUrl())) return { ok: true, connected: true };
+  await chrome.storage.session.set({ pair: { origin, tabId: tab.id, at: Date.now() } });
+  const url = chrome.runtime.getURL('options.html');
+  const open = (await chrome.runtime.getContexts({ contextTypes: ['TAB'] }).catch(() => [])).find((c) => String(c.documentUrl || '').startsWith(url) && c.tabId >= 0);
+  if (open) {
+    await chrome.tabs.update(open.tabId, { active: true }).catch(() => {});
+    if (open.windowId >= 0) chrome.windows.update(open.windowId, { focused: true }).catch(() => {});
+  } else await chrome.tabs.create({ url: url + '#connect', index: tab.index + 1, windowId: tab.windowId });
+  return { ok: true, asked: true };
+}
+
+const shortcuts = async () => (await chrome.commands.getAll()).filter((c) => c.name === 'send' || c.name === 'read').map((c) => ({ name: c.name, description: c.description || '', shortcut: c.shortcut || '' }));
 
 // A frame in the aimeros page that the browser refused (X-Frame-Options, frame-ancestors): tell the page.
 chrome.webNavigation.onErrorOccurred.addListener(async (d) => {
@@ -156,6 +241,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return gh ? { ...cap, github: gh } : cap;
     }));
     case 'applyRules': return answer(applyRules());
+    case 'sync': return answer(sync({ soft: !!msg.soft }));
+    case 'pair': return answer(pairRequest(sender));
+    case 'shortcuts': return answer(shortcuts());
     // The button on a Slack, WhatsApp or GitHub message: that message, captured by the page.
     case 'openSend': return answer(openSend({ ...msg.cap, url: (msg.cap && msg.cap.url) || (sender.tab && sender.tab.url), title: (sender.tab && sender.tab.title) || (msg.cap && msg.cap.title) }, sender.tab));
   }

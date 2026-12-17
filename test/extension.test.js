@@ -94,6 +94,25 @@ test('buildMessage: a chat message (Slack, WhatsApp without a permalink) and Git
   assert.match(S.buildMessage({ code: { path: 'a.js', lines: [3, 3] } }), /- Code: a\.js line 3$/);
 });
 
+test('the server\'s settings against the browser\'s copy: what is off, what a browser has of its own, what to write', () => {
+  assert.deepEqual(S.SITES, ['slack', 'whatsapp', 'github']);
+  assert.deepEqual(S.sitesOff({ slack: false, github: true }), ['slack']);
+  assert.deepEqual(S.sitesOff(undefined), []);
+  // something of its own to bring up: a site turned off, or an unlocked domain
+  assert.ok(!S.ownSettings({}));
+  assert.ok(!S.ownSettings({ sites: { slack: true }, unlocked: [] }));
+  assert.ok(S.ownSettings({ sites: { whatsapp: false } }));
+  assert.ok(S.ownSettings({ unlocked: ['example.com'] }));
+  // the copy is written only where it differs: {slack: false} and the server's full map say the same
+  const theirs = { sites: { slack: false, whatsapp: true, github: true }, unlocked: ['b.example', 'a.example'], set: true };
+  assert.deepEqual(S.settingsDiff({ sites: { slack: false }, unlocked: ['a.example', 'b.example'] }, theirs), {});
+  assert.deepEqual(S.settingsDiff({}, theirs), { sites: { slack: false, whatsapp: true, github: true }, unlocked: ['a.example', 'b.example'] });
+  assert.deepEqual(S.settingsDiff({ sites: { slack: false }, unlocked: ['a.example'] }, theirs), { unlocked: ['a.example', 'b.example'] });
+  assert.deepEqual(S.settingsDiff({ sites: { github: false }, unlocked: ['x.example'] }, { sites: { slack: true, whatsapp: true, github: true }, unlocked: [] }), { sites: { slack: true, whatsapp: true, github: true }, unlocked: [] });
+  // a server from before the settings moved there says nothing: the copy stays
+  assert.deepEqual(S.settingsDiff({ sites: { slack: false }, unlocked: ['a.example'] }, undefined), {});
+});
+
 test('stripHeader: a selection that took in the sender and the time loses them; the text keeps its own lines', () => {
   const h = ['Ana Souza', '10:41 AM'];
   assert.equal(S.stripHeader('Ana Souza\n10:41 AM\nThe export job times out.', h), 'The export job times out.');
@@ -215,6 +234,7 @@ test('a foreign site cannot write through any route, server.js\'s own included; 
     ['/api/send', { t: term, text: 'echo hi' }], ['/api/model', { t: term, model: 'x' }], ['/api/upload?t=' + term, {}],
     ['/api/say', { to: term, text: 'hi' }], ['/api/pin', { id: 'x', pinned: true }], ['/api/tab/new', { space: t.spaces[0].id }],
     ['/api/pane/open', { space: t.spaces[0].id, target: 'browser' }],
+    ['/api/extension/unlock', { domain: 'example.com' }], ['/api/extension/lock', { domain: 'example.com' }], ['/api/extension/migrate', { unlocked: ['example.com'] }],
   ];
   for (const [p, body] of writes) {
     const r = await post(p, body, 'https://evil.example');
@@ -226,6 +246,12 @@ test('a foreign site cannot write through any route, server.js\'s own included; 
   const sent = await post('/api/send', { t: term, text: 'true' }, 'chrome-extension://abcdefghijklmnop');
   assert.equal(sent.status, 200);
   assert.equal((await post('/api/say', { to: term, text: 'same page' }, t.url)).status, 200);
+  // The extension's shared settings: a site cannot change them (PATCH), the extension and the page can.
+  const patch = (origin) => fetch(t.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ extension: { unlocked: ['example.com'] } }) });
+  assert.equal((await patch('https://evil.example')).status, 403);
+  assert.deepEqual((await t.get('/api/extension')).settings.unlocked, []);
+  assert.equal((await post('/api/extension/unlock', { domain: 'example.com' }, 'chrome-extension://abcdefghijklmnop')).status, 200);
+  assert.equal((await patch(t.url)).status, 200);
   // Reads stay open: a site cannot read them anyway (no CORS headers).
   assert.equal((await fetch(t.url + '/api/state', { headers: { origin: 'https://evil.example' } })).status, 200);
 });

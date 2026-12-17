@@ -121,34 +121,117 @@ test('the space scope shows only what a space can override: theme, voice, langua
   assert.deepEqual(t.errors, []);
 });
 
-test('Extension: not detected, then connected with its unlocked domains once the content script answers', async () => {
+test('Extension: the server\'s settings show with or without it; not detected, installed but not connected, connected', async () => {
+  const shared = async () => (await t.get('/api/extension')).settings;
+  const patch = (extension) => fetch(t.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ extension }) });
   await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="extension"]');
   await page.waitForSelector('#extension .estat');
   assert.match(await page.textContent('#extension .estat'), /Not detected/);
-  assert.ok(await page.locator('#settings .sscope').isHidden(), 'device-wide');
+  assert.ok(await page.locator('#settings .sscope').isHidden(), 'global only');
   // the server's version, read from extension/manifest.json, names the folder in the steps
   const latest = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'extension', 'manifest.json'), 'utf8')).version;
   assert.equal(await page.getAttribute('#ext-dl', 'href'), '/api/extension.zip');
   await page.waitForFunction((v) => document.querySelector('#extension .esteps').textContent.includes(`aimeros-extension-${v}`), latest);
   const steps = await page.textContent('#extension .esteps');
-  for (const s of ['chrome://extensions', 'Developer mode', 'Load unpacked', 'Connect']) assert.ok(steps.includes(s), s);
-  assert.equal(await page.locator('#extension .eupd').count(), 0);
-  // what extension/content.js posts on this page
-  await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'state', version: '0.1.0', unlocked: ['example.com', 'docs.example.org'] }, location.origin));
+  for (const s of ['chrome://extensions', 'Developer mode', 'Load unpacked', 'Connect this browser', 'Confirm in the tab the extension opens']) assert.ok(steps.includes(s), s);
+  assert.ok(!/Options/.test(steps), 'no address to type in the extension\'s options');
+  assert.equal(await page.locator('#extension .eupd, #ext-connect, #ext-keys').count(), 0);
+
+  // Sites and unlocked sites are the server's: here without the extension, with a note that says so.
+  assert.match(await page.textContent('#extension .enote'), /kept in AimerOS.*not detected in this browser/);
+  const tog = (name) => page.locator(`#ext-sites input[data-site="${name}"]`);
+  assert.deepEqual(await page.locator('#ext-sites .sn').allTextContents(), ['Slack', 'WhatsApp', 'GitHub']);
+  for (const n of ['slack', 'whatsapp', 'github']) assert.ok(await tog(n).isChecked(), n);
+  assert.equal((await shared()).set, false);
+  await tog('whatsapp').uncheck();
+  await page.waitForFunction(() => !document.querySelector('#ext-sites input[data-site="whatsapp"]').checked);
+  assert.deepEqual(await shared(), { sites: { slack: true, whatsapp: false, github: true }, unlocked: [], set: true });
+  // changed from elsewhere (another browser, the CLI): the switch follows
+  await patch({ sites: { github: false, whatsapp: true } });
+  await page.waitForFunction(() => !document.querySelector('#ext-sites input[data-site="github"]').checked && document.querySelector('#ext-sites input[data-site="whatsapp"]').checked);
+  // unlocked sites: add (typed loosely), listed sorted, × removes
+  assert.match(await page.textContent('#ext-unlocked'), /None yet/);
+  await page.fill('#ext-add [name=domain]', 'https://www.Example.org/docs');
+  await page.press('#ext-add [name=domain]', 'Enter');
+  await page.waitForSelector('#ext-unlocked [data-lock="example.org"]');
+  await page.fill('#ext-add [name=domain]', 'apps.example.com');
+  await page.click('#ext-add button');
+  await page.waitForSelector('#ext-unlocked [data-lock="apps.example.com"]');
+  assert.deepEqual(await page.locator('#ext-unlocked .edom .sn').allTextContents(), ['apps.example.com', 'example.org']);
+  assert.deepEqual((await shared()).unlocked, ['apps.example.com', 'example.org']);
+  await page.fill('#ext-add [name=domain]', 'not a domain');
+  await page.click('#ext-add button');
+  await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((x) => /not a domain/.test(x.textContent)));
+  assert.equal(await page.inputValue('#ext-add [name=domain]'), 'not a domain', 'what was typed stays to be fixed');
+  assert.deepEqual(t.errors.splice(0), ['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
+  await page.click('#ext-unlocked [data-lock="example.org"]');
+  await page.waitForSelector('#ext-unlocked [data-lock="example.org"]', { state: 'detached' });
+  assert.deepEqual((await shared()).unlocked, ['apps.example.com']);
+
+  // Installed, but this address is not the one it is connected to: what extension/content.js posts on such a page.
+  await page.evaluate(() => { window.asked = []; addEventListener('message', (e) => { if (e.source === window && e.data && e.data.aimeros === 'page') window.asked.push(e.data.type); }); });
+  await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'present', version: '0.1.0' }, location.origin));
+  await page.waitForSelector('#ext-connect');
+  assert.equal(await page.textContent('#extension .estat'), 'Installed · v0.1.0 · not connected');
+  assert.match(await page.textContent('#extension .enote'), /not connected yet/);
+  assert.equal(await page.locator('#extension .estat.on, #ext-keys').count(), 0);
+  // "Connect this browser" only asks the extension; the extension answers that it opened its question
+  await page.click('#ext-connect');
+  await page.waitForFunction(() => window.asked.includes('connect'));
+  await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'connecting', ok: true, asked: true }, location.origin));
+  await page.waitForFunction(() => /Confirm in the tab the extension opened/.test(document.querySelector('#extension').textContent));
+  assert.equal(await page.locator('#extension .estat.on').count(), 0, 'not connected until the extension says so');
+
+  // Connected: its version and its shortcuts, read-only, with where to change them.
+  await page.evaluate(() => window.postMessage({ aimeros: 'ext', type: 'state', version: '0.1.0', unlocked: ['apps.example.com'], shortcuts: [{ name: 'send', shortcut: 'Alt+Shift+S' }, { name: 'read', shortcut: '' }] }, location.origin));
   await page.waitForSelector('#extension .estat.on');
   assert.match(await page.textContent('#extension .estat'), /Connected · v0\.1\.0/);
+  assert.equal(await page.locator('#ext-connect, #extension > .enote').count(), 0);
+  assert.deepEqual(await page.locator('#ext-keys .srow .sc').allTextContents(), ['Alt+Shift+S', 'not set', '']);
+  assert.equal(await page.textContent('#ext-keys kbd'), 'Alt+Shift+S');
+  assert.match(await page.textContent('#ext-keys'), /chrome:\/\/extensions\/shortcuts/);
+  assert.equal(await page.locator('#ext-keys input, #ext-keys select').count(), 0);
   // older than the server's: an update notice that keeps the download
   assert.equal(await page.textContent('#extension .eupd'), `Update available: v0.1.0 → v${latest}`);
   assert.ok(await page.locator('#ext-dl').isVisible());
   assert.match(await page.textContent('#extension .esteps'), /click ↻/);
-  assert.deepEqual(await page.locator('#extension .sgroup').nth(2).locator('.sn').allTextContents(), ['example.com', 'docs.example.org']);
+  // a change of the server's settings is passed on to the extension at once
+  await page.evaluate(() => { window.asked = []; });
+  await patch({ sites: { github: true } });
+  await page.waitForFunction(() => window.asked.includes('sync'));
+  await page.waitForFunction(() => document.querySelector('#ext-sites input[data-site="github"]').checked);
   // up to date: neither
-  await page.evaluate((v) => window.postMessage({ aimeros: 'ext', type: 'state', version: v, unlocked: [] }, location.origin), latest);
+  await page.evaluate((v) => window.postMessage({ aimeros: 'ext', type: 'state', version: v, unlocked: [], shortcuts: [] }, location.origin), latest);
   await page.waitForSelector('#extension .eupd', { state: 'detached' });
   assert.equal(await page.locator('#ext-dl').count(), 0);
+  assert.equal(await page.locator('#ext-keys').count(), 0, 'an extension that reports no shortcuts gets no rows');
+  await patch({ unlocked: [] });
   await page.keyboard.press('Escape');
   await gone();
+  assert.deepEqual(t.errors, []);
+});
+
+test('/?settings=extension opens Settings on that section and drops the query', async () => {
+  const linked = await t.newPage({ path: '/?settings=extension' });
+  try {
+    await linked.waitForSelector('#settings [data-section="extension"].on');
+    await linked.waitForSelector('#extension .estat');
+    assert.equal(await linked.evaluate(() => location.search), '');
+    await linked.keyboard.press('Escape');
+    await gone(linked);
+    await linked.reload();
+    await linked.waitForSelector('body[data-ready="1"]');
+    assert.equal(await linked.locator('#settings').count(), 0, 'a reload does not open it again');
+  } finally { await linked.context().close(); }
+  // a section that does not exist opens nothing
+  const none = await t.newPage({ path: '/?settings=nope' });
+  try {
+    await none.waitForSelector('body[data-ready="1"]');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(await none.locator('#settings').count(), 0);
+    assert.equal(await none.evaluate(() => location.search), '');
+  } finally { await none.context().close(); }
 });
 
 test('the theme dropdown previews as the pointer and the arrows move, Esc reverts, a click saves', async () => {

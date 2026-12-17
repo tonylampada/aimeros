@@ -62,7 +62,7 @@ Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone 
 
 ## Browser extension
 
-`extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then set the AimerOS address on its options page. It adds:
+`extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then open AimerOS's **Settings → Extension** and click **Connect this browser** (or set the AimerOS address on the extension's options page). Its settings (sites on or off, unlocked sites) are in **Settings → Extension** and are shared by every browser you connect. It adds:
 
 - **Send to AimerOS** (right-click, or `Alt+Shift+S`): the selection, the page and, on Slack, the message's author and link go to a live agent conversation or start a new Claude or Codex one in a space, with your prompt on top.
 - **Read aloud** (`Alt+R`, or right-click): the selection in the AimerOS voice. Press it again, or `Esc`, to stop. Works inside frames, the browser pane included.

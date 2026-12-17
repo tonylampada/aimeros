@@ -6,34 +6,24 @@
 <body class="opts">
 <header class="head"><span data-mark></span><span class="brand">AimerOS</span><span class="what">Extension</span><span class="grow"></span><span class="muted" id="version"></span><span class="conn" id="conn"></span></header>
 <div class="page">
+  <div id="pair" hidden>
+    <div class="sgh">Connect this browser</div>
+    <div class="sgroup pair">
+      <div class="srow"><div class="sl"><span class="sn">Connect to <b id="pairOrigin"></b>?</span><small>The page at that address asked to be this extension's AimerOS. Connect only to an AimerOS you run: what you send from this browser goes there, and it chooses the sites this browser lets it frame.<span id="pairWas"></span></small></div></div>
+      <div class="srow"><div class="sl"></div><div class="sc"><button class="btn" id="pairNo" type="button">Not now</button><button class="btn pri" id="pairYes" type="button">Connect</button></div></div>
+    </div>
+  </div>
+
   <div class="sgh">Connection</div>
   <div class="sgroup">
     <div class="srow"><form id="baseForm"><input class="field" id="base" placeholder="http://127.0.0.1:7330" autocomplete="off" spellcheck="false" aria-label="AimerOS address"><button class="btn pri" type="submit">Connect</button></form></div>
     <div class="srow"><div class="sl"><div class="status" id="status"></div><small>The extension sends to this address only. If you limited its site access in the browser, Connect asks for this one.</small></div></div>
-    <div class="srow theme-row"><div class="sl"><span class="sn">Theme</span><small id="themeName">AimerOS's default, until it connects</small></div><div class="sc sw" id="swatch"></div></div>
   </div>
 
-  <div class="sgh">Shortcuts</div>
+  <div class="sgh">More settings</div>
   <div class="sgroup">
-    <div class="srow"><div class="sl"><span class="sn">Send to AimerOS</span><small>The selection, or the page</small></div><div class="sc"><kbd id="kSend">—</kbd></div></div>
-    <div class="srow"><div class="sl"><span class="sn">Read aloud</span><small>Again, or <kbd>Esc</kbd>, stops</small></div><div class="sc"><kbd id="kRead">—</kbd></div></div>
-    <div class="srow"><div class="sl"><small>A button on every Slack and WhatsApp message and GitHub comment sends that one whole.</small></div><div class="sc"><button class="btn" id="shortcuts" type="button">Change shortcuts</button></div></div>
+    <div class="srow"><div class="sl"><span class="sn">More settings in AimerOS → Settings → Extension</span><small>Slack, WhatsApp and GitHub on or off, the unlocked sites and the shortcuts. They are kept in AimerOS, the same for every browser you connect.</small></div><div class="sc"><a class="btn" id="more" target="_blank" rel="noopener" aria-disabled="true">Open</a></div></div>
   </div>
-
-  <div class="sgh">Sites</div>
-  <div class="sgroup" id="sites">
-    <label class="srow"><div class="sl"><span class="sn">Slack</span><small>The button in a message's toolbar; the author, link and channel of a selection</small></div><div class="sc"><input type="checkbox" class="tog" data-site="slack" aria-label="Slack"></div></label>
-    <label class="srow"><div class="sl"><span class="sn">WhatsApp</span><small>The button beside a message; the sender, chat and time of a selection</small></div><div class="sc"><input type="checkbox" class="tog" data-site="whatsapp" aria-label="WhatsApp"></div></label>
-    <label class="srow"><div class="sl"><span class="sn">GitHub</span><small>The button on a comment; the author and link of a comment, the file and lines of code</small></div><div class="sc"><input type="checkbox" class="tog" data-site="github" aria-label="GitHub"></div></label>
-  </div>
-  <p class="sfoot">Off: no button there, and a selection is sent as on any other page.</p>
-
-  <div class="sgh">Unlocked sites</div>
-  <div class="sgroup">
-    <ul class="domains" id="domains"></ul>
-    <div class="srow"><form id="addForm"><input class="field" id="domain" placeholder="example.com" autocomplete="off" spellcheck="false" aria-label="Domain to unlock"><button class="btn" type="submit">Unlock</button></form></div>
-  </div>
-  <p class="sfoot">These open in the AimerOS browser pane even when they refuse to be framed. A domain covers its subdomains. Sites with a login may look logged out there.</p>
 </div>
 <script src="lib/shared.js"></script>
 <script src="lib/theme.js"></script>

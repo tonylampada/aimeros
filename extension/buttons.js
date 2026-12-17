@@ -1,6 +1,7 @@
 // The "Send to aimeros" button on the sites lib/sites.js knows: in Slack's message toolbar, beside a WhatsApp
 // message, in a GitHub comment's header. A click sends that whole message to the send panel. Top frame only.
-// A site turned off in Options loses its buttons at once, and gets them back when turned on, without a reload.
+// A site turned off (AimerOS → Settings → Extension) loses its buttons at once, and gets them back when turned on,
+// without a reload. A tab of such a site asks the background to read the settings again as it opens.
 (function () {
   if (window.top !== window || window.__aimerosButtons) return; // injected again after an update: once is enough
   const S = globalThis.AimerosSites;
@@ -24,4 +25,5 @@
   };
   S.onChange(apply);
   S.ready.then(apply);
+  chrome.runtime.sendMessage({ type: 'sync', soft: true }).catch(() => {});
 })();

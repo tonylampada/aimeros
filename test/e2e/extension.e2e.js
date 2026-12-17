@@ -1,5 +1,8 @@
 // The browser extension (extension/), loaded unpacked in Playwright's Chromium against a scratch aimeros:
-// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, the sites turned on and off, send to a live conversation, read aloud, and unlocking a framed site.
+// Slack, WhatsApp and GitHub capture and buttons on made-up fixtures, the theme, the destination picker, send to a live
+// conversation, read aloud, and the settings kept on the server: a browser's own brought up once, a site turned off or
+// a domain unlocked in the app reaching open tabs and the rules, unlocking a framed site from its pane, and connecting
+// to a page that asks, which takes a click in the extension's own tab.
 // Branded Chrome no longer loads unpacked extensions from the command line, so this needs Playwright's Chromium;
 // it skips when none is installed.
 const test = require('node:test');
@@ -26,6 +29,19 @@ const exe = chromiumPath();
 const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out: ${fn}`); await new Promise((r) => setTimeout(r, 100)); } };
 
 let t, ctx, sw, extId, fake, site, siteUrl, engine, tts = [], tmp;
+// The settings as the server has them, and a change made the way the app or the CLI makes one.
+const shared = async () => (await t.get('/api/extension')).settings;
+const patchShared = (extension) => fetch(t.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ extension }) }).then((r) => r.json());
+const kept = () => sw.evaluate(() => chrome.storage.local.get(['sites', 'unlocked', 'migrated', 'base']));
+const ruleDomains = async () => { const r = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules()); return r.length ? r[0].condition.requestDomains : []; };
+const same = (a, b) => require('util').isDeepStrictEqual(a, b);
+// The app in this browser, on Settings → Extension.
+async function appSettings() {
+  const page = await ctx.newPage();
+  await page.goto(t.url + '/?settings=extension');
+  await page.waitForSelector('#extension .estat');
+  return page;
+}
 test.before(async () => {
   if (!exe) return;
   // A stand-in `claude`: it writes down its arguments and what is typed into it.
@@ -87,7 +103,51 @@ test('options: the address is saved and the connection checked', { skip }, async
   await until(async () => /Connected: 1 spaces/.test(await page.textContent('#status')));
   assert.equal(await page.inputValue('#base'), t.url);
   assert.equal((await sw.evaluate(() => chrome.storage.local.get('base'))).base, t.url);
+  assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+$/);
+  // The rest lives in the app: no sites, unlocked domains or shortcuts here, and a link that opens them there.
+  assert.equal(await page.locator('#sites, #domains, #shortcuts, #kSend, input.tog').count(), 0);
+  assert.ok(await page.locator('#pair').isHidden(), 'nothing asked to connect');
+  assert.equal(await page.getAttribute('#more', 'href'), `${t.url}/?settings=extension`);
+  const [app] = await Promise.all([ctx.waitForEvent('page'), page.click('#more')]);
+  await app.waitForSelector('#settings [data-section="extension"].on');
+  await app.waitForSelector('#extension .estat.on');
+  assert.equal(await app.evaluate(() => location.search), '', 'the query is gone, so a reload does not open Settings again');
+  if (SHOTS) { await page.setViewportSize({ width: 680, height: 520 }); await page.screenshot({ path: path.join(SHOTS, 'options.png') }); }
+  await app.close();
   await page.close();
+});
+
+test('first connect after the update: the browser\'s own sites and unlocked domains go up once; after that the server wins', { skip }, async () => {
+  // The read made when the address was set found nothing on either side: nothing went up, the server has no value.
+  await until(async () => (await kept()).migrated === true);
+  assert.deepEqual(await shared(), { sites: { slack: true, whatsapp: true, github: true }, unlocked: [], set: false });
+  assert.equal((await sw.evaluate(() => chrome.alarms.get('sync'))).periodInMinutes, 1, 'and it reads again every minute');
+  // A browser from before 1.2.0: its settings are its own, and it has not brought them up yet.
+  await sw.evaluate(async () => { await chrome.storage.local.remove('migrated'); await chrome.storage.local.set({ sites: { whatsapp: false }, unlocked: ['apps.example.net', 'example.com'] }); });
+  assert.deepEqual(await sw.evaluate(() => sync()), { ok: true });
+  assert.deepEqual(await shared(), { sites: { slack: true, whatsapp: false, github: true }, unlocked: ['apps.example.net', 'example.com'], set: true });
+  assert.equal((await kept()).migrated, true);
+  assert.deepEqual(await ruleDomains(), ['apps.example.net', 'example.com']);
+  // Changed on the server: the next read replaces the browser's copy, its rules included.
+  await patchShared({ sites: { whatsapp: true, github: false }, unlocked: ['example.com'] });
+  await sw.evaluate(() => sync());
+  const now = await kept();
+  assert.deepEqual([now.sites, now.unlocked], [{ slack: true, whatsapp: true, github: false }, ['example.com']]);
+  assert.deepEqual(await ruleDomains(), ['example.com']);
+  // What the browser holds does not go up a second time.
+  await sw.evaluate(() => chrome.storage.local.set({ unlocked: ['example.com', 'stale.example'] }));
+  await sw.evaluate(() => sync());
+  assert.deepEqual((await shared()).unlocked, ['example.com']);
+  assert.deepEqual((await kept()).unlocked, ['example.com']);
+  // AimerOS away: the copy and the rules stay as they were.
+  const { base } = await kept();
+  await sw.evaluate(() => chrome.storage.local.set({ base: 'http://127.0.0.1:9' }));
+  await until(async () => (await sw.evaluate(() => sync())).ok === false);
+  assert.deepEqual((await kept()).unlocked, ['example.com']);
+  assert.deepEqual(await ruleDomains(), ['example.com']);
+  await sw.evaluate((base) => chrome.storage.local.set({ base }), base);
+  await patchShared({ sites: { github: true }, unlocked: [] });
+  await until(async () => { await sw.evaluate(() => sync()); return same((await kept()).unlocked, []); });
 });
 
 // A fixture served at the real site's address, so the extension's content scripts run on it as they would there.
@@ -229,7 +289,7 @@ async function selectIn(frame, selector) {
   await frame.evaluate((s) => { const r = document.createRange(); r.selectNodeContents(document.querySelector(s)); getSelection().removeAllRanges(); getSelection().addRange(r); }, selector);
 }
 
-test('options: a site turned off loses its button and its own capture in open tabs, and gets them back when turned on', { skip }, async () => {
+test('a site turned off in the app loses its button and its own capture in open tabs, and gets them back when turned on', { skip }, async () => {
   const slackPage = await sitePage('https://app.slack.com/client/T0EXAMPLE/C0123ABCD', 'slack.html');
   const ghPage = await sitePage('https://github.com/acme/widgets/pull/7/files', 'github.html');
   await ghPage.waitForSelector('[data-aimeros]');
@@ -237,32 +297,42 @@ test('options: a site turned off loses its button and its own capture in open ta
   const grab = async (page, sel) => { await selectNodes(page, sel); await page.bringToFront(); return sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); const c = await captureTab(tab); delete c.url; delete c.title; return c; }, page.url()); };
   assert.equal((await grab(slackPage, '#first')).site, 'slack');
 
-  const opts = await ctx.newPage();
-  await opts.goto(`chrome-extension://${extId}/options.html`);
-  const tog = (name) => opts.locator(`#sites input[data-site="${name}"]`);
+  // AimerOS → Settings → Extension, in this browser: the switch saves on the server, and the page tells the extension.
+  const app = await appSettings();
+  const tog = (name) => app.locator(`#ext-sites input[data-site="${name}"]`);
   for (const n of ['slack', 'whatsapp', 'github']) assert.ok(await tog(n).isChecked(), n); // all on by default
   await tog('slack').uncheck();
-  assert.deepEqual((await sw.evaluate(() => chrome.storage.local.get('sites'))).sites, { slack: false });
+  await until(async () => (await shared()).sites.slack === false);
+  await until(async () => (await kept()).sites?.slack === false);
   // Slack: no button on hover, and a selection is just text; GitHub keeps its buttons.
   await slackPage.hover('#m2 #second');
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(await slackPage.locator('[data-aimeros]').count(), 0);
   assert.deepEqual(await grab(slackPage, '#first'), { text: 'The export job times out after 30 s on large projects.' });
   assert.ok(await ghPage.locator('[data-aimeros]').count() > 0);
-  // GitHub off too: its buttons go at once, without a reload.
-  await tog('github').uncheck();
+  // GitHub off from somewhere else (another browser, the CLI): the buttons go at once, without a reload.
+  await patchShared({ sites: { github: false } });
   await until(async () => (await ghPage.locator('[data-aimeros]').count()) === 0);
+  await until(async () => !(await tog('github').isChecked()), 5000);
+  if (SHOTS) { await app.bringToFront(); await app.screenshot({ path: path.join(SHOTS, 'app-settings-extension.png') }); }
   // Back on: the buttons return on the next hover, and the capture tells the site again.
   await tog('slack').check();
   await tog('github').check();
+  await until(async () => same((await kept()).sites, { slack: true, whatsapp: true, github: true }));
   await slackPage.mouse.move(5, 600);
   await slackPage.hover('#m2 #second');
   await slackPage.waitForSelector('#m2 [data-aimeros]');
   assert.equal((await grab(slackPage, '#first')).site, 'slack');
   await until(async () => (await ghPage.locator('[data-aimeros]').count()) > 0);
-  if (SHOTS) { await opts.setViewportSize({ width: 680, height: 900 }); await opts.screenshot({ path: path.join(SHOTS, 'options-sites.png'), fullPage: true }); }
-  await sw.evaluate(() => chrome.storage.local.remove('sites'));
-  await Promise.all([opts, slackPage, ghPage].map((p) => p.close()));
+  // With no AimerOS page open in this browser, the extension's own read brings a change (every minute; here, now).
+  await app.close();
+  await patchShared({ sites: { github: false } });
+  await sw.evaluate(() => sync());
+  await until(async () => (await ghPage.locator('[data-aimeros]').count()) === 0);
+  await patchShared({ sites: { github: true } });
+  await sw.evaluate(() => sync());
+  await until(async () => (await ghPage.locator('[data-aimeros]').count()) > 0);
+  await Promise.all([slackPage, ghPage].map((p) => p.close()));
 });
 
 test('send: the selection of any frame, typed into a live conversation', { skip }, async () => {
@@ -422,16 +492,20 @@ test('the picker: top-level conversations by space, a space with one is a single
   await closed;
 });
 
-test('options: the theme row shows the theme in use', { skip }, async () => {
-  const page = await ctx.newPage();
-  await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto(`chrome-extension://${extId}/options.html`);
-  await until(async () => /Connected/.test(await page.textContent('#status')));
-  await until(async () => /AimerOS, from AimerOS/.test(await page.textContent('#themeName')));
-  assert.equal(await page.locator('#swatch i').count(), 5);
-  assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+$/);
-  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'options.png') });
-  await page.close();
+test('the app shows the shortcuts the extension reports, and how to change them', { skip }, async () => {
+  const app = await appSettings();
+  await app.waitForSelector('#extension .estat.on');
+  const version = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')).version;
+  assert.equal(await app.textContent('#extension .estat'), `Connected · v${version}`);
+  await app.waitForSelector('#ext-keys');
+  assert.deepEqual(await app.locator('#ext-keys .sn').allTextContents(), ['Send to AimerOS', 'Read aloud', 'Change them']);
+  // The keys as this browser has them (it may leave one unset when another extension holds it).
+  const keys = await sw.evaluate(async () => Object.fromEntries((await chrome.commands.getAll()).map((c) => [c.name, c.shortcut])));
+  const shown = await app.locator('#ext-keys .srow .sc').allTextContents();
+  assert.deepEqual(shown.slice(0, 2), [keys.send || 'not set', keys.read || 'not set']);
+  assert.equal(await app.getAttribute('#ext-keys [data-copy-ext]', 'data-copy-ext'), 'chrome://extensions/shortcuts');
+  assert.equal(await app.locator('#ext-keys input, #ext-keys select').count(), 0, 'read-only');
+  await app.close();
 });
 
 test('the menu and the shortcut open the send panel on what they captured', { skip }, async () => {
@@ -473,7 +547,7 @@ test('read aloud: the voice is asked for, played, and Esc stops a long one', { s
   await page.close();
 });
 
-test('unlock: a refused site gets "Unlock", one click frames it; a frame only the browser refused is caught too', { skip }, async () => {
+test('unlock: a refused site gets "Unlock", one click frames it and the server keeps the domain; a frame only the browser refused is caught too', { skip }, async () => {
   const page = await ctx.newPage();
   await page.goto(t.url + '/');
   await page.waitForSelector('body[data-ready="1"]');
@@ -487,24 +561,130 @@ test('unlock: a refused site gets "Unlock", one click frames it; a frame only th
   await page.waitForSelector(`${node}.frame iframe`);
   const framed = await until(() => page.frames().find((f) => f.url() === `${siteUrl}/deny`));
   assert.equal(await (await framed.waitForSelector('#hi')).textContent(), '/deny');
-  assert.deepEqual((await sw.evaluate(() => chrome.storage.local.get('unlocked'))).unlocked, ['localhost']);
+  assert.deepEqual((await kept()).unlocked, ['localhost']);
+  assert.deepEqual((await shared()).unlocked, ['localhost'], 'on the server, for every browser');
 
-  // Locked again (the options page's ×), a site the server's check let through but the browser refuses gets the card.
-  await sw.evaluate(() => chrome.storage.local.set({ unlocked: [] }));
+  // Locked again (Settings → Extension's ×), a site the server's check let through but the browser refuses gets the card.
+  await t.api('/api/extension/lock', { domain: 'localhost' });
+  await until(async () => same((await kept()).unlocked, []));
+  assert.deepEqual(await ruleDomains(), []);
   const sneaky = (await t.api('/api/pane/open', { space: S0, target: `${siteUrl}/sneaky` })).id;
   await page.waitForSelector(`#view .pane[data-pane="${sneaky}"].card.unlockable`);
   await page.close();
 });
 
-test('options: the unlocked domains are listed, and × locks one again', { skip }, async () => {
-  await sw.evaluate(() => chrome.storage.local.set({ unlocked: ['a.example', 'b.example'] }));
-  const page = await ctx.newPage();
-  await page.goto(`chrome-extension://${extId}/options.html`);
-  await page.waitForSelector('#domains li button');
-  assert.deepEqual(await page.$$eval('#domains li span', (s) => s.map((x) => x.textContent)), ['a.example', 'b.example']);
-  await page.click('#domains li:first-child button');
-  await until(async () => (await page.$$('#domains li span')).length === 1);
-  const rules = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
-  assert.deepEqual(rules[0].condition.requestDomains, ['b.example']);
-  await page.close();
+test('a domain unlocked in the app\'s settings has its rule in this browser at once, and × takes it away', { skip }, async () => {
+  const app = await appSettings();
+  await app.waitForSelector('#extension .estat.on');
+  assert.match(await app.textContent('#ext-unlocked'), /None yet/);
+  await app.fill('#ext-add [name=domain]', 'https://www.A.example/some/page'); // typed loosely: it keeps the domain
+  await app.press('#ext-add [name=domain]', 'Enter');
+  await app.waitForSelector('#ext-unlocked [data-lock="a.example"]');
+  assert.equal(await app.inputValue('#ext-add [name=domain]'), '');
+  await until(async () => same(await ruleDomains(), ['a.example']));
+  const [rule] = await sw.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
+  assert.deepEqual([rule.condition.resourceTypes, rule.condition.initiatorDomains], [['sub_frame'], ['127.0.0.1', 'a.example']]);
+  await app.fill('#ext-add [name=domain]', 'b.example');
+  await app.click('#ext-add button');
+  await until(async () => same(await ruleDomains(), ['a.example', 'b.example']));
+  assert.deepEqual(await app.locator('#ext-unlocked .edom .sn').allTextContents(), ['a.example', 'b.example']);
+  assert.deepEqual((await shared()).unlocked, ['a.example', 'b.example']);
+  // not a domain: refused, said, and nothing changes
+  await app.fill('#ext-add [name=domain]', 'not a domain');
+  await app.click('#ext-add button');
+  await app.waitForSelector('.toast');
+  assert.deepEqual((await shared()).unlocked, ['a.example', 'b.example']);
+  await app.click('#ext-unlocked [data-lock="a.example"]');
+  await until(async () => same(await ruleDomains(), ['b.example']));
+  assert.deepEqual(await app.locator('#ext-unlocked .edom .sn').allTextContents(), ['b.example']);
+  await app.click('#ext-unlocked [data-lock="b.example"]');
+  await until(async () => same(await ruleDomains(), []));
+  await app.close();
+});
+
+test('connect this browser: a page can only ask; the address is set by a click in the extension\'s own tab', { skip }, async () => {
+  const base = () => sw.evaluate(async () => (await chrome.storage.local.get('base')).base || null);
+  const asked = () => sw.evaluate(async () => (await chrome.storage.session.get('pair')).pair || null);
+  const optionsTabs = () => ctx.pages().filter((p) => p.url().startsWith(`chrome-extension://${extId}/options.html`));
+  for (const p of optionsTabs()) await p.close(); // the one the extension opened when it was installed
+  await sw.evaluate(() => chrome.storage.local.remove('base')); // installed, connected nowhere
+  const app = await appSettings();
+  // The extension says it is there, and nothing more; the page offers to connect.
+  await app.waitForSelector('#ext-connect');
+  assert.match(await app.textContent('#extension .estat'), /^Installed · v\d+\.\d+\.\d+ · not connected$/);
+  assert.equal(await app.evaluate(() => document.documentElement.dataset.aimerosExtension), undefined);
+  assert.equal(await app.locator('#ext-keys, #ext-dl').count(), 0);
+  assert.equal(await app.locator('#ext-sites input.tog').count(), 3, 'the server\'s settings show all the same');
+  // A request no click made (a page's own script, as it loads) goes nowhere. The page is only watched from the
+  // extension's side: anything Playwright evaluates in a page counts there as a user's gesture.
+  await ctx.route('http://quiet.example/**', (r) => r.fulfill({ contentType: 'text/html', body: `<title>quiet</title><script>
+    let n = 0;
+    addEventListener('message', (e) => { if (e.data && e.data.aimeros === 'ext') document.title = e.data.type + ' ' + n; });
+    setInterval(() => { n++; for (const type of ['connect', 'hello']) window.postMessage({ aimeros: 'page', type }, location.origin); }, 100);
+  </script>` }));
+  const quiet = await ctx.newPage();
+  await quiet.goto('http://quiet.example/');
+  // The extension answers its hello ("present"), and it has asked to connect several times since.
+  await until(() => sw.evaluate(async () => { const [tab] = await chrome.tabs.query({ url: 'http://quiet.example/*' }); const m = tab && /^present (\d+)$/.exec(tab.title); return !!m && +m[1] > 6; }));
+  assert.equal(await asked(), null);
+  assert.equal(optionsTabs().length, 0);
+  await quiet.close();
+
+  // The click: the extension opens its own tab with the question. Nothing is connected yet.
+  const [opts] = await Promise.all([ctx.waitForEvent('page'), app.click('#ext-connect')]);
+  await opts.waitForSelector('#pair:not([hidden])');
+  assert.equal(opts.url(), `chrome-extension://${extId}/options.html#connect`);
+  assert.equal(await opts.textContent('#pairOrigin'), t.url);
+  assert.equal(await base(), null, 'asking sets nothing');
+  await app.waitForFunction(() => /Confirm in the tab/.test(document.querySelector('#extension').textContent));
+  assert.equal(await app.locator('#extension .estat.on').count(), 0);
+  if (SHOTS) { await opts.setViewportSize({ width: 680, height: 620 }); await opts.screenshot({ path: path.join(SHOTS, 'options-connect.png') }); }
+
+  // Any site can ask the same way. The question names the address the request came from, whatever the page claims,
+  // in the same tab; "Not now" drops it.
+  const other = await ctx.newPage();
+  await other.goto(`${siteUrl}/ask`);
+  await other.evaluate((claimed) => {
+    const b = document.createElement('button'); b.id = 'ask'; b.textContent = 'ask';
+    b.onclick = () => window.postMessage({ aimeros: 'page', type: 'connect', origin: claimed, base: claimed }, location.origin);
+    document.body.append(b);
+  }, t.url);
+  await other.click('#ask');
+  await until(async () => (await asked())?.origin === siteUrl);
+  await until(async () => (await opts.textContent('#pairOrigin')) === siteUrl);
+  assert.equal(optionsTabs().length, 1, 'one tab for the question');
+  assert.equal(await base(), null);
+  await opts.click('#pairNo');
+  await opts.waitForSelector('#pair', { state: 'hidden' });
+  assert.equal(await asked(), null);
+  assert.equal(await base(), null);
+  // That site learned only that the extension is installed.
+  const heard = await other.evaluate(() => new Promise((ok) => {
+    const got = [];
+    addEventListener('message', (e) => { if (e.data && e.data.aimeros === 'ext') got.push(e.data); });
+    window.postMessage({ aimeros: 'page', type: 'hello' }, location.origin);
+    window.postMessage({ aimeros: 'page', type: 'unlock', domain: 'example.com' }, location.origin);
+    window.postMessage({ aimeros: 'page', type: 'sync' }, location.origin);
+    setTimeout(() => ok(got), 500);
+  }));
+  assert.deepEqual(heard.map((m) => Object.keys(m).sort()), [['aimeros', 'type', 'version']]);
+  assert.equal(heard[0].type, 'present');
+  assert.deepEqual((await shared()).unlocked, []);
+  await other.close();
+
+  // From the app again, and this time Connect in the extension's tab: now it is connected, the tab goes away,
+  // and the app sees it without a reload.
+  await app.bringToFront();
+  await app.click('#ext-connect');
+  await opts.waitForSelector('#pair:not([hidden])');
+  assert.equal(await opts.textContent('#pairOrigin'), t.url);
+  const closed = opts.waitForEvent('close');
+  await opts.click('#pairYes');
+  await until(async () => (await base()) === t.url);
+  await closed;
+  await app.waitForSelector('#extension .estat.on');
+  assert.equal(await app.locator('#ext-connect').count(), 0);
+  await app.waitForFunction(() => document.documentElement.dataset.aimerosExtension);
+  assert.equal(await asked(), null);
+  await app.close();
 });

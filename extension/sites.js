@@ -22,7 +22,7 @@
     const queue = () => { if (!queued) { queued = true; (root.requestAnimationFrame || setTimeout)(run); } };
     const mo = new MutationObserver(queue);
     mo.observe(doc.documentElement, { childList: true, subtree: true });
-    changed.push(queue); // a site turned back on in Options: scan again
+    changed.push(queue); // a site turned back on: scan again
     run();
   }
   function button(doc, cls, onClick, color) {
@@ -286,8 +286,10 @@
     { name: 'whatsapp', host: /^web\.whatsapp\.com$/, rules: whatsapp },
     { name: 'github', host: /^github\.com$/, rules: github },
   ];
-  // Each site can be turned off in Options (chrome.storage.local "sites": {slack: false, …}; missing is on). Off: no
-  // button and no site-specific capture; forHost answers null for it, so a selection there is captured as on any page.
+  // Each site can be turned off in AimerOS (Settings → Extension). The setting is the server's; the background keeps
+  // the last one it read in chrome.storage.local "sites" ({slack: false, …}; missing is on), which is what is read
+  // here, so it holds while AimerOS is away. Off: no button and no site-specific capture; forHost answers null for
+  // it, so a selection there is captured as on any page.
   const off = new Set(), changed = [];
   const siteOf = (host) => SITES.find((x) => x.host.test(String(host || ''))) || null;
   const forHost = (host) => { const s = siteOf(host); return s && !off.has(s.name) ? s.rules : null; };

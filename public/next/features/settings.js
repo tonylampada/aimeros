@@ -32,8 +32,8 @@ export function mount(AM) {
     { id: 'sounds', label: 'Sounds', icon: 'volume', scoped: true,
       over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
       mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
-    // Device-wide too: what the browser extension's content script says about itself on this page.
-    { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext.seen, ext.version, ext.unlocked, ext.latest],
+    // Global only: the extension's settings kept on the server, and what its content script says about itself on this page.
+    { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext, shared],
       mount: extension },
   ];
 
@@ -91,28 +91,62 @@ export function mount(AM) {
     picker = { shown, hide, el: box.querySelector('.tpick') };
   }
 
-  // ---------- the browser extension (extension/README.md): it answers a hello with its version and unlocked domains ----------
+  // ---------- the browser extension (extension/README.md) ----------
+  // Two sources. The server's settings (`settings.extension`, global: lib/extension-settings.js) are the sites on or
+  // off and the unlocked domains, the same for every connected browser, so they show whether or not this browser has
+  // the extension. And what the extension's content script says on this page: `state` when this address is the one
+  // it is connected to (its version, its shortcuts), `present` when it is installed but connected elsewhere or
+  // nowhere. Then "Connect this browser" asks it, and the extension asks the user in a tab of its own.
   // Not detected: a download of the server's extension/ as a zip and the steps to load it. Older than the server's: the same
   // download and how to replace it. The browser may sit on another machine, so the zip, not the folder, is the way in.
-  const ext = { seen: false, version: '', unlocked: [], latest: '' };
+  const SITES = [
+    ['slack', 'Slack', "The button in a message's toolbar; the author, link and channel of a selection"],
+    ['whatsapp', 'WhatsApp', 'The button beside a message; the sender, chat and time of a selection'],
+    ['github', 'GitHub', 'The button on a comment; the author and link of a comment, the file and lines of code'],
+  ];
+  const KEYS = [['send', 'Send to AimerOS', 'The selection, or the page'], ['read', 'Read aloud', 'Again, or <kbd>Esc</kbd>, stops']];
+  const ext = { seen: false, present: false, version: '', shortcuts: [], latest: '', asked: false };
+  const say = (type) => window.postMessage({ aimeros: 'page', type }, location.origin);
+  const sharedOf = (e) => ({ sites: Object.fromEntries(SITES.map(([k]) => [k, !(e && e.sites && e.sites[k] === false)])), unlocked: e && Array.isArray(e.unlocked) ? e.unlocked.map(String) : [] });
+  let shared = sharedOf(null), sharedSig = null;
+  // The settings as the server has them now. When they changed, the extension in this browser is told to read them
+  // at once (it reads them by itself too, but only once a minute).
+  function takeShared(settings, live) {
+    if (!settings) return;
+    shared = sharedOf(settings.extension);
+    const sig = JSON.stringify(shared);
+    if (live && sharedSig !== null && sig !== sharedSig) say('sync');
+    sharedSig = sig;
+    draw();
+  }
+  AM.get('/api/settings').then((r) => { if (sharedSig === null) takeShared(r); }).catch(() => {});
+  AM.on('live', (m) => { if (m.type === 'settings') takeShared(m.settings, true); });
   window.addEventListener('message', (e) => {
     const m = e.data;
-    if (e.source !== window || !m || m.aimeros !== 'ext' || m.type !== 'state') return;
-    Object.assign(ext, { seen: true, version: String(m.version || ''), unlocked: Array.isArray(m.unlocked) ? m.unlocked.map(String) : [] });
+    if (e.source !== window || !m || m.aimeros !== 'ext') return;
+    if (m.type === 'state') Object.assign(ext, { seen: true, present: true, asked: false, version: String(m.version || ''), shortcuts: Array.isArray(m.shortcuts) ? m.shortcuts : [] });
+    else if (m.type === 'present') Object.assign(ext, { seen: false, present: true, version: String(m.version || '') });
+    else if (m.type === 'connecting') { ext.asked = !!m.ok; if (!m.ok) AM.ui.toast(`The extension did not open its question: ${m.error || 'try from its Options page'}`); }
+    else return;
     draw();
   });
+  // Back from chrome://extensions with it just loaded: ask again, no reload needed.
+  window.addEventListener('focus', () => { if (isOpen() && section === 'extension' && !ext.seen) say('hello'); });
   const older = (a, b) => {
     const p = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
     const x = p(a), y = p(b);
     for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
     return false;
   };
+  const patchShared = (extension) => fetch('/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ extension }) })
+    .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not save'); });
   function extension(box) {
-    window.postMessage({ aimeros: 'page', type: 'hello' }, location.origin);
+    say('hello');
     if (!ext.latest) AM.get('/api/extension').then((r) => { if (r && r.version) { ext.latest = String(r.version); draw(); } }).catch(() => {});
-    const stale = ext.seen && ext.version && ext.latest && older(ext.version, ext.latest);
+    const stale = ext.present && ext.version && ext.latest && older(ext.version, ext.latest);
     const dl = `<a class="btn pri" id="ext-dl" href="/api/extension.zip" download>${icon('download')}Download extension (.zip)</a>`;
-    const where = `<span class="ecode"><code>chrome://extensions</code><button type="button" class="btn ic" data-copy-ext title="Copy" aria-label="Copy chrome://extensions">${icon('copy')}</button></span>`;
+    const copyable = (text) => `<span class="ecode"><code>${text}</code><button type="button" class="btn ic" data-copy-ext="${text}" title="Copy" aria-label="Copy ${text}">${icon('copy')}</button></span>`;
+    const where = copyable('chrome://extensions');
     const steps = (update) => `<ol class="esteps">${update ? `
       <li>Unzip it and put its files in place of the old extension folder's.</li>
       <li>Open ${where} and click ↻ on AimerOS.</li>
@@ -120,17 +154,50 @@ export function mount(AM) {
       <li>Unzip it.</li>
       <li>Open ${where} (paste it in the address bar) and turn on <b>Developer mode</b>.</li>
       <li><b>Load unpacked</b> → the unzipped <code>aimeros-extension-${esc(ext.latest || '…')}</code> folder.</li>
-      <li>In the extension's <b>Options</b>, enter <code>${esc(location.origin)}</code> and press <b>Connect</b>.</li>
-      <li>Reload this page.</li>`}</ol>`;
-    const status = ext.seen ? `Connected${ext.version ? ` · v${esc(ext.version)}` : ''}` : 'Not detected';
-    const list = ext.unlocked.length ? ext.unlocked.map((d) => row(esc(d), '')).join('') : row('None yet', '', { sub: note('A site that refuses to be framed offers "Unlock" in its pane.') });
-    box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${status}</span>`,
-      { sub: note(ext.seen ? 'The AimerOS extension is running in this browser.' : 'Works in Chrome, Edge, Brave and other Chromium browsers.') }))}
+      <li>Come back to this page and click <b>Connect this browser</b> (reload the page if it still says Not detected).</li>
+      <li>Confirm in the tab the extension opens.</li>`}</ol>`;
+    const v = ext.version ? ` · v${esc(ext.version)}` : '';
+    const status = ext.seen ? `Connected${v}` : ext.present ? `Installed${v} · not connected` : 'Not detected';
+    const statusNote = ext.seen ? 'The AimerOS extension is running in this browser.'
+      : ext.present ? (ext.asked ? 'Confirm in the tab the extension opened: it asks whether to connect to this address.'
+        : `The extension in this browser is not connected to <code>${esc(location.origin)}</code>. It asks you to confirm in a tab of its own.`)
+      : 'Works in Chrome, Edge, Brave and other Chromium browsers.';
+    const connect = ext.present && !ext.seen ? `<button type="button" class="btn pri" id="ext-connect">Connect this browser</button>` : '';
+    const sites = SITES.map(([k, name, what]) => row(name, `<input type="checkbox" class="tog" data-site="${k}" aria-label="${name}"${shared.sites[k] ? ' checked' : ''}>`, { sub: note(what) })).join('');
+    const domains = (shared.unlocked.length
+      ? shared.unlocked.map((d) => row(esc(d), `<button type="button" class="btn ic" data-lock="${esc(d)}" title="Lock ${esc(d)} again" aria-label="Remove ${esc(d)}">${icon('x')}</button>`, { cls: 'edom' })).join('')
+      : row('None yet', '', { sub: note('Add one here, or press "Unlock" on a site that refuses to open in a pane.') }))
+      + `<div class="srow"><form class="eadd" id="ext-add"><input name="domain" placeholder="example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Domain to unlock"><button class="btn" type="submit">Unlock</button></form></div>`;
+    const key = (name) => { const k = ext.shortcuts.find((c) => c && c.name === name); return k && k.shortcut ? `<kbd>${esc(k.shortcut)}</kbd>` : '<span class="estat">not set</span>'; };
+    const keys = KEYS.map(([k, name, what]) => row(name, key(k), { sub: note(what) })).join('')
+      + row('Change them', '', { sub: `<small>Open ${copyable('chrome://extensions/shortcuts')} in this browser. Each browser keeps its own keys.</small>` });
+    box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${status}</span>${connect}`, { sub: `<small>${statusNote}</small>` }))}
       ${stale ? group(row(`<span class="eupd">Update available: v${esc(ext.version)} → v${esc(ext.latest)}</span>`, dl, { sub: steps(true) }), { title: 'Update' }) : ''}
-      ${!ext.seen ? group(row('Install in this browser', dl, { sub: steps(false) })) : ''}
-      ${ext.seen ? group(list, { title: 'Unlocked domains' }) : ''}</div>`;
-    const cp = box.querySelector('[data-copy-ext]');
-    if (cp) cp.onclick = () => navigator.clipboard.writeText('chrome://extensions').then(() => { cp.innerHTML = icon('check'); }, () => {});
+      ${!ext.present ? group(row('Install in this browser', dl, { sub: steps(false) })) : ''}
+      ${ext.seen ? '' : `<p class="enote">The settings below are kept in AimerOS and hold in every browser whose extension is connected to it. ${ext.present ? 'The extension in this browser is not connected yet.' : 'The extension is not detected in this browser.'}</p>`}
+      <div id="ext-sites">${group(sites, { title: 'Sites' })}<p class="enote">Off: no button there, and a selection is sent as on any other page.</p></div>
+      <div id="ext-unlocked">${group(domains, { title: 'Unlocked sites' })}<p class="enote">These open in the browser pane even when they refuse to be framed. A domain covers its subdomains. Sites with a login may look logged out there.</p></div>
+      ${ext.seen && ext.shortcuts.length ? `<div id="ext-keys">${group(keys, { title: 'Shortcuts' })}</div>` : ''}</div>`;
+    const failed = (e) => { AM.ui.toast(e.message || 'Could not save'); draw(true); };
+    box.onclick = (e) => {
+      const cp = e.target.closest('[data-copy-ext]');
+      if (cp) return navigator.clipboard.writeText(cp.dataset.copyExt).then(() => { cp.innerHTML = icon('check'); }, () => {});
+      // The click is what lets the extension act on it: it ignores a request no click made.
+      if (e.target.closest('#ext-connect')) return say('connect');
+      const lock = e.target.closest('[data-lock]');
+      if (lock) { lock.disabled = true; AM.api('/api/extension/lock', { domain: lock.dataset.lock }).catch(() => draw(true)); }
+    };
+    box.onchange = (e) => {
+      const site = e.target.dataset.site;
+      if (site) patchShared({ sites: { [site]: e.target.checked } }).catch(failed);
+    };
+    box.onsubmit = (e) => {
+      if (e.target.id !== 'ext-add') return;
+      e.preventDefault();
+      const field = e.target.elements.domain;
+      if (!field.value.trim()) return;
+      AM.api('/api/extension/unlock', { domain: field.value }).then(() => { field.value = ''; }, () => {});
+    };
   }
 
   // ---------- drawing ----------
@@ -253,6 +320,13 @@ export function mount(AM) {
   });
 
   AM.on('settings.open', open);
+  // /?settings=<section> opens on that section (the extension's options page links to ?settings=extension), once
+  // every feature is mounted. The query is dropped at once, so a reload does not open it again.
+  const linked = new URLSearchParams(location.search).get('settings');
+  if (linked) {
+    history.replaceState(history.state, '', location.pathname + location.hash);
+    if (SECTIONS.some((s) => s.id === linked)) setTimeout(() => { open(); go(linked); });
+  }
   AM.on('voice', () => draw());
   AM.on('live', (m) => { if (m.type === 'settings') setTimeout(() => draw()); }); // after sounds.js took it
   AM.on('state', () => { if (isOpen() && !(picker && picker.shown())) restore(); draw(); });
