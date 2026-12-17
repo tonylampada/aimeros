@@ -112,8 +112,9 @@ const space = async (id) => (await t.get('/api/state')).spaces.find((s) => s.id 
 test.before(async () => {
   t = await boot({ spaces: [{ name: '📦 Export', tabs: 1 }, { name: '⌨️ Review', tabs: 1 }] });
   [A, B] = t.spaces;
-  cwd = path.join(t.folder, 'proj');
-  fs.mkdirSync(path.join(cwd, 'docs'), { recursive: true });
+  fs.mkdirSync(path.join(t.folder, 'proj', 'docs'), { recursive: true });
+  // The real path: it is what the child's process.cwd() answers, and on macOS /tmp is a link to /private/tmp.
+  cwd = fs.realpathSync(path.join(t.folder, 'proj'));
   fs.writeFileSync(path.join(cwd, 'docs', 'status.html'), '<h1>status</h1>\n');
   fs.writeFileSync(path.join(cwd, 'plan.md'), '# plan\n');
   env = { ...t.env, HC_TERMINAL_ID: A.tabs[0].terminal };

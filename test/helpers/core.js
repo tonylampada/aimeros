@@ -17,6 +17,18 @@ function closeHc(hc) {
   hc.proc.kill();
 }
 
+// A test that is killed (the runner's timeout, Ctrl-C) never reaches its own stop(). What it started is ended here,
+// synchronously and newest first, so a server is gone before its core stops and cannot start the core again.
+const last = [];
+process.on('exit', () => { for (const end of last.splice(0).reverse()) try { end(); } catch {} });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
+const atExit = (end) => { last.push(end); return () => { const i = last.indexOf(end); if (i >= 0) last.splice(i, 1); }; };
+// guard(child): a child process that does not outlive the test.
+function guard(child) {
+  child.once('exit', atExit(() => child.kill('SIGKILL')));
+  return child;
+}
+
 // core(): a private herdr-core and a client on it. It starts on first use.
 async function core() {
   // Short on purpose: the core's socket path has to fit in 108 bytes.
@@ -35,17 +47,27 @@ async function core() {
     closeHc(hc);
     throw new Error('the scratch core did not start where it should: refusing to go on');
   }
+  const cli = (...args) => execFileSync('hc', args, { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 });
   let stopped = false;
-  async function stop() {
+  // Synchronous, so it also runs as a killed test exits.
+  function end() {
     if (stopped) return;
     stopped = true;
+    closeHc(hc);
+    // A kept terminal outlives its core, so each one is killed before the core stops.
+    try { for (const t of JSON.parse(cli('ls')).terminals) try { cli('kill', t.address); } catch {} } catch {}
+    try { cli('server', 'stop'); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const settled = atExit(end);
+  async function stop() {
+    if (stopped) return;
     try {
       const { terminals } = await hc.call('terminal.list', {});
       await Promise.all(terminals.map((t) => hc.call('terminal.kill', { terminal: t.address }).catch(() => {})));
     } catch {}
-    closeHc(hc);
-    try { execFileSync('hc', ['server', 'stop'], { env, stdio: 'ignore', timeout: 10000 }); } catch {}
-    fs.rmSync(dir, { recursive: true, force: true });
+    end();
+    settled();
   }
   return { hc, env, dir, stop };
 }
@@ -103,7 +125,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       // Usage limits (lib/usage.js): empty homes, so nothing of the user's is read. POST /api/test/usage sets the figures.
       AIMEROS_CODEX_HOME: path.join(c.dir, 'codex'), AIMEROS_CLAUDE_HOME: path.join(c.dir, 'claude'),
     };
-    server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
     server.stdout.on('data', (d) => { log += d; });
     server.stderr.on('data', (d) => { log += d; });
 
@@ -135,4 +157,4 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
   }
 }
 
-module.exports = { boot, core, closeHc };
+module.exports = { boot, core, closeHc, guard };

@@ -6,7 +6,7 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
-const { boot } = require('./helpers/core');
+const { boot, guard } = require('./helpers/core');
 
 let t, A, B, site, siteUrl;
 const file = (name) => path.join(t.folder, name);
@@ -205,31 +205,27 @@ test('/live: an act for every pane change, and pane.changed when the file is wri
   const [md] = (await space(A.id)).panes;
   const ws = new WebSocket(t.url.replace('http', 'ws') + '/live');
   const seen = [];
-  const waiters = [];
-  ws.on('message', (m) => { seen.push(JSON.parse(m)); for (const w of waiters.splice(0)) w(); });
-  const until = async (fn) => {
-    for (;;) {
-      const hit = seen.find(fn);
-      if (hit) return hit;
-      await new Promise((r) => waiters.push(r));
-    }
+  ws.on('message', (m) => seen.push(JSON.parse(m)));
+  const until = async (what, fn, ms = 5000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const hit = seen.find(fn); if (hit) return hit; }
+    throw new Error(`timed out waiting for ${what}`);
   };
   try {
-    await until((m) => m.type === 'state');
+    await until('the state', (m) => m.type === 'state');
     fs.writeFileSync(file('docs/plan.md'), '# plan\n\nmore\n');
-    assert.deepEqual(await until((m) => m.type === 'pane.changed'), { type: 'pane.changed', space: A.id, id: md.id });
+    assert.deepEqual(await until('pane.changed after a write', (m) => m.type === 'pane.changed'), { type: 'pane.changed', space: A.id, id: md.id });
     await sleep(300);
     assert.equal(seen.filter((m) => m.type === 'pane.changed').length, 1, 'one write, one message, and only for the pane on that file');
 
     const term = A.tabs[0].terminal;
     const opened = await t.api('/api/pane/open', { terminal: term, target: file('notes.txt'), background: true });
-    assert.deepEqual((await until((m) => m.type === 'act' && m.act.kind === 'pane.open')).act,
+    assert.deepEqual((await until('the pane.open act', (m) => m.type === 'act' && m.act.kind === 'pane.open')).act,
       { kind: 'pane.open', space: A.id, by: term, pane: opened.id, title: 'notes.txt', existed: false, background: true });
     // The watch follows the open: notes.txt sits in another folder than plan.md.
     fs.writeFileSync(file('notes.txt'), 'notes, again\n');
-    await until((m) => m.type === 'pane.changed' && m.id === opened.id);
+    await until('pane.changed for the pane just opened', (m) => m.type === 'pane.changed' && m.id === opened.id);
     await t.api('/api/pane/close', { space: A.id, pane: opened.id });
-    assert.deepEqual((await until((m) => m.type === 'act' && m.act.kind === 'pane.close')).act,
+    assert.deepEqual((await until('the pane.close act', (m) => m.type === 'act' && m.act.kind === 'pane.close')).act,
       { kind: 'pane.close', space: A.id, by: 'user', pane: opened.id, title: 'notes.txt' });
     // And the close: no message for a pane that is gone.
     const n = seen.length;
@@ -247,7 +243,7 @@ test('the panes survive a server restart on the same state dir', async () => {
     s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => ok(p)); });
   });
   // A second server on the same state dir reads what the first one wrote, as a restarted one would.
-  const again = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...t.env, AIMEROS_PORT: String(port) }, stdio: 'ignore' });
+  const again = guard(spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...t.env, AIMEROS_PORT: String(port) }, stdio: 'ignore' }));
   try {
     let after = null;
     for (let i = 0; i < 200 && !after; i++) {
@@ -264,7 +260,7 @@ test('the panes survive a server restart on the same state dir', async () => {
       const got = new Promise((ok) => ws.on('message', (m) => { const msg = JSON.parse(m); if (msg.type === 'pane.changed') ok(msg); }));
       await new Promise((r) => ws.once('open', r));
       fs.writeFileSync(file('docs/plan.md'), '# plan, after the restart\n');
-      assert.deepEqual(await got, { type: 'pane.changed', space: A.id, id: before[0][1][0].id });
+      assert.deepEqual(await Promise.race([got, sleep(5000).then(() => 'timed out waiting for pane.changed after the restart')]), { type: 'pane.changed', space: A.id, id: before[0][1][0].id });
     } finally { ws.close(); }
   } finally {
     const gone = new Promise((r) => again.once('exit', r));
