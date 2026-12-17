@@ -52,3 +52,46 @@ test('claude: a terminal with no pid, or one that is gone, falls back to the new
     assert.strictEqual(got.exact, false);
   }
 });
+
+// A process that holds `file` open when given one, as codex holds its rollout once the first message is in.
+function holding(file) {
+  return new Promise((ok, fail) => {
+    const p = spawn('/bin/sh', ['-c', file ? 'exec 3<"$0"; echo up; exec sleep 60' : 'echo up; exec sleep 60', file || 'sh'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    p.once('error', fail);
+    p.stdout.once('data', () => ok(p));
+  });
+}
+
+test('codex: a session with no rollout yet has no transcript; the rollout it opens is its own, never the folder\'s newest', async () => {
+  const now = new Date();
+  const dir = path.join(fs.realpathSync(home), '.codex/sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
+  fs.mkdirSync(dir, { recursive: true });
+  const rollout = (name, id) => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/work', source: 'cli' } }) + '\n');
+    return f;
+  };
+  const mine = rollout('rollout-mine.jsonl', 'mine');
+  const other = rollout('rollout-other.jsonl', 'other');
+  fs.utimesSync(other, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+  const term = (pid) => ({ address: 't3', pid, cwd: '/work', status: { app: 'codex' } });
+
+  const fresh = await holding(null);
+  const busy = await holding(mine);
+  try {
+    // Another conversation in the same folder is newer: neither terminal may show it.
+    const none = resolve(term(fresh.pid));
+    assert.strictEqual(none.path, null);
+    assert.match(none.how, /no rollout open yet/);
+    const got = resolve(term(busy.pid));
+    assert.strictEqual(got.path, mine);
+    assert.strictEqual(got.exact, true);
+  } finally { fresh.kill(); busy.kill(); }
+
+  // Only a terminal whose processes cannot be read falls back to the folder's newest.
+  for (const pid of [undefined, 2147483000]) {
+    const guess = resolve(term(pid));
+    assert.strictEqual(fs.realpathSync(guess.path), other);
+    assert.strictEqual(guess.exact, false);
+  }
+});
