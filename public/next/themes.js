@@ -5,7 +5,7 @@
 // then the bright eight. Each comes from the theme's own published terminal palette. Solarized Dark is the one
 // departure: its bright black is the page background there, so it takes base01 as VS Code does.
 export const THEMES = {
-  aimeros: { name: 'Aimeros', bg: '#111216', bg2: '#0c0d10', s1: '#1a1b21', s2: '#23252d', s3: '#2c2f39', fg: '#ececf1', fg2: '#a6a9b6', fg3: '#6e717d', acc: '#8b9bff', ink: '#0d0f1a', ok: '#4ade80', warn: '#fbbf24', bad: '#f87171',
+  aimeros: { name: 'AimerOS', bg: '#111216', bg2: '#0c0d10', s1: '#1a1b21', s2: '#23252d', s3: '#2c2f39', fg: '#ececf1', fg2: '#a6a9b6', fg3: '#6e717d', acc: '#8b9bff', ink: '#0d0f1a', ok: '#4ade80', warn: '#fbbf24', bad: '#f87171',
     ansi: ['#1a1b21', '#f87171', '#4ade80', '#fbbf24', '#7aa2ff', '#c49bff', '#5fd4e0', '#d6d8e0', '#5c606d', '#ff8f8f', '#77eea0', '#ffd666', '#9db8ff', '#d7b8ff', '#8be6ee', '#ffffff'] },
   dracula: { name: 'Dracula', bg: '#282a36', bg2: '#21222c', s1: '#303241', s2: '#3a3c4e', s3: '#44475a', fg: '#f8f8f2', fg2: '#c3c6d6', fg3: '#7f8bb5', acc: '#bd93f9', ink: '#1b1c25', ok: '#50fa7b', warn: '#ffb86c', bad: '#ff5555',
     ansi: ['#21222c', '#ff5555', '#50fa7b', '#f1fa8c', '#bd93f9', '#ff79c6', '#8be9fd', '#f8f8f2', '#6272a4', '#ff6e6e', '#69ff94', '#ffffa5', '#d6acff', '#ff92df', '#a4ffff', '#ffffff'] },

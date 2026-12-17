@@ -41,7 +41,7 @@ export function mountVoiceSettings(AM, form, space) {
     ${group(reading, { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
     ${space ? '' : group(row('Auto-read new replies', '<input type="checkbox" class="tog" name="auto">', { sub: note('On this device only.') }))}
     <div class="sacts">${space ? `<button type="button" class="btn" data-reset${Object.keys(own).length ? '' : ' disabled'}>Use global for all</button>` : ''}<span class="grow"></span><button type="button" class="btn" data-speak="test">Test</button><button type="submit" class="btn pri">Save</button></div>
-    <small class="hint" hidden>Ask your agent: set up voice in aimeros</small>`;
+    <small class="hint" hidden>Ask your agent: set up voice in AimerOS</small>`;
   const fields = form.elements;
   const pickers = Object.fromEntries(LANGS.map(({ lang }) => [lang, fields['voice-' + lang]]));
   fields.language.value = stt.language || '';

@@ -26,7 +26,7 @@ export function mountSoundSettings(AM, box, space) {
     ${group(
       (space
         ? row('Silent in this space', `<input type="checkbox" class="tog" name="silent"${own.on === false ? ' checked' : ''}>`, { sub: source(space, own.on != null, 'on') })
-        : row('Play sounds', `<input type="checkbox" class="tog" name="on"${eff.on ? ' checked' : ''}>`, { sub: note('While aimeros is open in a tab or the Home Screen app. The conversation you are looking at stays quiet.') }))
+        : row('Play sounds', `<input type="checkbox" class="tog" name="on"${eff.on ? ' checked' : ''}>`, { sub: note('While AimerOS is open in a tab or the Home Screen app. The conversation you are looking at stays quiet.') }))
       + row('Volume', `<input type="range" name="volume" min="0" max="1" step="0.05" value="${eff.volume}">`, { sub: source(space, own.volume != null, 'volume') })
       + (space ? '' : row('Show a notice', `<input type="checkbox" class="tog" name="toast"${eff.toast !== false ? ' checked' : ''}>`, { sub: note('With each sound, a card that names the space and the conversation. Click it to open the conversation.') })))}
     ${group(EVENTS.map(([k, name]) => row(esc(name), `<select name="${k}">${options(k)}</select><button type="button" class="btn ic" data-try="${k}" aria-label="Play">▶</button>`, { sub: source(space, own[k] != null, k) })).join(''), { title: 'Events' })}

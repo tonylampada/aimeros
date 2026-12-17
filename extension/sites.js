@@ -29,8 +29,8 @@
     const b = doc.createElement('button');
     b.type = 'button';
     b.className = cls;
-    b.title = 'Send to aimeros';
-    b.setAttribute('aria-label', 'Send to aimeros');
+    b.title = 'Send to AimerOS';
+    b.setAttribute('aria-label', 'Send to AimerOS');
     b.dataset.aimeros = 'send';
     b.innerHTML = MARK;
     if (color) b.firstChild.style.color = color;

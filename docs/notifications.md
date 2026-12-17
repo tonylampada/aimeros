@@ -1,11 +1,11 @@
 # Push notifications
 
-aimeros pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no aimeros window is in front of you; and when Claude or Codex passes 90% of a usage limit. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
+AimerOS pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no AimerOS window is in front of you; and when Claude or Codex passes 90% of a usage limit. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
 
 ## Turn it on
 
-1. **Serve aimeros over https.** Browsers give push only to a secure page (`http://localhost` counts, a LAN address does not). Any https front works, a reverse proxy or a tunnel.
-2. **On iPhone or iPad, add it to the Home Screen.** Open the https URL in Safari, tap Share → Add to Home Screen, and open aimeros from that icon. iOS (16.4 or later) offers push only to a Home Screen web app. In a Safari tab, Settings says so.
+1. **Serve AimerOS over https.** Browsers give push only to a secure page (`http://localhost` counts, a LAN address does not). Any https front works, a reverse proxy or a tunnel.
+2. **On iPhone or iPad, add it to the Home Screen.** Open the https URL in Safari, tap Share → Add to Home Screen, and open AimerOS from that icon. iOS (16.4 or later) offers push only to a Home Screen web app. In a Safari tab, Settings says so.
 3. **Settings → Notifications → Enable.** The system asks for permission. Each device enables itself; the server keeps one subscription per device.
 4. **Send a test.** The button sends a notification to this device only. From a terminal, `aimeros notify "hello"` sends to every device.
 
@@ -42,7 +42,7 @@ Every push carries a `tag`: its conversation, else its space. A new push with th
 
 The principle: push only what matters, and only when nobody is looking. A reply to what the user just asked never pushes.
 
-**Presence.** Each open page (`public/next/features/presence.js`) sends `{type: "presence", visible, focus, conv}` on `/live`: on `visibilitychange`, focus, blur, a conversation change, a reconnect, and every 25 s. `lib/presence.js` drops a page when its socket closes or after 75 s without a word. **Someone is looking** when any page is visible: the phone with aimeros in front, a desktop tab in front. Then no automatic push goes out; the in-app sounds and their notices cover that case, and a conversation that ended unseen keeps a mark in the sidebar until it is opened (docs/internals.md, "Unseen").
+**Presence.** Each open page (`public/next/features/presence.js`) sends `{type: "presence", visible, focus, conv}` on `/live`: on `visibilitychange`, focus, blur, a conversation change, a reconnect, and every 25 s. `lib/presence.js` drops a page when its socket closes or after 75 s without a word. **Someone is looking** when any page is visible: the phone with AimerOS in front, a desktop tab in front. Then no automatic push goes out; the in-app sounds and their notices cover that case, and a conversation that ended unseen keeps a mark in the sidebar until it is opened (docs/internals.md, "Unseen").
 
 **Triggers.** `lib/autopush.js`, a pure rule engine, reads the terminal list every second (`lib/routes/push-auto.js`) and the runner's `notify` event:
 
@@ -54,6 +54,6 @@ The principle: push only what matters, and only when nobody is looking. A reply 
 
 The title is the space and conversation name. All three honor the space mute (`push.of(settings, space).on`) and presence, and go through `ctx.notify` (the same path as `POST /api/notify`). `aimeros notify` is not filtered by presence: the agent decided; the mute still applies.
 
-**A usage limit.** `lib/usage.js` (docs/internals.md, "Usage limits") knows how much of the 5-hour and the weekly window Claude and Codex have used. When one is at 90% or more, one push goes out: title `Usage limit`, body `Claude: 5-hour limit at 92%, resets in 1h07`. Once per window: `$AIMEROS_STATE/usage.json` remembers it until that window resets, so neither a figure that keeps climbing nor a restart sends it again. The switch is `push.usage`, under the global `push.on`; with it off nothing is remembered, so turning it on tells a window still over the line. This push is the account's, not a conversation's: it has no space to mute it, a tap opens aimeros, and it goes out even while a page is in front, since nothing else in the app announces it.
+**A usage limit.** `lib/usage.js` (docs/internals.md, "Usage limits") knows how much of the 5-hour and the weekly window Claude and Codex have used. When one is at 90% or more, one push goes out: title `Usage limit`, body `Claude: 5-hour limit at 92%, resets in 1h07`. Once per window: `$AIMEROS_STATE/usage.json` remembers it until that window resets, so neither a figure that keeps climbing nor a restart sends it again. The switch is `push.usage`, under the global `push.on`; with it off nothing is remembered, so turning it on tells a window still over the line. This push is the account's, not a conversation's: it has no space to mute it, a tap opens AimerOS, and it goes out even while a page is in front, since nothing else in the app announces it.
 
 Settings: `aimeros settings set --global push.long false push.longMin 5` (`push.blocked`, `push.long`, `push.schedule`, `push.usage`, `push.longMin` are global only).

@@ -9,7 +9,7 @@ const status = (text, kind = '') => {
 // The theme it wears, and a few of its colours.
 function drawTheme() {
   const t = S.themeFor(T.cache);
-  $('themeName').textContent = T.cache ? `${t.name}, from aimeros (Settings → Theme there)` : "aimeros's default, until it connects";
+  $('themeName').textContent = T.cache ? `${t.name}, from AimerOS (Settings → Theme there)` : "AimerOS's default, until it connects";
   $('swatch').innerHTML = ['bg', 's2', 'acc', 'ok', 'warn'].map((k) => `<i style="background:${t[k]}"></i>`).join('');
 }
 

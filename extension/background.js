@@ -9,8 +9,8 @@ const baseUrl = async () => (await local('base')).base || null;
 // ---------- menus and shortcuts ----------
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   await chrome.contextMenus.removeAll();
-  chrome.contextMenus.create({ id: 'send', title: 'Send to aimeros', contexts: ['selection', 'page', 'link', 'frame', 'image'] });
-  chrome.contextMenus.create({ id: 'read', title: 'Read aloud with aimeros', contexts: ['selection'] });
+  chrome.contextMenus.create({ id: 'send', title: 'Send to AimerOS', contexts: ['selection', 'page', 'link', 'frame', 'image'] });
+  chrome.contextMenus.create({ id: 'read', title: 'Read aloud with AimerOS', contexts: ['selection'] });
   if (reason === 'install' && !(await baseUrl())) chrome.runtime.openOptionsPage();
   applyRules();
   injectOpenTabs();
@@ -104,7 +104,7 @@ async function stopSpeech() {
 function flash(title) {
   chrome.action.setBadgeText({ text: '!' });
   chrome.action.setTitle({ title });
-  setTimeout(() => { chrome.action.setBadgeText({ text: '' }); chrome.action.setTitle({ title: 'Send to aimeros' }); }, 4000);
+  setTimeout(() => { chrome.action.setBadgeText({ text: '' }); chrome.action.setTitle({ title: 'Send to AimerOS' }); }, 4000);
 }
 
 // ---------- unlocked domains ----------

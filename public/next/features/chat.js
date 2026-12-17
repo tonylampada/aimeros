@@ -145,7 +145,7 @@ export function mount(AM) {
   AM.on('state', () => renderHeader()); // a rename changes the title
 
   function renderHeader() {
-    if (!cur) { document.title = 'aimeros'; return; }
+    if (!cur) { document.title = 'AimerOS'; return; }
     const t = findT(cur.t) || { address: cur.t, agent: '?' };
     const c = AM.conv();
     const ic = agentIcon(t);
@@ -156,7 +156,7 @@ export function mount(AM) {
     if (['Claude Code', 'Codex'].includes(title) && chat.meta && chat.meta.title && cur.t === chat.t) title = chat.meta.title;
     $('#ttl').textContent = title;
     $('#sub').textContent = c && c.parent ? `child of ${titleOf(c.parent)}` : '';
-    document.title = `${title} · aimeros`;
+    document.title = `${title} · AimerOS`;
     const toTerm = cur.mode === 'chat';
     $('#toggle').innerHTML = icon(toTerm ? 'term' : 'chat');
     $('#toggle').setAttribute('aria-label', toTerm ? 'Terminal' : 'Chat');

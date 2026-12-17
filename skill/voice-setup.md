@@ -13,7 +13,7 @@ docker ps --format '{{.Names}} {{.Image}} {{.Ports}}'
 systemctl --user list-units --type=service --all | grep -Ei 'whisper|voxcpm|speech|stt|tts'
 ```
 
-Run discovery on the host running aimeros. Loopback URLs resolve there. If a tool is missing, use the other checks. Probe the discovered ports and these common defaults even when both settings are empty.
+Run discovery on the host running AimerOS. Loopback URLs resolve there. If a tool is missing, use the other checks. Probe the discovered ports and these common defaults even when both settings are empty.
 
 ```sh
 stt=http://127.0.0.1:8878
@@ -48,4 +48,4 @@ Use a short phrase in the selected voice's language. Require both `ok` values an
 
 If global probes pass but the space fails, inspect `aimeros space show --json` and [settings.md](settings.md) for stale overrides. If a probe fails, check the URL, port and service logs. If the text differs, check the voice ID and language, then repeat the test. Report any remaining failure specifically.
 
-Once verified, tell the user what you found and configured, which voice you chose, and to refresh aimeros. For dictation, use HTTPS or localhost and allow microphone access.
+Once verified, tell the user what you found and configured, which voice you chose, and to refresh AimerOS. For dictation, use HTTPS or localhost and allow microphone access.

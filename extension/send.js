@@ -21,13 +21,13 @@ const icon = (n, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}">${ICONS[n
 
 const status = (text, kind = '') => { $('status').textContent = text; $('status').className = 'status ' + kind; };
 const close = () => window.close();
-const unreachable = (err) => (err.message === 'Failed to fetch' ? 'aimeros is not reachable, or the extension has no access to it (Settings).' : err.message);
+const unreachable = (err) => (err.message === 'Failed to fetch' ? 'AimerOS is not reachable, or the extension has no access to it (Settings).' : err.message);
 
 async function api(path, body) {
   const r = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   let out = null;
   try { out = await r.json(); } catch {}
-  if (!r.ok) throw new Error((out && (out.message || out.error)) || `aimeros answered ${r.status}`);
+  if (!r.ok) throw new Error((out && (out.message || out.error)) || `AimerOS answered ${r.status}`);
   return out;
 }
 
@@ -79,7 +79,7 @@ const find = (v) => options().find((o) => o.value === v);
 
 function drawPick() {
   const o = find(value);
-  if (!o) { $('dest').innerHTML = `<span class="tx"><span class="t1">${spaces.length ? 'Choose where it goes' : 'No conversations in aimeros'}</span></span>${icon('chevdown', 'chev')}`; return; }
+  if (!o) { $('dest').innerHTML = `<span class="tx"><span class="t1">${spaces.length ? 'Choose where it goes' : 'No conversations in AimerOS'}</span></span>${icon('chevdown', 'chev')}`; return; }
   const c = o.conv;
   $('dest').innerHTML = `<span class="ico">${aicon(c)}${tile(o.sp)}</span><span class="tx"><span class="t1">${esc(c.title)}</span><span class="t2">${esc(o.sp.label)}${c.status === 'working' ? ' · working' : c.status === 'blocked' ? ' · blocked' : ''}</span></span>${icon('chevdown', 'chev')}`;
   $('dest').style.cssText = varsOf(o.sp);
@@ -108,7 +108,7 @@ function drawList() {
     for (const o of rows) html += `<div class="opt" ${attrs(o)}>${aicon(o.conv)}<span class="ct">${esc(o.conv.title)}</span>${cr(o)}</div>`;
     html += '</div>';
   }
-  $('list').innerHTML = html || `<div class="empty">${spaces.length ? 'Nothing matches.' : 'No conversations in aimeros.'}</div>`;
+  $('list').innerHTML = html || `<div class="empty">${spaces.length ? 'Nothing matches.' : 'No conversations in AimerOS.'}</div>`;
   const opts = rowsNow();
   const cur = opts.findIndex((el) => el.dataset.value === value);
   setActive(words.length ? 0 : cur >= 0 ? cur : 0);

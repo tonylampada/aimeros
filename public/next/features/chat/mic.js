@@ -247,8 +247,8 @@ export function mountMic({
       go('refused');
       note('no getUserMedia or no AudioContext');
       return say(typeof isSecureContext !== 'undefined' && !isSecureContext
-        ? 'no microphone outside https — open aimeros over https to dictate'
-        : 'this browser gives no microphone here — open aimeros in Safari to dictate');
+        ? 'no microphone outside https — open AimerOS over https to dictate'
+        : 'this browser gives no microphone here — open AimerOS in Safari to dictate');
     }
     const t = {
       ctx: null, stream: null, src: null, proc: null, sink: null,

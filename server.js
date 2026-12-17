@@ -350,4 +350,4 @@ function ptySocket(ws, url) {
   ws.on('close', () => { try { p.kill('SIGHUP'); } catch {} });
 }
 
-server.listen(PORT, HOST, () => console.log(`aimeros on http://${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => console.log(`AimerOS on http://${HOST}:${PORT}`));

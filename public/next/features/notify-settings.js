@@ -10,8 +10,8 @@ const keyBytes = (b64u) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(
 
 // Why push cannot work here, or '' when it can.
 export function unsupported() {
-  if (!window.isSecureContext) return 'Notifications need aimeros over https.';
-  if (isIOS() && !standalone()) return 'On iPhone, notifications work only in the Home Screen app: tap Share, then Add to Home Screen, and open aimeros from there.';
+  if (!window.isSecureContext) return 'Notifications need AimerOS over https.';
+  if (isIOS() && !standalone()) return 'On iPhone, notifications work only in the Home Screen app: tap Share, then Add to Home Screen, and open AimerOS from there.';
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'This browser does not support push notifications.';
   return '';
 }
@@ -69,14 +69,14 @@ export function mountNotifySettings(AM, box, space) {
     row('A long task is', `<select name="longMin"${pushGlobal.long ? '' : ' disabled'}>${[...new Set([...MINUTES, pushGlobal.longMin])].sort((a, b) => a - b)
       .map((m) => `<option value="${m}"${m === pushGlobal.longMin ? ' selected' : ''}>${m} min or more</option>`).join('')}</select>`),
     row('When a schedule fails', tog('auto-schedule', pushGlobal.schedule), { sub: note('Unless the schedule says <code>notify: never</code>.') }),
-    row('When a usage limit passes 90%', tog('auto-usage', pushGlobal.usage), { sub: note('Claude or Codex, the 5-hour or the weekly limit: once until it resets, even with aimeros in front of you.') }),
-  ].join(''), { title: 'Automatic' }) + '<p class="sintro">The first three are sent only when no aimeros window is in front of you, and never for a reply to what you just asked.</p>';
+    row('When a usage limit passes 90%', tog('auto-usage', pushGlobal.usage), { sub: note('Claude or Codex, the 5-hour or the weekly limit: once until it resets, even with AimerOS in front of you.') }),
+  ].join(''), { title: 'Automatic' }) + '<p class="sintro">The first three are sent only when no AimerOS window is in front of you, and never for a reply to what you just asked.</p>';
   const render = (status, sub) => {
     if (!box.isConnected) return;
     const acts = why ? '' : sub
       ? '<button type="button" class="btn" data-push="test">Send a test</button><button type="button" class="btn" data-push="off">Disable</button>'
       : '<button type="button" class="btn pri" data-push="on">Enable</button>';
-    box.innerHTML = `<p class="sintro">While you are away, aimeros tells you when an agent waits for you, a long task finishes or a schedule fails, and agents can push on their own. A tap opens that conversation.</p>
+    box.innerHTML = `<p class="sintro">While you are away, AimerOS tells you when an agent waits for you, a long task finishes or a schedule fails, and agents can push on their own. A tap opens that conversation.</p>
       <div class="sgroup"><div class="srow"><div class="sl"><span class="sn">Push notifications</span><small class="st">${AM.ui.esc(status)}</small></div><div class="sc">${acts}</div></div></div>
       ${group(row('From every space', `<input type="checkbox" class="tog" name="gpush"${pushGlobal.on ? ' checked' : ''}>`, { sub: note('A space can mute itself, or stay on, in its own scope.') }))}
       ${autoRows()}`;
@@ -89,7 +89,7 @@ export function mountNotifySettings(AM, box, space) {
       const others = devices - (sub ? 1 : 0);
       const perm = Notification.permission;
       render(sub ? `On for this device${others > 0 ? ` and ${others} other${others > 1 ? 's' : ''}` : ''}.`
-        : perm === 'denied' ? 'Blocked for aimeros. Allow notifications for it in the system settings, then come back.'
+        : perm === 'denied' ? 'Blocked for AimerOS. Allow notifications for it in the system settings, then come back.'
         : `Off for this device.${devices ? ` ${devices} other device${devices > 1 ? 's get' : ' gets'} them.` : ''}`, sub);
     } catch (e) { render('Could not read the notification state: ' + e.message); }
   }
@@ -122,7 +122,7 @@ export function mountNotifySettings(AM, box, space) {
   async function test() {
     const sub = await subscription();
     if (!sub) return refresh();
-    const r = await AM.api('/api/notify', { title: 'aimeros', body: 'Test notification: push works on this device.', endpoint: sub.endpoint, space: AM.sel.space || undefined });
+    const r = await AM.api('/api/notify', { title: 'AimerOS', body: 'Test notification: push works on this device.', endpoint: sub.endpoint, space: AM.sel.space || undefined });
     AM.ui.toast(r.sent ? 'Sent' : r.removed ? 'This subscription expired: enable again' : 'The push service refused it');
   }
 

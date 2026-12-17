@@ -12,7 +12,7 @@ aimeros pane navigate <id|title> example.com/docs   # a web page pane (or the br
 ```
 
 - **What opens.** A path on this machine, relative to your cwd or absolute, or an `http(s)://` URL. Markdown is rendered. HTML runs live with the files beside it, so a page can load its own CSS, scripts and images by relative path. Images, PDF, audio and video show as themselves. Other text and code opens in an editor.
-- **A file pane follows its file.** aimeros reloads the pane each time the file changes on disk. For a status page, open it once and keep rewriting the file.
+- **A file pane follows its file.** AimerOS reloads the pane each time the file changes on disk. For a status page, open it once and keep rewriting the file.
 - **The user can edit a file pane.** Text and code open in an editor; Markdown, HTML, CSV and drawings open rendered with a Source toggle to the editor. The user saves with Ctrl/Cmd+S or Save. If you rewrite a file while the user has unsaved edits in its pane, they are asked to reload yours or overwrite with theirs, so say when you change a file they have open. A save from the pane never writes any file but that one.
 - **Opening the same target again** switches to the pane that is already open and prints its id. Run `pane open` freely.
 - **Panes belong to the space.** They stay open across conversations and after you finish, so the next agent in the space sees them in `pane list`. Close a pane when its content is done with.

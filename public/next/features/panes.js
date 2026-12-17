@@ -126,7 +126,7 @@ export function mount(AM) {
 
   function card(p) {
     const d = domainOf(p.url) || bare(p.url), canUnlock = ext.on && refused(p) && !mixed(p);
-    const why = mixed(p) ? 'An http:// page cannot show inside https:// aimeros' : `${d} won't open here`;
+    const why = mixed(p) ? 'An http:// page cannot show inside https:// AimerOS' : `${d} won't open here`;
     const tab = (cls) => `<a${cls ? ` class="${cls}"` : ''} href="${esc(p.url)}" target="_blank" rel="noopener">Open in a tab${icon('ext')}</a>`;
     return `<div class="bcard"><div class="fav">${fav(p) || esc(letter(p))}</div><h3>${esc(p.title)}</h3><div class="burl">${esc(bare(p.url))}</div>
       <div class="why" title="${esc(p.reason || '')}">${icon('shield')}<span>${esc(why)}</span></div>${p.frameable === false && p.reason ? `<div class="reason">${esc(p.reason)}</div>` : ''}
@@ -404,9 +404,9 @@ export function mount(AM) {
   AM.ui.rename.register('pane', {
     get: (id) => (findPane(id) || {}).title,
     set: (id, title) => AM.api('/api/pane/rename', { space: (spaceOfPane(id) || {}).id, pane: id, title }),
-    to: 'in aimeros',
+    to: 'in AimerOS',
   });
-  AM.ui.reorder.register('panes', { commit: (ids) => AM.api('/api/pane/order', { space: AM.sel.space, ids }), to: 'in aimeros' });
+  AM.ui.reorder.register('panes', { commit: (ids) => AM.api('/api/pane/order', { space: AM.sel.space, ids }), to: 'in AimerOS' });
 
   // ---------- what an agent did ----------
   const convTitle = (address) => {

@@ -115,7 +115,7 @@ export function mount(AM) {
     const where = `<span class="ecode"><code>chrome://extensions</code><button type="button" class="btn ic" data-copy-ext title="Copy" aria-label="Copy chrome://extensions">${icon('copy')}</button></span>`;
     const steps = (update) => `<ol class="esteps">${update ? `
       <li>Unzip it and put its files in place of the old extension folder's.</li>
-      <li>Open ${where} and click ↻ on aimeros.</li>
+      <li>Open ${where} and click ↻ on AimerOS.</li>
       <li>Reload this page.</li>` : `
       <li>Unzip it.</li>
       <li>Open ${where} (paste it in the address bar) and turn on <b>Developer mode</b>.</li>
@@ -125,7 +125,7 @@ export function mount(AM) {
     const status = ext.seen ? `Connected${ext.version ? ` · v${esc(ext.version)}` : ''}` : 'Not detected';
     const list = ext.unlocked.length ? ext.unlocked.map((d) => row(esc(d), '')).join('') : row('None yet', '', { sub: note('A site that refuses to be framed offers "Unlock" in its pane.') });
     box.innerHTML = `<div id="extension">${group(row('Status', `<span class="estat${ext.seen ? ' on' : ''}">${status}</span>`,
-      { sub: note(ext.seen ? 'The aimeros extension is running in this browser.' : 'Works in Chrome, Edge, Brave and other Chromium browsers.') }))}
+      { sub: note(ext.seen ? 'The AimerOS extension is running in this browser.' : 'Works in Chrome, Edge, Brave and other Chromium browsers.') }))}
       ${stale ? group(row(`<span class="eupd">Update available: v${esc(ext.version)} → v${esc(ext.latest)}</span>`, dl, { sub: steps(true) }), { title: 'Update' }) : ''}
       ${!ext.seen ? group(row('Install in this browser', dl, { sub: steps(false) })) : ''}
       ${ext.seen ? group(list, { title: 'Unlocked domains' }) : ''}</div>`;

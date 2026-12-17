@@ -6,7 +6,7 @@
 - The user can mute push for a space (Settings → Notifications in that space's scope, or `aimeros settings set push.on false`). From a muted space nothing is sent: stdout stays empty and stderr says `not sent: push notifications are muted for this space`; `POST /api/notify` answers `{sent: 0, muted: true}`. Do not work around it, and do not unmute it yourself.
 - Keep the text to one line the user can act on from a lock screen: `Export finished: 50k images in 28 s`, `Blocked: need the staging DB password`, `Tests fail on master after the merge`.
 
-**aimeros already pushes on its own**, while the user is not looking: when a conversation is blocked on a permission or a question, when a turn of 2 minutes or more ends (with the start of your reply), and when a schedule fails. Do not duplicate those with `aimeros notify`: no "I need your input" when you are asking in the conversation, no "done" at the end of a long turn.
+**AimerOS already pushes on its own**, while the user is not looking: when a conversation is blocked on a permission or a question, when a turn of 2 minutes or more ends (with the start of your reply), and when a schedule fails. Do not duplicate those with `aimeros notify`: no "I need your input" when you are asking in the conversation, no "done" at the end of a long turn.
 
 **Use it sparingly**, for what the automatic pushes miss. Only for what the user would want to hear while away from the screen:
 

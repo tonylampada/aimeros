@@ -1,4 +1,4 @@
-# aimeros internals
+# AimerOS internals
 
 The shapes the server, the client and the CLI share: the state, the store, the routes, the live socket, the page's slots and the CLI. Read the section you are about to change; a shape another part reads is a contract.
 
@@ -56,7 +56,7 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
 
 ## Store (`lib/store.js`)
 
-aimeros's own state. One append-only file, `<AIMEROS_STATE>/state.jsonl`, one op per line, folded in memory at start. `say.jsonl` stays as it is.
+AimerOS's own state. One append-only file, `<AIMEROS_STATE>/state.jsonl`, one op per line, folded in memory at start. `say.jsonl` stays as it is.
 
 ```js
 const { open, reduce, empty } = require('./lib/store');
@@ -212,7 +212,7 @@ export function mount(AM) {
 | `AM.send(msg)` | sends on the live socket |
 | `AM.ui.esc`, `icon(name)`, `toast(text)`, `isPhone()`, `glyph(name)`, `label(name)`, `sheet(el)`, `closeOverlays()` | helpers |
 | `AM.ui.themes`, `AM.ui.themeVars(key)`, `AM.ui.themeOf(space)` | the theme table and the inline style that applies one |
-| `AM.ui.rename.register(kind, {get(id), set(id, value), to})` | makes `[data-rename="<kind>:<id>"]` elements renameable. `to` is the toast: `"to herdr"` or `"in aimeros"` |
+| `AM.ui.rename.register(kind, {get(id), set(id, value), to})` | makes `[data-rename="<kind>:<id>"]` elements renameable. `to` is the toast: `"to herdr"` or `"in AimerOS"` |
 | `AM.ui.reorder.register(list, {commit(ids), to})` | makes the children of `[data-reorder="<list>"]` that carry `data-rid` draggable |
 | `AM.phone(mode)` | on the phone, shows `"chat"` or `"panes"` |
 
@@ -494,7 +494,7 @@ A conversation that finished, or turned blocked or error, while no visible page 
 
 **Behaviour**
 
-- The header's title is the conversation's `title` from the state. When that is only "Claude Code" or "Codex" and the transcript has a title of its own, the transcript's shows. `#sub` reads `child of <parent's title>` and is empty, taking no room, for anything else. `document.title` is `<title> · aimeros`.
+- The header's title is the conversation's `title` from the state. When that is only "Claude Code" or "Codex" and the transcript has a title of its own, the transcript's shows. `#sub` reads `child of <parent's title>` and is empty, taking no room, for anything else. `document.title` is `<title> · AimerOS`.
 - On the phone the header keeps `#toggle` and `#more`, where the mockup hides them: terminal mode has to be reachable there.
 - Everything follows `select`. Nothing else needs calling: `AM.select({conv, mode})` after a state that holds the terminal is enough to open it.
 - **`watch` belongs to the chat.** It sends `{type: "watch", t}` in chat mode and `t: null` in terminal mode or with nothing selected. `AM.send` remembers one `watch`, so a second feature sending its own would take the chat's place.
@@ -568,7 +568,7 @@ The built-in `files` pane (`features/files.js`, `css/files.css`, `lib/routes/fil
 
 ## Schedules
 
-A schedule is a file: `<space folder>/.aimeros/schedules/<name>.sh` or `<name>.md`. The file is the source of truth; aimeros keeps only run history. The format agents write is in [skill/schedules.md](../../skill/schedules.md).
+A schedule is a file: `<space folder>/.aimeros/schedules/<name>.sh` or `<name>.md`. The file is the source of truth; AimerOS keeps only run history. The format agents write is in [skill/schedules.md](../../skill/schedules.md).
 
 - **Files.** `lib/schedule.js` is pure: `parse(text, ext)` reads `.md` frontmatter or `# key: value` comments (keys `every`, `timeout`, `notify`, `paused`, `description`) at the top of a `.sh` into `{every, spec, when, timeout, notify, paused, description, body, error}`. `description` falls back to the first plain comment (`.sh`, else the first command) or the prompt's first line (`.md`); a `.sh` body is the script without the shebang and the setting lines; a line it cannot read is `error`, shown to the user, never a throw. `parseEvery` takes `HH:MM` lists with optional day words (`weekdays`, `weekends`, `daily`, `mondays`, `monday and thursday`), `every <duration>` (a minute or more), or 5-field cron, in local time. `nextAfter(spec, ms)`, `due(spec, anchor, now)`, `setPaused(text, ext, bool)`, `scan(folder, cache)`.
 - **Ownership by folder.** A schedule's id is its file's absolute path. It belongs to the first space (herdr's order) whose folder holds it. Folders that ever held schedules are kept in the store (`sched.folder`); one with no space is scanned too and its schedules are **orphans**: `space: null`, never due, Run now refused.
@@ -583,7 +583,7 @@ A schedule is a file: `<space folder>/.aimeros/schedules/<name>.sh` or `<name>.m
 
 ## Usage limits
 
-How much of the 5-hour and the weekly window Claude and Codex have used, read on the machine that runs aimeros (`lib/usage.js`, `lib/routes/usage.js`) and shown in the sidebar's foot (`features/menu.js`, `css/menu.css`).
+How much of the 5-hour and the weekly window Claude and Codex have used, read on the machine that runs AimerOS (`lib/usage.js`, `lib/routes/usage.js`) and shown in the sidebar's foot (`features/menu.js`, `css/menu.css`).
 
 ```js
 usage = { claude, codex }                       // each null (nothing to show) or:
@@ -593,7 +593,7 @@ usage = { claude, codex }                       // each null (nothing to show) o
 ```
 
 - **Codex** writes its limits itself: a `token_count` event in `<codex home>/sessions/YYYY/MM/DD/*.jsonl` carries `rate_limits: {primary, secondary}`, each `{used_percent, window_minutes, resets_at}`. Which of the two is the 5-hour one depends on the plan, so `window_minutes` says it (300, or 10080). `readCodex` lists the last 7 day folders, takes the 3 files written last and reads the final 128 KB of each; the newest reading wins. `at` is the event's own time, so an idle Codex shows an old figure with its age.
-- **Claude** is asked: `GET https://api.anthropic.com/api/oauth/usage`, the endpoint Claude Code's own `/usage` reads, with the access token Claude Code keeps in `<claude home>/.credentials.json`. The reply's `five_hour` and `seven_day` are `{utilization, resets_at}` or null. The token goes to that host only, and is never logged or stored. aimeros never renews it: a token past its `expiresAt` is not sent, and Claude Code renews it the next time it runs. No file (on macOS Claude Code uses the Keychain), an expired token or a refusal all mean no new reading. The other source, the `rate_limits` field Claude Code gives a status line command, was left aside: it needs a hook in the user's own status line script, and says nothing while no session is drawing.
+- **Claude** is asked: `GET https://api.anthropic.com/api/oauth/usage`, the endpoint Claude Code's own `/usage` reads, with the access token Claude Code keeps in `<claude home>/.credentials.json`. The reply's `five_hour` and `seven_day` are `{utilization, resets_at}` or null. The token goes to that host only, and is never logged or stored. AimerOS never renews it: a token past its `expiresAt` is not sent, and Claude Code renews it the next time it runs. No file (on macOS Claude Code uses the Keychain), an expired token or a refusal all mean no new reading. The other source, the `rate_limits` field Claude Code gives a status line command, was left aside: it needs a hook in the user's own status line script, and says nothing while no session is drawing.
 - **Homes.** `AIMEROS_CODEX_HOME`, else `CODEX_HOME`, else `~/.codex`; `AIMEROS_CLAUDE_HOME`, else `CLAUDE_CONFIG_DIR`, else `~/.claude`. Under `AIMEROS_TEST` only the `AIMEROS_*` ones count, so a test never reads the user's own, and `POST /api/test/usage {usage}` sets the figures.
 - **Polling.** Every 60 s: Codex's files each time, Claude every 5 minutes. `GET /api/usage` returns `{usage}` after the same poll; `?fresh=1` (the menu opening) asks Claude again when the last ask is a minute old or more. A failed ask keeps the last reading. A window whose `resets` has passed is dropped, on the server and in the page, and an agent with no window left is null. A change is broadcast as `{type: "usage", usage}`.
 - **The push** at 90% is in docs/notifications.md, "Automatic pushes". `crossed(usage, sent, {now})` is the rule, pure: `sent` maps `claude.five` to the time that window ends.

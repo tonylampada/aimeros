@@ -96,7 +96,7 @@ function openSink() {
     document.body.append(el);
   }
   transport.style.display = 'flex';
-  if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: 'aimeros' });
+  if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: 'AimerOS' });
   state('playing');
   if (sink === undefined) sink = ctx.createMediaStreamDestination?.() ?? null;
   if (!sink) return;

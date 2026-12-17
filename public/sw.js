@@ -8,7 +8,7 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data.text() }; }
   // One notification per conversation: a new push for it replaces the old one.
   const tag = d.tag || d.terminal || d.space || undefined;
-  e.waitUntil(self.registration.showNotification(d.title || 'aimeros', {
+  e.waitUntil(self.registration.showNotification(d.title || 'AimerOS', {
     body: d.body || '',
     ...(tag ? { tag, renotify: true } : {}),
     icon: '/icon-192.png',

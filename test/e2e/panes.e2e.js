@@ -207,7 +207,7 @@ test('a rename by double-click reaches the state', async () => {
   await page.keyboard.type('The plan ✅');
   await page.keyboard.press('Enter');
   await until(async () => (await panes()).panes.find((p) => p.id === ids.plan).title === 'The plan ✅', 'the new title in the state');
-  await page.locator('.toast', { hasText: 'Saved in aimeros' }).waitFor({ timeout: 2000 });
+  await page.locator('.toast', { hasText: 'Saved in AimerOS' }).waitFor({ timeout: 2000 });
   await page.waitForFunction((sel) => document.querySelector(sel).textContent === 'The plan ✅', `${tab(ids.plan)} .tt`);
 });
 
@@ -224,7 +224,7 @@ test('a reorder by drag reaches the state, and moves no pane node', async () => 
   const want = [before[1], before[2], before[0], ...before.slice(3)];
   await until(async () => (await panes()).panes.map((p) => p.id).join() === want.join(), 'the new order in the state');
   await page.waitForFunction((order) => [...document.querySelectorAll('#panestrip .ptab')].map((e) => e.dataset.pane).join() === order, want.join());
-  await page.locator('.toast', { hasText: 'Saved in aimeros' }).waitFor({ timeout: 2000 });
+  await page.locator('.toast', { hasText: 'Saved in AimerOS' }).waitFor({ timeout: 2000 });
   // the html pane was never rebuilt or moved: its page still holds the count
   await page.waitForTimeout(200); // the click that ends a drag is swallowed for 150 ms
   await page.click(tab(ids.count));

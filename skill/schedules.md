@@ -1,6 +1,6 @@
 ## Schedules: work that runs on its own
 
-A schedule is a file in the space's folder. aimeros checks every 30 seconds and runs what is due as a new tab in that space, with a clock on it. Create one by writing the file; nothing else registers it.
+A schedule is a file in the space's folder. AimerOS checks every 30 seconds and runs what is due as a new tab in that space, with a clock on it. Create one by writing the file; nothing else registers it.
 
 ```
 <space folder>/.aimeros/schedules/<name>.sh   a script, run with `bash <file>` in the space folder
@@ -56,4 +56,4 @@ aimeros pane open schedules            # the space's Schedules pane: a card per 
 
 The user sees them in the sidebar's Schedules sheet (every space) and in the space's Schedules pane (the pane adder's first entry, or `aimeros pane open schedules`). Both show each schedule's script or prompt and an Edit button that opens the file as a pane. The pane's New schedule form writes the same file you would.
 
-A name in two spaces' folders needs `--space`. Editing the file is always fine: the file is the only source of truth, and aimeros re-reads it when it changes.
+A name in two spaces' folders needs `--space`. Editing the file is always fine: the file is the only source of truth, and AimerOS re-reads it when it changes.

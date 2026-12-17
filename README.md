@@ -1,14 +1,14 @@
-# aimeros
+# AimerOS
 
-![aimeros: Atalanta at full draw](docs/brand/full-draw/cover.png)
+![AimerOS: Atalanta at full draw](docs/brand/full-draw/cover.png)
 
 Say "Aimer-OS". A simple harness for working with AI agents, opinionated about one thing: **one space, one aim.**
 
-aimeros is a window onto [herdr](https://herdr.dev): its spaces, terminals, and the agents running in them. Each herdr space is one aim, the problem you're focused on. The conversation runs on one side, and the panes you watch sit on the other: a status page, a plan, any file or link. Agents can open, switch and close those panes alongside you.
+AimerOS is a window onto [herdr](https://herdr.dev): its spaces, terminals, and the agents running in them. Each herdr space is one aim, the problem you're focused on. The conversation runs on one side, and the panes you watch sit on the other: a status page, a plan, any file or link. Agents can open, switch and close those panes alongside you.
 
-The rest of your process lives in your repos, like how leads, workers or a chief of staff behave. aimeros doesn't care which.
+The rest of your process lives in your repos, like how leads, workers or a chief of staff behave. AimerOS doesn't care which.
 
-![A space in aimeros: spaces on the left, an agent's conversation in the middle, the plan it is working from as a pane on the right](docs/screenshots/desktop.png)
+![A space in AimerOS: spaces on the left, an agent's conversation in the middle, the plan it is working from as a pane on the right](docs/screenshots/desktop.png)
 
 <table><tr>
 <td width="62%"><img src="docs/screenshots/schedules.png" alt="The Schedules pane: scripts and prompts that run on their own in this space"></td>
@@ -22,9 +22,9 @@ Open a space at `/` to pick a theme and switch between chat and the live termina
 
 ## Run it
 
-aimeros does not run terminals itself: it is a window onto **herdr**. You need:
+AimerOS does not run terminals itself: it is a window onto **herdr**. You need:
 
-- **[herdr-core](https://github.com/herdrdev/herdr-core)** (`hc`) on the same machine. It runs the terminals and keeps the spaces and tabs aimeros shows. Without it aimeros has nothing to show. Install it with:
+- **[herdr-core](https://github.com/herdrdev/herdr-core)** (`hc`) on the same machine. It runs the terminals and keeps the spaces and tabs AimerOS shows. Without it AimerOS has nothing to show. Install it with:
 
   ```sh
   curl -fsSL https://releases.herdr.dev/core/install.sh | sh
@@ -62,10 +62,10 @@ Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone 
 
 ## Browser extension
 
-`extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then set the aimeros address on its options page. It adds:
+`extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then set the AimerOS address on its options page. It adds:
 
-- **Send to aimeros** (right-click, or `Alt+Shift+S`): the selection, the page and, on Slack, the message's author and link go to a live agent conversation or start a new Claude or Codex one in a space, with your prompt on top.
-- **Read aloud** (`Alt+R`, or right-click): the selection in the aimeros voice. Press it again, or `Esc`, to stop. Works inside frames, the browser pane included.
-- **Unlock** for the browser pane: a site that refuses to be framed gets an "Unlock" button there; the extension then drops that domain's framing headers in aimeros's frames only.
+- **Send to AimerOS** (right-click, or `Alt+Shift+S`): the selection, the page and, on Slack, the message's author and link go to a live agent conversation or start a new Claude or Codex one in a space, with your prompt on top.
+- **Read aloud** (`Alt+R`, or right-click): the selection in the AimerOS voice. Press it again, or `Esc`, to stop. Works inside frames, the browser pane included.
+- **Unlock** for the browser pane: a site that refuses to be framed gets an "Unlock" button there; the extension then drops that domain's framing headers in AimerOS's frames only.
 
 [extension/README.md](extension/README.md) has the details and the limits.

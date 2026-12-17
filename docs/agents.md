@@ -1,4 +1,4 @@
-# aimeros for agents
+# AimerOS for agents
 
 The user sees your terminal in a space with conversations and panes. Run `aimeros space show` to see the folder, tabs, child terminals and panes. A child started with `hc run` inherits its parent's space. Use `--space <id or name>` or `AIMEROS_SPACE` to override `HC_TERMINAL_ID`. Names work with or without the leading emoji.
 
@@ -18,7 +18,7 @@ Read [schedules.md](../skill/schedules.md). A schedule is `.aimeros/schedules/<n
 
 Use `aimeros say "The export finished in 24 seconds."` for a result, blocker or decision. The user can pin this highlighted message. It goes to your terminal unless you pass `--to <terminal>`.
 
-Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's phone while they are away. aimeros already pushes on its own for a blocked conversation, a long turn ending and a failed schedule: do not duplicate those. Never for a reply to what they just asked. A tap opens your conversation. Read [notify.md](../skill/notify.md).
+Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's phone while they are away. AimerOS already pushes on its own for a blocked conversation, a long turn ending and a failed schedule: do not duplicate those. Never for a reply to what they just asked. A tap opens your conversation. Read [notify.md](../skill/notify.md).
 
 ## Running the CLI
 

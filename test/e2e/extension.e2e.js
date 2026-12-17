@@ -147,7 +147,7 @@ test('Slack: the aimeros button joins the hover toolbar once, and sends the whol
   await new Promise((r) => setTimeout(r, 300)); // more mutations: still one
   assert.equal(await page.locator('#m2 [data-aimeros]').count(), 1);
   // Slack's own classes and place: before "more actions", the same size as its neighbours.
-  assert.deepEqual(await btn.evaluate((b) => [b.getAttribute('aria-label'), b.title, b.nextElementSibling.dataset.qa, b.classList.contains('c-message_actions__button')]), ['Send to aimeros', 'Send to aimeros', 'more_message_actions', true]);
+  assert.deepEqual(await btn.evaluate((b) => [b.getAttribute('aria-label'), b.title, b.nextElementSibling.dataset.qa, b.classList.contains('c-message_actions__button')]), ['Send to AimerOS', 'Send to AimerOS', 'more_message_actions', true]);
   const [mine, theirs] = await page.evaluate(() => [document.querySelector('[data-aimeros]'), document.querySelector('[data-qa="start_thread"]')].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
   assert.deepEqual(mine, theirs);
   assert.equal(await btn.evaluate((b) => getComputedStyle(b.querySelector('svg')).color), 'rgb(243, 191, 96)'); // aimeros gold
@@ -427,7 +427,7 @@ test('options: the theme row shows the theme in use', { skip }, async () => {
   await page.setViewportSize({ width: 680, height: 760 });
   await page.goto(`chrome-extension://${extId}/options.html`);
   await until(async () => /Connected/.test(await page.textContent('#status')));
-  await until(async () => /Aimeros, from aimeros/.test(await page.textContent('#themeName')));
+  await until(async () => /AimerOS, from AimerOS/.test(await page.textContent('#themeName')));
   assert.equal(await page.locator('#swatch i').count(), 5);
   assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+$/);
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'options.png') });

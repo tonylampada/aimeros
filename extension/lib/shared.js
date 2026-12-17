@@ -170,7 +170,7 @@
   // aimeros's colours live in public/next/themes.js (served at /assets/themes.js), an ES module the extension cannot
   // import from another origin. Its entries are one per line, "key: { name: '…', bg: '#…', … light: 1 …", so the
   // colours are read out of the text. AIMEROS is the default dark theme, for before the first connection.
-  const AIMEROS = { name: 'Aimeros', bg: '#111216', bg2: '#0c0d10', s1: '#1a1b21', s2: '#23252d', s3: '#2c2f39', fg: '#ececf1', fg2: '#a6a9b6', fg3: '#6e717d', acc: '#8b9bff', ink: '#0d0f1a', ok: '#4ade80', warn: '#fbbf24', bad: '#f87171' };
+  const AIMEROS = { name: 'AimerOS', bg: '#111216', bg2: '#0c0d10', s1: '#1a1b21', s2: '#23252d', s3: '#2c2f39', fg: '#ececf1', fg2: '#a6a9b6', fg3: '#6e717d', acc: '#8b9bff', ink: '#0d0f1a', ok: '#4ade80', warn: '#fbbf24', bad: '#f87171' };
   const THEME_KEYS = Object.keys(AIMEROS).filter((k) => k !== 'name');
   function parseThemes(src) {
     const out = {};
@@ -200,7 +200,7 @@
   // What the extension keeps (chrome.storage.local "themeCache"): the table, the global key, each space's own key.
   // The table comes from the server when it answers; without it, the last one kept; without that, just the default.
   async function fetchThemes(base, fetchFn, cache) {
-    const get = async (path, how) => { const r = await fetchFn(base + path); if (!r.ok) throw new Error(`aimeros answered ${r.status}`); return r[how](); };
+    const get = async (path, how) => { const r = await fetchFn(base + path); if (!r.ok) throw new Error(`AimerOS answered ${r.status}`); return r[how](); };
     const [state, src] = await Promise.all([get('/api/state', 'json'), get('/assets/themes.js', 'text').catch(() => '')]);
     const parsed = parseThemes(src);
     const themes = Object.keys(parsed).length ? parsed : (cache && cache.themes) || { aimeros: AIMEROS };

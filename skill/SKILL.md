@@ -1,9 +1,9 @@
 ---
 name: aimeros
-description: Use inside aimeros to set up voice, fix dictation or spoken replies, change global or space settings, show a file or page beside chat, highlight a message for the user, or create and manage scheduled tasks (scripts or prompts that run on their own).
+description: Use inside AimerOS to set up voice, fix dictation or spoken replies, change global or space settings, show a file or page beside chat, highlight a message for the user, or create and manage scheduled tasks (scripts or prompts that run on their own).
 ---
 
-# aimeros
+# AimerOS
 
 The user watches your terminal in a space with conversations and shared panes. Run `aimeros space show` for context. Commands target your terminal's space by default. Pass `--space <name or id>` for another.
 
