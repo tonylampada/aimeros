@@ -1,6 +1,6 @@
 # AimerOS
 
-[![Watch the AimerOS video](https://img.youtube.com/vi/VNxDZdgJl5Y/maxresdefault.jpg)](https://youtu.be/VNxDZdgJl5Y)
+[![Watch the AimerOS video](docs/brand/full-draw/video-thumb.jpg)](https://youtu.be/VNxDZdgJl5Y)
 
 Say "Aimer-OS". A simple harness for working with AI agents, opinionated about one thing: **one space, one aim.**
 
