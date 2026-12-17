@@ -180,7 +180,10 @@ test('one PCM stream per reply, queued through playback, Stop disconnects the en
   const text = 'Primeira frase. Outra frase bem comprida! '.repeat(8).trim();
   await page.evaluate(async ({ url, conv }) => {
     await fetch('/api/settings', { method: 'PATCH', body: JSON.stringify({ voice: { tts: { url } } }) });
+    // The server's own chat for this shell, an empty one, comes first: later it would replace the one put in below.
+    const loaded = new Promise(ok => AM.on('live', m => { if (m.type === 'chat' && m.t === conv) ok(); }));
     AM.select({ conv, mode: 'chat' });
+    await loaded;
     window.started = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {

@@ -1,5 +1,6 @@
 // aimeros: a web window onto herdr-core terminals.
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -8,6 +9,7 @@ const pty = require('node-pty');
 const { Hc } = require('./lib/hc');
 const models = require('./lib/models');
 const { resolve, agentKind, Transcript, chatMeta, claudeSettings } = require('./lib/transcript');
+const { opening } = require('./lib/chat-open');
 
 const PORT = +process.env.AIMEROS_PORT || 7330;
 const HOST = process.env.AIMEROS_HOST || '127.0.0.1';
@@ -97,10 +99,18 @@ routes.ctx.runner.on('change', stateSoon);
 
 const transcripts = new Map(); // path -> Transcript
 const switching = new Set();
+// This run of the server. A transcript's revs count from zero in every run, so a page that kept a chat says
+// which run its rev is from (the `boot` of the chat message it got), and one from another run gets the whole chat.
+const BOOT = crypto.randomBytes(6).toString('hex');
+// Tests only (AIMEROS_TEST): a scratch shell has no transcript, so <state>/test-transcripts.json gives one,
+// as {<address>: {path, kind}}.
+function fakeMap(addr) {
+  try { const m = JSON.parse(fs.readFileSync(path.join(STATE, 'test-transcripts.json'), 'utf8'))[addr]; return m && { ...m, how: 'test', exact: true }; } catch { return null; }
+}
 function chatFor(addr) {
   const t = terminals.find((x) => x.address === addr || x.name === addr);
   if (!t) return { error: 'no such terminal' };
-  const map = resolve(t);
+  const map = (fakeStatus && fakeMap(t.address)) || resolve(t);
   let tr = null;
   if (map.path) {
     tr = transcripts.get(map.path);
@@ -111,7 +121,9 @@ function chatFor(addr) {
   return { map, tr, meta };
 }
 // Push new transcript items to sockets watching a terminal's chat: every 700 ms, and at once to a socket that
-// just started watching (so opening a conversation does not wait for the next tick).
+// just started watching (so opening a conversation does not wait for the next tick). The first message to a
+// socket is `chat`: the whole chat, or, when its watch named the copy the page holds (`held`), only what changed
+// since, marked by `since` (lib/chat-open.js).
 function pushChat(addr, targets) {
     const { map, tr, meta } = chatFor(addr);
     if (!map) return;
@@ -120,9 +132,11 @@ function pushChat(addr, targets) {
       if (c.watch !== addr) continue;
       if (c.mapPath !== (map.path || null)) {
         c.mapPath = map.path || null;
-        c.rev = tr ? tr.rev : 0;
+        const first = opening(tr, c.mapPath, BOOT, c.held);
+        c.held = null;
+        c.rev = first.rev;
         c.metaJson = metaJson;
-        c.send(JSON.stringify({ type: 'chat', t: addr, map, meta, items: tr ? tr.items.slice(-400) : [], says: says.filter((s) => s.to === addr) }));
+        c.send(JSON.stringify({ type: 'chat', t: addr, boot: BOOT, map, meta, ...first, says: says.filter((s) => s.to === addr) }));
       } else if (tr && tr.rev > c.rev) {
         const items = tr.items.filter((i) => i.rev > c.rev);
         c.rev = tr.rev;
@@ -303,7 +317,11 @@ function liveSocket(ws) {
   ws.on('message', (m) => {
     try {
       const msg = JSON.parse(m);
-      if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) { markSeen(ws.watch); pushChat(ws.watch, [ws]); } }
+      if (msg.type === 'watch') {
+        ws.watch = msg.t || null; ws.mapPath = undefined;
+        ws.held = msg.boot ? { boot: msg.boot, path: msg.path || null, rev: msg.rev } : null;
+        if (ws.watch) { markSeen(ws.watch); pushChat(ws.watch, [ws]); }
+      }
       else if (msg.type === 'presence') {
         presence.update(ws, msg);
         // A visible page with the conversation open has seen it, whichever mode it shows.

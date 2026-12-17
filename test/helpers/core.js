@@ -125,9 +125,12 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       // Usage limits (lib/usage.js): empty homes, so nothing of the user's is read. POST /api/test/usage sets the figures.
       AIMEROS_CODEX_HOME: path.join(c.dir, 'codex'), AIMEROS_CLAUDE_HOME: path.join(c.dir, 'claude'),
     };
-    server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
-    server.stdout.on('data', (d) => { log += d; });
-    server.stderr.on('data', (d) => { log += d; });
+    const start = () => {
+      server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
+      server.stdout.on('data', (d) => { log += d; });
+      server.stderr.on('data', (d) => { log += d; });
+    };
+    start();
 
     const reply = async (r) => {
       const text = await r.text();
@@ -141,16 +144,27 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
 
     // Up means: it answers, and it has seen the seeded doc and every seeded terminal.
     const tabs = spaces.reduce((n, s) => n + s.tabs.length, 0);
-    for (let i = 0; ; i++) {
-      if (server.exitCode != null) throw new Error(`aimeros exited ${server.exitCode}:\n${log}`);
-      try {
-        const s = await get('/api/state');
-        if (s.spaces.length === spaces.length && s.spaces.reduce((n, sp) => n + sp.convs.length, 0) === tabs) break;
-      } catch {}
-      if (i > 300) throw new Error(`aimeros did not come up:\n${log}`);
-      await sleep(50);
-    }
-    return { url, spaces, hc, api, get, env, stateDir, folder, stop, log: () => log };
+    const up = async () => {
+      for (let i = 0; ; i++) {
+        if (server.exitCode != null) throw new Error(`aimeros exited ${server.exitCode}:\n${log}`);
+        try {
+          const s = await get('/api/state');
+          if (s.spaces.length === spaces.length && s.spaces.reduce((n, sp) => n + sp.convs.length, 0) === tabs) break;
+        } catch {}
+        if (i > 300) throw new Error(`aimeros did not come up:\n${log}`);
+        await sleep(50);
+      }
+    };
+    await up();
+    // The same server again, as after a deploy: same port, same state folder, same core.
+    const restart = async () => {
+      const gone = new Promise((r) => server.once('exit', r));
+      server.kill();
+      await gone;
+      start();
+      await up();
+    };
+    return { url, spaces, hc, api, get, env, stateDir, folder, stop, restart, log: () => log };
   } catch (e) {
     await stop();
     throw e;

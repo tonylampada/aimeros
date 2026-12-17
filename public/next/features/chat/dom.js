@@ -53,7 +53,7 @@ export const BODY = `    <div id="pinbar" hidden></div>
     <section id="chat" class="mode">
       <div id="scroller">
         <div class="col">
-          <div id="msgs"></div>
+          <div id="msgs" class="msgs"></div>
           <div id="working" hidden><span class="pulse"><i></i><i></i><i></i></span><span class="wtxt">Working</span><span id="welapsed"></span></div>
         </div>
       </div>

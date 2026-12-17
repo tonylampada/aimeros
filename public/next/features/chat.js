@@ -18,7 +18,16 @@ export function mount(AM) {
   const fine = matchMedia('(pointer:fine)').matches;
   let cur = null; // {t, mode}, from AM.sel: the terminal address and "chat" or "term"
   let chat = blankChat(null);
-  function blankChat(t) { return { t, items: [], byId: new Map(), says: [], meta: null, map: null, local: [] }; }
+  // rev and boot: the transcript rev this copy holds and the server run that counted it. box: its .msgs element,
+  // #msgs while it is the one on screen. keyed: the blocks drawn in the box. at: where it was scrolled when it was
+  // left, null for the bottom.
+  function blankChat(t) { return { t, items: [], byId: new Map(), says: [], meta: null, map: null, local: [], rev: 0, boot: null, box: null, keyed: new Map(), at: null }; }
+  // The chats opened in this page, the newest last, in memory only. Each keeps its box in the page, hidden with
+  // its layout held (chat.css, .msgs.away), so coming back to one shows it at once, and the watch asks the server
+  // only for what changed since (see watch()).
+  const KEEP = 15;
+  const kept = new Map(); // terminal -> chat
+  let showing = null; // the terminal whose chat is on screen, null in terminal mode or with nothing selected
 
   // ---------- the DOM ----------
   // #lhead and #lbody are this feature's slots. The sprite, #menu and #sheet sit in #overlays for good:
@@ -27,6 +36,7 @@ export function mount(AM) {
   $('#lbody').innerHTML = BODY;
   $('#overlays').insertAdjacentHTML('beforeend', SPRITE + OVER);
   $('#empty .logo').outerHTML = AM.ui.logo().replace('class="logo"', 'class="logo big"');
+  chat.box = $('#msgs');
 
   followViewport({ vv: window.visualViewport, root: document.documentElement, body: document.body, win: window });
   initVoice(AM);
@@ -39,6 +49,7 @@ export function mount(AM) {
         if (item.role === 'assistant' && !chat.byId.has(item.id)) autoRead('a:' + item.id, item.text);
         upsert(item);
       }
+      holds();
       renderChat();
     } else if (m.type === 'meta' && cur && m.t === cur.t) { chat.meta = m.meta; renderMeta(); renderHeader(); }
     else if (m.type === 'say' && cur && m.say.to === cur.t) {
@@ -48,8 +59,19 @@ export function mount(AM) {
       renderChat(); renderPins();
     }
   });
-  // The server sends the whole chat again after every watch, and AM.send repeats the last one after a reconnect.
-  function watch() { AM.send({ type: 'watch', t: cur && cur.mode === 'chat' ? cur.t : null }); }
+  // A watch names the copy of the chat this page holds: its transcript, the rev it has and the server run that
+  // counted it. The server then answers with only what is newer (a `chat` message with `since`), and with the
+  // whole chat when the page holds none, or one of another transcript or another run of the server.
+  // AM.send keeps this very object to say again after a reconnect, so holds() keeps it at what the page has.
+  let watching = null;
+  function watch() {
+    watching = { type: 'watch', t: cur && cur.mode === 'chat' ? cur.t : null };
+    holds();
+    AM.send(watching);
+  }
+  function holds() {
+    if (watching && watching.t && watching.t === chat.t && chat.boot) Object.assign(watching, { path: chat.map && chat.map.path, rev: chat.rev, boot: chat.boot });
+  }
 
   // ---------- helpers ----------
   const home = (p) => (p || '').replace(/^\/home\/[^/]+/, '~');
@@ -110,6 +132,7 @@ export function mount(AM) {
   function onSelect() {
     closeMenu(); $('#sheet').hidden = true;
     const s = AM.sel, was = cur && cur.t;
+    if (showing) { const sc = $('#scroller'); chat.at = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80 ? null : sc.scrollTop; }
     if (s.conv !== was || s.mode !== cur?.mode || cur?.space !== s.space) {
       mic.reset(); terminalMic.reset(); composer.reset(); speech.stop();
     }
@@ -144,26 +167,60 @@ export function mount(AM) {
   function showMode(mode) {
     for (const id of ['chat', 'term', 'empty']) $('#' + id).classList.toggle('on', id === (mode || 'empty'));
     if (mode === 'term') openTerm(cur.t); else closeTerm();
-    if (mode === 'chat') openChat(cur.t);
+    if (mode === 'chat') openChat(cur.t); else showing = null;
     renderPins();
     watch();
   }
 
   // ---------- chat ----------
   function openChat(t) {
-    if (chat.t !== t) { chat = blankChat(t); $('#msgs').innerHTML = ''; keyed.clear(); renderPins(); renderMeta(); renderWorking(); }
+    if (chat.t !== t) {
+      // The chat that leaves keeps its box. A block that was appended must not fade in again, and a shell's sent
+      // bubbles, which no transcript will settle, go as they always did.
+      const old = chat;
+      for (const k of old.keyed.values()) k.el.classList.remove('fadein');
+      old.local = old.local.filter((l) => l.state !== 'sent');
+      chat = kept.get(t) || blankChat(t);
+      kept.delete(t); kept.set(t, chat);
+      for (const [key, c] of kept) { if (kept.size <= KEEP) break; kept.delete(key); c.box.remove(); }
+      old.box.removeAttribute('id'); old.box.classList.add('away');
+      if (!kept.has(old.t)) old.box.remove(); // the empty one the page starts with
+      if (!chat.box) { chat.box = document.createElement('div'); chat.box.className = 'msgs'; $('#working').before(chat.box); }
+      chat.box.classList.remove('away'); chat.box.id = 'msgs';
+      // Drawn again all the same: what is open, read aloud or titled may have changed while it was away.
+      renderChat(true, true); renderPins(); renderMeta(); renderHeader();
+    }
+    // Back on screen: at the bottom, or where it was left.
+    if (showing !== t) {
+      showing = t;
+      if (chat.at == null) stickBottom(true); else { $('#scroller').scrollTop = chat.at; $('#newpill').hidden = true; }
+    }
     const k = findT(t);
     $('#input').placeholder = k && k.agent === 'codex' ? 'Message Codex…' : k && k.agent === 'claude-code' ? 'Message Claude…' : 'Send to terminal…';
     $('#input').value = drafts.get(t) || ''; autosize(); renderAtts();
   }
   function loadChat(m) {
-    const local = chat.t === m.t ? chat.local : [];
-    chat = { ...blankChat(m.t), says: m.says || [], meta: m.meta, map: m.map, local };
-    m.items.forEach(upsert);
-    renderChat(true); renderPins(); renderMeta(); renderHeader();
-    stickBottom(true);
+    if (chat.t !== m.t) return; // in chat mode the chat on screen is the selected one's
+    if (m.since != null) {
+      // Only what changed since the copy held here: nothing is read aloud, as when a whole chat loads. If the
+      // copy here is not the one the server answered for, it is dropped and asked for whole.
+      if (chat.boot !== m.boot || chat.rev < m.since) { chat.boot = null; return watch(); }
+      Object.assign(chat, { says: m.says || [], meta: m.meta, map: m.map });
+      m.items.forEach(upsert);
+      chat.rev = Math.max(chat.rev, m.rev);
+      renderChat();
+    } else {
+      chat = { ...blankChat(m.t), says: m.says || [], meta: m.meta, map: m.map, local: chat.local, box: chat.box, keyed: chat.keyed, rev: m.rev || 0, boot: m.boot || null };
+      kept.set(m.t, chat);
+      m.items.forEach(upsert);
+      renderChat(true);
+    }
+    renderPins(); renderMeta(); renderHeader();
+    if (m.since == null) stickBottom(true);
+    holds();
   }
   function upsert(i) {
+    if (i.rev > chat.rev) chat.rev = i.rev;
     if (chat.byId.has(i.id)) Object.assign(chat.byId.get(i.id), i);
     else {
       chat.byId.set(i.id, i); chat.items.push(i);
@@ -259,9 +316,11 @@ export function mount(AM) {
     return `<div class="said"><div class="sl">${speakButton('s:' + s.id)}Said <time>${hhmm(s.ts)}</time><button data-pin="${esc(s.id)}">${icon('pin')}${s.pinned ? 'Unpin' : 'Pin'}</button></div><div class="a">${md(s.text)}</div></div>`;
   }
 
-  const keyed = new Map(); // key -> {html, el}
-  function renderChat(initial) {
-    const box = $('#msgs');
+  // chat.keyed: key -> {html, el}, the blocks drawn for this chat. They stay with it while another chat shows.
+  // initial: nothing fades in. stay: the caller places the scroll.
+  function renderChat(initial, stay) {
+    const keyed = chat.keyed;
+    const box = chat.box;
     const sc = $('#scroller');
     const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
     const bs = blocks();
@@ -287,10 +346,12 @@ export function mount(AM) {
     for (const [key, k] of keyed) if (!seen.has(key)) { k.el.remove(); keyed.delete(key); }
     speech.paint();
     renderWorking();
+    if (stay) return;
     if (initial || atBottom) stickBottom(initial);
     else if (appended) $('#newpill').hidden = false;
   }
-  function stickBottom(now) { const sc = $('#scroller'); if (now) sc.scrollTop = sc.scrollHeight; requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; }); $('#newpill').hidden = true; }
+  // The frame after belongs to the chat that asked: another one may be on screen by then, placed where it was left.
+  function stickBottom(now) { const sc = $('#scroller'), who = chat.t; if (now) sc.scrollTop = sc.scrollHeight; requestAnimationFrame(() => { if (chat.t === who) sc.scrollTop = sc.scrollHeight; }); $('#newpill').hidden = true; }
   $('#scroller').addEventListener('scroll', () => { const sc = $('#scroller'); if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80) $('#newpill').hidden = true; }, { passive: true });
   $('#newpill').onclick = () => { const sc = $('#scroller'); sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); $('#newpill').hidden = true; };
 
@@ -317,9 +378,9 @@ export function mount(AM) {
     d.open ? openSet.add(k) : openSet.delete(k);
     if (d.closest('#msgs')) renderChat();
   }, true);
-  $('#msgs').addEventListener('click', async (e) => {
+  $('#scroller').addEventListener('click', async (e) => {
     const b = e.target.closest('button, .bubble.clamp');
-    if (!b) return;
+    if (!b || !b.closest('#msgs')) return;
     if (b.dataset.copy) {
       const i = chat.byId.get(b.dataset.id);
       const el = $(`#msgs .a[data-id="${CSS.escape(b.dataset.id)}"]`);

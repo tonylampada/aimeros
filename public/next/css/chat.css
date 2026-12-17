@@ -43,8 +43,13 @@
 /* ---------- chat ---------- */
 #scroller { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 #scroller > .col { max-width: 760px; margin: 0 auto; padding: 12px max(18px, env(safe-area-inset-right)) 20px max(18px, env(safe-area-inset-left)); }
-#msgs > * { margin-top: 14px; }
-#msgs > :first-child { margin-top: 4px; }
+/* One .msgs per chat this page has opened (features/chat.js, "kept"). The one on screen is #msgs. The others stay
+   in the page with their layout held, so coming back to one lays nothing out again; a browser that cannot hold it
+   takes them out. The rules name the class, not the id, so a chat's styles do not change as it comes and goes. */
+#lbody :where(.msgs) > * { margin-top: 14px; }
+#lbody :where(.msgs) > :first-child { margin-top: 4px; }
+#lbody .msgs.away { display: none; }
+@supports (content-visibility: hidden) { #lbody .msgs.away { display: block; content-visibility: hidden; } }
 #lbody .fadein { animation: chat-fadein .25s var(--ease); }
 @keyframes chat-fadein { from { opacity: 0; transform: translateY(4px); } }
 
@@ -422,8 +427,8 @@ body.show-thinking #lbody .th, body.show-thinking #lbody .meta { display: block;
 #dock .sheet-shell { flex: 1 1 auto; }
 #dock .sheet-btn { padding: 0; }
 #dock .sheet-btn[hidden], #dock .dict-mirror[hidden] { display: none; }
-#pinbar .pact button[data-speak], #msgs :is(.sl,.afoot) button[data-speak] { margin: 0; width: 44px; height: 44px; font-size: 21px; justify-content: center; background: var(--surface-2); }
-#msgs button[data-speak][aria-pressed=true] { color: var(--acc); }
+#pinbar .pact button[data-speak], #lbody :where(.msgs) :is(.sl,.afoot) button[data-speak] { margin: 0; width: 44px; height: 44px; font-size: 21px; justify-content: center; background: var(--surface-2); }
+#lbody :where(.msgs) button[data-speak][aria-pressed=true] { color: var(--acc); }
 @media (max-width: 899px) {
   #chat { --fs: 20px; --lh: 28px; }
   body[data-kb="1"] #app { position: fixed; inset: var(--vvt) 0 auto; }
