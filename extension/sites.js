@@ -180,9 +180,10 @@
         cur = pre;
         const bubble = pre.closest('.message-in, .message-out') || pre;
         const r = bubble.getBoundingClientRect();
+        // WhatsApp's own react (and forward) button sits just beside the bubble, ~6-36px out: ours goes past it.
         const right = r.left + r.width / 2 > (root.innerWidth || 0) / 2; // an outgoing bubble sits right: the button goes left of it
         b.style.top = `${Math.max(4, r.top + 2)}px`;
-        b.style.left = `${right ? r.left - 36 : r.right + 6}px`;
+        b.style.left = `${right ? r.left - 76 : r.right + 46}px`;
         b.style.display = 'block';
       }, true);
     },
