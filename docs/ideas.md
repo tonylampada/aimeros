@@ -20,4 +20,4 @@ Prioridade sugerida: regras de notificação, compartilhar no iOS e caixa de pen
 
 ## Pendente
 
-- [ ] Rever o PR 3 (Codex no mac) agora que o PR #1 trouxe a árvore de processos sem `/proc`.
+- [x] Rever o PR 3: bug reproduzido no mac, corrigido em 437b416 (PR 3 e PR 2 fechados).
