@@ -110,14 +110,13 @@ function chatFor(addr) {
   const meta = tr ? chatMeta(tr.meta, map.kind, (t.foreground && t.foreground.argv) || [], claudeSettings()) : null;
   return { map, tr, meta };
 }
-// Push new transcript items to sockets watching a terminal's chat.
-setInterval(() => {
-  const watched = new Set([...clients].map((c) => c.watch).filter(Boolean));
-  for (const addr of watched) {
+// Push new transcript items to sockets watching a terminal's chat: every 700 ms, and at once to a socket that
+// just started watching (so opening a conversation does not wait for the next tick).
+function pushChat(addr, targets) {
     const { map, tr, meta } = chatFor(addr);
-    if (!map) continue;
+    if (!map) return;
     const metaJson = JSON.stringify(meta);
-    for (const c of clients) {
+    for (const c of targets) {
       if (c.watch !== addr) continue;
       if (c.mapPath !== (map.path || null)) {
         c.mapPath = map.path || null;
@@ -131,7 +130,9 @@ setInterval(() => {
       }
       if (c.metaJson !== metaJson) { c.metaJson = metaJson; c.send(JSON.stringify({ type: 'meta', t: addr, meta })); }
     }
-  }
+}
+setInterval(() => {
+  for (const addr of new Set([...clients].map((c) => c.watch).filter(Boolean))) pushChat(addr, clients);
 }, 700);
 
 // ---- http ----
@@ -285,7 +286,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ noServer: true });
+// Big messages (a whole chat is often 0.5 MB of JSON) go compressed: much faster over a remote link.
+const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 16384 } });
 server.on('upgrade', (req, sock, head) => {
   const url = new URL(req.url, 'http://x');
   // A websocket is not held back by CORS: a foreign site could otherwise attach to /pty and type.
@@ -301,7 +303,7 @@ function liveSocket(ws) {
   ws.on('message', (m) => {
     try {
       const msg = JSON.parse(m);
-      if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) markSeen(ws.watch); }
+      if (msg.type === 'watch') { ws.watch = msg.t || null; ws.mapPath = undefined; if (ws.watch) { markSeen(ws.watch); pushChat(ws.watch, [ws]); } }
       else if (msg.type === 'presence') {
         presence.update(ws, msg);
         // A visible page with the conversation open has seen it, whichever mode it shows.
