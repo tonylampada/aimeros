@@ -619,6 +619,8 @@ export function mount(AM) {
   function syncVoice() {
     const v = voiceFor(AM.space());
     mic.btn.hidden = $('#tmic').hidden = !v.stt.url;
+    $('#autoread').hidden = !v.tts.url;
+    paintAuto();
     if (!v.stt.url) { mic.reset(); terminalMic.reset(); }
     if (tts !== !!v.tts.url) {
       tts = !!v.tts.url;
@@ -626,6 +628,15 @@ export function mount(AM) {
       renderChat(); renderPins();
     }
   }
+  // Auto-read is this device's (localStorage.autoRead), and of the moment: it is switched here, beside the mic.
+  // The tap is the gesture that unlocks audio (speech.auto's setter primes it).
+  const paintAuto = () => $('#autoread').setAttribute('aria-pressed', String(speech.auto));
+  $('#autoread').onclick = () => {
+    speech.auto = !speech.auto;
+    paintAuto();
+    toast(speech.auto ? '🔊 Reading new replies aloud' : 'Auto-read off');
+  };
+  window.addEventListener('storage', e => { if (e.key === 'autoRead') paintAuto(); });
   AM.on('voice', syncVoice);
   AM.on('state', syncVoice);
   function speakButton(key) {

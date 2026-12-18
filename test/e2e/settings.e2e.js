@@ -73,9 +73,10 @@ test('the space scope shows only what a space can override: theme, voice, langua
   const id = t.spaces[0].id;
   await page.click(`.sprow[data-space="${id}"]`);
   await page.click('#menu-btn'); await page.click('#settings-btn');
-  // All spaces: everything, the servers, engine knobs, auto-read and the devices included.
+  // All spaces: everything, the servers, engine knobs and the devices included. Auto-read is in the composer, not here.
   await page.click('#settings [data-section="voice"]');
-  for (const n of ['stt', 'language', 'tts', 'voice-pt', 'voice-en', 'cfg', 'steps', 'auto']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
+  for (const n of ['stt', 'language', 'tts', 'voice-pt', 'voice-en', 'cfg', 'steps']) assert.equal(await page.locator(`#voice [name=${n}]`).count(), 1, n);
+  assert.equal(await page.locator('#voice [name=auto]').count(), 0);
   await page.click('#settings [data-section="notify"]');
   await page.waitForSelector('#notify .st');
   assert.equal(await page.locator('#notify [name=gpush]').count(), 1, 'the global push switch');

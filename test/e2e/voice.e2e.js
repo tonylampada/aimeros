@@ -21,7 +21,10 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   await page.click('[data-section=voice]');
   await page.fill('#voice [name=stt]', 'http://localhost:8878');
   await page.fill('#voice [name=tts]', 'http://localhost:8883');
-  await page.check('#voice [name=auto]');
+  // Auto-read is the composer's, not a setting; its button is there only while read-aloud is configured.
+  assert.equal(await page.locator('#voice [name=auto]').count(), 0);
+  assert.doesNotMatch(await page.textContent('#voice'), /Auto-read/);
+  assert.equal(await page.locator('#autoread').isVisible(), false);
   await page.click('#voice [type=submit]');
   await page.waitForSelector('#mic');
   await page.click('[data-scope=space]');
@@ -30,6 +33,27 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   await page.waitForFunction(() => AM.space().voice?.tts?.voices?.en === 'nora');
   assert.deepEqual(await page.evaluate(() => AM.space().voice), { tts: { voices: { en: 'nora' } } });
   await page.click('#settings [data-dismiss]');
+  // One tap turns it on, says so, and keeps it on this device; the row still fits a phone.
+  const auto = page.locator('#autoread');
+  await auto.waitFor();
+  assert.equal(await auto.getAttribute('aria-label'), 'Auto-read new replies');
+  assert.equal(await auto.getAttribute('title'), 'Auto-read new replies');
+  assert.equal(await auto.getAttribute('aria-pressed'), 'false');
+  await auto.click();
+  assert.equal(await auto.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => localStorage.autoRead), '1');
+  await page.waitForSelector('.toast:has-text("Reading new replies aloud")');
+  await auto.click();
+  assert.equal(await auto.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(() => localStorage.autoRead), '0');
+  await auto.click();
+  await page.reload();
+  await page.waitForSelector('body[data-ready="1"]');
+  await page.evaluate(conv => AM.select({ conv, mode: 'chat' }), conv);
+  await page.waitForSelector('#autoread[aria-pressed=true]');
+  const boxes = await page.evaluate(() => ['#attach', '#autoread', '#mic', '#send'].map(s => document.querySelector(s).getBoundingClientRect().toJSON()));
+  for (let i = 1; i < boxes.length; i++) assert.ok(boxes[i].left >= boxes[i - 1].right, 'the composer controls do not overlap');
+  assert.ok(boxes.at(-1).right <= 390);
   await page.evaluate(t => {
     AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', text: 'Old', id: 'a' }] });
     const reply = { type: 'items', t, items: [{ role: 'assistant', text: '**New** reply', id: 'b' }] };
@@ -49,6 +73,7 @@ test('Voice inherits global settings, scopes replies and ignores history and rep
   await page.fill('#voice [name=stt]', '');
   await page.click('#voice [type=submit]');
   await page.waitForSelector('#mic', { state: 'hidden' });
+  await page.waitForSelector('#autoread', { state: 'hidden' });
   assert.equal(await page.locator('#msgs [data-speak]').count(), 0);
 });
 

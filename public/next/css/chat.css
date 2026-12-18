@@ -171,6 +171,12 @@ body.show-thinking #lbody .th, body.show-thinking #lbody .meta { display: block;
 #tip small { display: block; color: var(--fg-3); font-size: 12px; }
 
 #tmic.on { color: var(--acc); }
+/* auto-read: the last thing in the model's row, so it sits beside the mic. Muted and crossed out when off, accent when on. */
+#autoread { margin-left: auto; color: var(--fg-3); }
+#autoread[aria-pressed=true] { background: var(--acc-soft); color: var(--acc); box-shadow: inset 0 0 0 1.5px var(--acc-line); }
+#autoread[aria-pressed=true] .i-speaker-off, #autoread[aria-pressed=false] .i-speaker { display: none; }
+/* a phone's row has no room for it and the whole chip: the effort gives way (the model sheet still shows it) */
+@media (max-width: 429px) { .sheet-meta:has(#autoread:not([hidden])) #chip .eff { display: none; } }
 
 /* attachments */
 #atts { display: flex; gap: 8px; overflow-x: auto; padding: 8px 8px 2px; scrollbar-width: none; }

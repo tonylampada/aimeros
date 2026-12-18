@@ -10,6 +10,8 @@ export const SPRITE = `<svg id="chat-sprite" style="display:none" aria-hidden="t
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-11.2 6.5L4.5 19.5l1.4-3.9A7.5 7.5 0 1 1 20 11.5z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="i-speaker-off" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" class="f"/></symbol>
@@ -72,6 +74,7 @@ export const BODY = `    <div id="pinbar" hidden></div>
           <div class="sheet-meta">
             <span id="chip" hidden></span>
             <button id="ring" class="ib sm" aria-label="Context used" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" class="track"/><circle cx="12" cy="12" r="8" class="val" id="ringval" transform="rotate(-90 12 12)"/></svg></button>
+            <button id="autoread" type="button" class="sheet-btn ghost" aria-pressed="false" aria-label="Auto-read new replies" title="Auto-read new replies" hidden><svg class="sheet-ic i-speaker-off" aria-hidden="true"><use href="#i-speaker-off"/></svg><svg class="sheet-ic i-speaker" aria-hidden="true"><use href="#i-speaker"/></svg></button>
           </div>
           <button id="send" class="sheet-btn sheet-send solid" aria-label="Send"><svg class="sheet-ic"><use href="#i-up"/></svg></button>
           <div id="tip" hidden></div>

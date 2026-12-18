@@ -3,7 +3,7 @@ import { voiceFor, spaceQuery, speech, request } from './voice.js';
 import { row, group, source, note } from './settings-kit.js';
 
 // The leaves a space can override, as paths into the voice object (lib/voice.js, SPACE_KEYS). The servers and the
-// engine parameters are global, and auto-read is this device's: the space scope shows none of them.
+// engine parameters are global: the space scope shows none of them.
 const LEAVES = ['stt.language', 'tts.voices.pt', 'tts.voices.en'];
 // One voice per language: each select lists the engine's voices for it (`langs`; a voice with none is in both).
 const LANGS = [
@@ -39,7 +39,6 @@ export function mountVoiceSettings(AM, form, space) {
   form.innerHTML = `
     ${group(dictation, { title: 'Dictation', extra: '<i data-service="stt"></i>' })}
     ${group(reading, { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
-    ${space ? '' : group(row('Auto-read new replies', '<input type="checkbox" class="tog" name="auto">', { sub: note('On this device only.') }))}
     <div class="sacts">${space ? `<button type="button" class="btn" data-reset${Object.keys(own).length ? '' : ' disabled'}>Use global for all</button>` : ''}<span class="grow"></span><button type="button" class="btn" data-speak="test">Test</button><button type="submit" class="btn pri">Save</button></div>
     <small class="hint" hidden>Ask your agent: set up voice in AimerOS</small>`;
   const fields = form.elements;
@@ -52,8 +51,6 @@ export function mountVoiceSettings(AM, form, space) {
     fields.steps.value = tts.params.inference_timesteps ?? '';
     fields.cfg.required = tts.params.cfg_value != null;
     fields.steps.required = tts.params.inference_timesteps != null;
-    fields.auto.checked = speech.auto;
-    fields.auto.onchange = () => { speech.auto = fields.auto.checked; };
   }
   const label = v => (v.name || v.id || v) + (v.gender ? ' · ' + v.gender : '');
   const add = (picker, id, text) => {
