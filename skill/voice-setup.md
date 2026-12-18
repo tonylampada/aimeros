@@ -25,7 +25,7 @@ curl -fsS --max-time 5 "$tts/v1/voices"
 
 - **Dictation** uses faster-whisper to turn audio into text. Look for multipart POST `/transcribe` with `file` and optional `language`. For an OpenAI-compatible server, set `stt` to its full `/v1/audio/transcriptions` URL. The proxy sends model `whisper-1`. A missing OpenAPI document alone says little. Verify by transcribing audio in step 3.
 - **Read aloud** uses VoxCPM to turn text into speech. Check for a voice list and POST `/v1/audio/speech`. Set `tts` to the base before `/v1`. Pick a listed ID matching the user's language, using `langs` when available. Preserve an existing valid choice. If the engine has only a default voice, use `null`.
-- **Missing service** — check for a stopped matching user unit or container and start it if appropriate. If absent, follow [voice-install.md](voice-install.md) or `aimeros --skill voice-install` for just that engine. Repeat the probes until the endpoints respond. Use trusted services since they receive microphone audio or message text.
+- **Missing service** — check for a stopped matching user unit or container and start it if appropriate. If absent, install one: [voice-install.md](voice-install.md) (`aimeros --skill voice-install`) points to ready-made servers, [whisper_server](https://github.com/tonylampada/whisper_server) for dictation and [voxbench](https://github.com/tonylampada/voxbench) (VoxCPM2) for read aloud, which match the default ports above. Repeat the probes until the endpoints respond. Use trusted services since they receive microphone audio or message text.
 
 ## 2. Save the working endpoints
 
