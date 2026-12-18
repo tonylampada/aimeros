@@ -1,6 +1,6 @@
 # AimerOS for agents
 
-The user sees your terminal in a space with conversations and panes. Run `aimeros space show` to see the folder, tabs, child terminals and panes. A child started with `hc run` inherits its parent's space. Use `--space <id or name>` or `AIMEROS_SPACE` to override `HC_TERMINAL_ID`. Names work with or without the leading emoji.
+The user sees your terminal in a space with conversations and panes. Run `aimeros space show` to see the folder, tabs, child terminals and panes. A child started with `hc run` inherits its parent's space. While you are running, the user gets no sound, notice, unseen mark or push about that child's status: it reports to you, so pass on what matters with `aimeros say` or `aimeros notify`. Use `--space <id or name>` or `AIMEROS_SPACE` to override `HC_TERMINAL_ID`. Names work with or without the leading emoji.
 
 ## Set up voice for the user
 

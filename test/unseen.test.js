@@ -16,7 +16,8 @@ function rig({ data = null } = {}) {
   return {
     u, watching, saved,
     // One terminal changes status, then the whole list is observed, as the server does it.
-    status(address, st) { terms.set(address, { address, state: 'live', status: st ? { state: st } : null }); return u.observe([...terms.values()]); },
+    // `extra` stays with the terminal: {parent} makes it a child, {state: 'finished'} ends it.
+    status(address, st, extra) { terms.set(address, { ...terms.get(address), address, state: 'live', status: st ? { state: st } : null, ...extra }); return u.observe([...terms.values()]); },
     gone(address) { terms.delete(address); return u.observe([...terms.values()]); },
   };
 }
@@ -87,6 +88,37 @@ test('a terminal that is gone or finished takes its mark with it', () => {
   assert.deepEqual(r.u.marks(), {});
 });
 
+test('a worker is never marked while its parent is live; an orphan is marked again', () => {
+  const r = rig();
+  r.status('t1', 'idle');
+  r.status('t2', 'working', { parent: 't1' });
+  assert.equal(r.status('t2', 'blocked'), false);
+  assert.equal(r.status('t2', 'error'), false);
+  r.status('t2', 'working');
+  assert.equal(r.status('t2', 'done'), false);
+  assert.deepEqual(r.u.marks(), {});
+  // The parent ends: nobody else hears about t2 now.
+  r.status('t2', 'working');
+  r.status('t1', 'idle', { state: 'finished' });
+  assert.equal(r.status('t2', 'done'), true, 'a turn that began under the parent and ended without it');
+  assert.equal(r.u.of('t2'), 'done');
+  r.gone('t1');
+  r.status('t2', 'working');
+  assert.equal(r.status('t2', 'blocked'), true);
+  // A parent that was never in the list is no parent.
+  r.status('t3', 'working', { parent: 'tX' });
+  assert.equal(r.status('t3', 'error'), true);
+  assert.deepEqual(r.u.marks(), { t2: 'blocked', t3: 'error' });
+});
+
+test('a mark kept for a worker from before the rule is dropped', () => {
+  const r = rig({ data: { status: { t1: 'idle', t2: 'done' }, marks: { t1: 'done', t2: 'done' } } });
+  const live = (address, extra) => ({ address, state: 'live', status: { state: address === 't1' ? 'idle' : 'done' }, ...extra });
+  assert.equal(r.u.observe([live('t1'), live('t2', { parent: 't1' })]), true);
+  assert.deepEqual(r.u.marks(), { t1: 'done' });
+  assert.deepEqual(r.saved.at(-1).marks, { t1: 'done' });
+});
+
 test('marks and statuses are saved on change and survive a restart, a turn that ended meanwhile included', () => {
   const r = rig();
   r.status('t1', 'working'); r.status('t1', 'done');
@@ -117,7 +149,7 @@ test('open(): the marks live in one file', (t) => {
   assert.deepEqual(unseen.open(file).marks(), {}, 'a torn file reads as no marks');
 });
 
-test('the state carries the mark on a top-level conversation only', () => {
+test('the state carries the mark on every conversation but a worker', () => {
   const tab = (id, terminal) => ({ id, name: '', root: { id, type: 'row', children: [{ id: `p-${id}`, type: 'block', content: { terminal } }] } });
   const term = (address, extra = {}) => ({ address, name: null, title: '', state: 'live', status: null, parent: null, labels: {}, cwd: '/w', foreground: { name: 'bash', argv: ['bash'], cwd: '/w' }, ...extra });
   const doc = { spaces: [{ id: 'spA', name: 'Export', folder: '/w', tabs: [tab('tb1', 't1')] }] };
@@ -125,6 +157,9 @@ test('the state carries the mark on a top-level conversation only', () => {
   const s = build({ doc, terminals, state: empty(), unseen: { t1: 'done', t2: 'blocked', t3: 'error' } });
   const by = Object.fromEntries([...s.spaces[0].convs, ...s.loose].map((c) => [c.address, c.unseen]));
   assert.deepEqual(by, { t1: 'done', t2: null, t3: 'error' });
+  // The parent finished: its child is a conversation of its own again, wherever the tree draws it.
+  const orphaned = build({ doc, terminals: [term('t1', { labels: { 'herdr.space': 'spA' }, state: 'finished' }), terminals[1]], state: empty(), unseen: { t2: 'blocked' } });
+  assert.deepEqual(orphaned.spaces[0].convs.map((c) => [c.address, c.depth, c.worker, c.unseen]), [['t1', 0, false, null], ['t2', 1, false, 'blocked']]);
   assert.equal(build({ doc, terminals, state: empty() }).spaces[0].convs[0].unseen, null);
 });
 

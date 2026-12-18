@@ -178,4 +178,40 @@ test('phone: the notice sits under the header, clear of the composer, and a tap 
   await phone.context().close();
 });
 
+test('a worker is quiet while its parent is live: no sound, no notice, no mark; its say still chimes; an orphan is heard again', async () => {
+  await open0(page);
+  await page.waitForTimeout(4100); // the sounds' burst guard
+  await page.evaluate(() => { window.played.splice(0); AM.notices.clear(); });
+  // What an agent does with `hc run` from its own terminal: a lead in Review, and the worker it started.
+  const labels = { 'herdr.space': t.spaces[1].id };
+  const lead = (await t.hc.call('terminal.run', { argv: ['bash'], cwd: t.folder, no_parent: true, labels })).address;
+  const kid = (await t.hc.call('terminal.run', { argv: ['bash'], cwd: t.folder, parent: lead, outlive_parent: true, labels })).address;
+  const worker = (v) => page.waitForFunction(([a, w]) => AM.state.spaces.flatMap((s) => s.convs).find((c) => c.address === a)?.worker === w, [kid, v]);
+  await worker(true);
+  const news = await page.textContent(`${row(1)} .stl.new`); // what the tests above left unseen in Review
+  await turn(kid, 'blocked'); await has(kid, 'blocked');
+  await turn(kid, 'error'); await has(kid, 'error');
+  await turn(kid); await has(kid, 'done');
+  assert.deepEqual(await page.evaluate(() => window.played), [], 'no sound');
+  assert.equal(await page.locator('#notices .notice').count(), 0, 'no notice');
+  assert.equal(await unseen(kid), null, 'no mark in the state');
+  assert.equal(JSON.parse(require('node:fs').readFileSync(require('node:path').join(t.stateDir, 'unseen.json'), 'utf8')).marks[kid], undefined, 'nor in the file');
+  assert.equal(await page.textContent(`${row(1)} .stl.new`), news, 'nothing new on its space');
+  // The lead itself is a conversation like any other.
+  await turn(lead);
+  await marked(lead, 'done');
+  await page.locator(`#notices .notice[data-event="reply"][data-conv="${lead}"]`).waitFor();
+  // What the worker says on purpose still reaches the user.
+  await t.api('/api/say', { to: kid, text: 'look here' });
+  await page.locator(`#notices .notice[data-event="say"][data-conv="${kid}"]`).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.played.splice(0)), ['reply', 'say']);
+  // The lead is gone: nobody else hears about the worker now.
+  await t.hc.call('terminal.kill', { terminal: lead });
+  await worker(false);
+  await turn(kid, 'blocked');
+  await marked(kid, 'blocked');
+  await page.locator(`#notices .notice[data-event="blocked"][data-conv="${kid}"]`).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.played.splice(0)), ['blocked']);
+});
+
 test('no errors in the console', () => assert.deepEqual(t.errors, []));

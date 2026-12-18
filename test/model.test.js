@@ -77,11 +77,23 @@ test('a conversation carries agent, status, says and cwd; a space carries aimero
   assert.equal(s.theme, 'nord');
   assert.deepEqual(s.spaces[0].convs[0], {
     address: 't1', tab: 'tb1', parent: null, depth: 0, title: 'Claude Code', agent: 'claude-code',
-    state: 'live', status: 'blocked', status_ms: 7, says: 2, cwd: '/w/a', fg: 'claude', unseen: null,
+    state: 'live', status: 'blocked', status_ms: 7, says: 2, cwd: '/w/a', fg: 'claude', worker: false, unseen: null,
   });
   assert.equal(s.spaces[0].convs[1].agent, null);
   assert.deepEqual([s.spaces[0].theme, s.spaces[0].active, s.spaces[0].panes], ['dracula', 'p1', [{ id: 'p1' }]]);
   assert.deepEqual([s.spaces[1].theme, s.spaces[1].active, s.spaces[1].panes, s.spaces[1].tabs[0].terminal], [null, null, [], 't3']);
+});
+
+test('worker: a conversation whose parent is a live terminal, in a space or loose (lib/worker.js)', () => {
+  const { workers } = require('../lib/worker');
+  assert.deepEqual([...workers(terminals)].sort(), ['t4', 't5', 't6', 't8']);
+  const s = build({ doc, terminals, state: empty() });
+  const flags = Object.fromEntries([...s.spaces.flatMap((sp) => sp.convs), ...s.loose].map((c) => [c.address, c.worker]));
+  assert.deepEqual(flags, { t1: false, t4: true, t6: true, t2: false, t5: true, t3: false, t7: false, t8: true, t9: false });
+  // A parent that finished, or is not in the list, leaves an orphan: its own children are still workers.
+  const ts = [term('t1', { state: 'finished' }), term('t4', { parent: 't1' }), term('t6', { parent: 't4' }), term('t5', { parent: 'gone' })];
+  assert.deepEqual([...workers(ts)], ['t6']);
+  assert.deepEqual([...workers(null)], []);
 });
 
 test('a tab shows its first terminal block; a tab of mods has none', () => {

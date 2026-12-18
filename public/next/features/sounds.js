@@ -3,6 +3,8 @@
 // an `aimeros say` arrived (say), a schedule ran (run) or failed (fail). Settings are global with a per-space
 // override, like themes: GET /api/settings → sounds, and spaces[].sounds in the state. Tests swap AM.sounds.player.
 // Every sound that plays also shows a notice naming where it came from (features/notices.js), unless `toast` is off.
+// A worker (`convs[].worker`: an agent started it and is still there to hear from it) plays nothing for its
+// status; a `say` from it still does, the agent meant that one.
 import { audioContext, primeAudio } from './speech.js';
 
 export const SOUNDS = ['ding', 'ping', 'pop', 'chime', 'knock', 'soft'];
@@ -109,7 +111,7 @@ export function mount(AM) {
       for (const c of sp.convs) {
         const was = status.get(c.address);
         status.set(c.address, c.status);
-        if (first || was === c.status) continue;
+        if (first || was === c.status || c.worker) continue;
         if (c.status === 'blocked') sounds.play('blocked', sp.id, { conv: c.address });
         else if (c.status === 'error') { if (!watching(c.address)) sounds.play('error', sp.id, { conv: c.address }); }
         else if (was === 'working' && (c.status === 'done' || c.status === 'idle') && !watching(c.address)) sounds.play('reply', sp.id, { conv: c.address });

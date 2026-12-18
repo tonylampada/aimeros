@@ -1,6 +1,6 @@
 # Push notifications
 
-AimerOS pushes on its own when an agent waits for you, a long task finishes or a schedule fails, and only when no AimerOS window is in front of you; and when Claude or Codex passes 90% of a usage limit. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
+AimerOS pushes on its own when an agent you talk to waits for you, its long task finishes or a schedule fails, and only when no AimerOS window is in front of you; and when Claude or Codex passes 90% of a usage limit. Agents can also push with `aimeros notify "text"`. A tap opens the conversation.
 
 ## Turn it on
 
@@ -51,6 +51,8 @@ The principle: push only what matters, and only when nobody is looking. A reply 
 | Waiting for you | `push.blocked` | a conversation turns `blocked` and is still blocked 20 s later | `Waiting for you` |
 | A long task ended | `push.long` | `working` → `done`/`idle`, the turn having lasted `push.longMin` minutes (default 2) or more, counted from its first `working`; a stop at `blocked` stays inside the turn | the start of the agent's last reply (160 chars), else `finished` |
 | A schedule failed | `push.schedule` | a run ends `fail` or `timeout`, unless its schedule says `notify: never` | `<name> failed: <summary>` |
+
+**Workers.** A conversation an agent started with `hc run` is a worker while that agent's terminal is live (its `parent` is in the terminal list and not `finished`; `lib/worker.js`). A worker that blocks or ends a long turn pushes nothing: hc tells the agent that started it, and that agent is the one the user talks to. The same rule keeps a worker out of the in-app sounds, their notices and the unseen marks (docs/internals.md, "Unseen"). Once the parent has finished or is gone the worker is an orphan and pushes like any other conversation. What an agent sends on purpose is not filtered: `aimeros notify` and `aimeros say` from a worker reach the user as from anyone. A schedule's failure is the schedule's, so it pushes whatever started the run's terminal.
 
 The title is the space and conversation name. All three honor the space mute (`push.of(settings, space).on`) and presence, and go through `ctx.notify` (the same path as `POST /api/notify`). `aimeros notify` is not filtered by presence: the agent decided; the mute still applies.
 

@@ -28,7 +28,8 @@ function rig({ rules = {}, muted = () => false, reply = () => 'Export done: 50k 
   return {
     sent, rules: r, e,
     set look(v) { looking = v; },
-    status(address, st) { terms.set(address, { address, state: 'live', status: st ? { state: st } : null }); e.observe([...terms.values()]); },
+    // `extra` stays with the terminal: {parent} makes it a child, {state: 'finished'} ends it.
+    status(address, st, extra) { terms.set(address, { ...terms.get(address), address, state: 'live', status: st ? { state: st } : null, ...extra }); e.observe([...terms.values()]); },
     gone(address) { terms.delete(address); e.observe([...terms.values()]); },
     async tick(ms) {
       clock += ms;
@@ -158,6 +159,38 @@ test('a gone terminal drops its timer', async () => {
   r.gone('t1');
   await r.tick(25000);
   assert.equal(r.sent.length, 0);
+});
+
+test('a worker pushes nothing: its parent is live, so the agent that started it hears about it', async () => {
+  const r = rig();
+  r.status('t1', 'working');                    // the agent the user talks to
+  r.status('t2', 'working', { parent: 't1' });  // what it started with hc run
+  r.status('t2', 'blocked');
+  await r.tick(25000);
+  r.status('t2', 'working');
+  await r.tick(5 * MIN);
+  r.status('t2', 'done');
+  await r.tick(0);
+  assert.deepEqual(r.sent, [], 'neither blocked nor a long turn');
+  r.status('t1', 'done');
+  await r.tick(0);
+  assert.deepEqual(r.sent.map((m) => [m.terminal, m.kind]), [['t1', 'long']], 'the parent itself still pushes');
+});
+
+test('an orphan pushes again: a parent that is finished or gone leaves nobody else to hear', async () => {
+  const r = rig();
+  r.status('t1', 'idle');
+  r.status('t2', 'working', { parent: 't1' });
+  r.status('t3', 'working', { parent: 't1' });
+  r.status('t4', 'blocked', { parent: 'tX' });  // its parent was never in the list
+  await r.tick(3 * MIN);
+  r.status('t1', 'idle', { state: 'finished' });
+  r.status('t2', 'done');                       // the turn began while it was a worker, and still counts whole
+  await r.tick(0);
+  r.gone('t1');
+  r.status('t3', 'blocked');
+  await r.tick(25000);
+  assert.deepEqual(r.sent.map((m) => [m.terminal, m.kind]), [['t4', 'blocked'], ['t2', 'long'], ['t3', 'blocked']]);
 });
 
 test('a schedule failing pushes; a passing or skipped run does not', async () => {
