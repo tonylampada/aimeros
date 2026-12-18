@@ -44,6 +44,9 @@
 /* controls: quiet by default; the one accent button is .pri */
 #settings :is(.sc input:not([type=checkbox]):not([type=range]), .sc select) { width: 240px; max-width: 100%; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: 13.5px var(--sans); }
 #settings .sc select { width: 160px; }
+/* the speed beside a voice (Voice): as specific as the control rule above, which would make it 240px */
+#settings .srow .sc select.spd { width: 74px; }
+#settings .sc :is(select.spd, select.spd + .btn) { flex: none; }
 #settings .sc input[type=range] { width: 200px; accent-color: var(--acc); }
 #settings .btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--fg); background: var(--surface-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
 #settings .btn:hover { background: var(--surface-3); }
@@ -133,6 +136,7 @@
   #settings .tbtn { width: 200px; }
   #settings .sl { min-width: 45%; }
   #settings .sc select { width: 130px; }
+  #settings .srow .sc select.spd { width: 84px; }
   #settings .sc input[type=range] { width: 150px; }
   #settings .btn { height: 36px; }
   .am-sounds .pv { grid-template-columns: repeat(3, 1fr); }

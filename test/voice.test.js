@@ -47,6 +47,50 @@ test('terminal voice overrides survive global changes and the CLI sends speech b
   assert.equal(await run('settings', 'get', 'voice.tts.voices.pt'), null);
 });
 
+test('a speed per voice: 1 unless set, one of the four, global and per space, old settings unchanged', async (t) => {
+  const { merge, mergeSpace, spaceVoice, speedFor, effective, defaults, SPEEDS, SPACE_KEYS } = require('../lib/voice');
+  assert.deepEqual(SPEEDS, [1, 1.2, 1.5, 2]);
+  // Settings from before speeds: nothing to migrate, every voice at 1.
+  const old = defaults({});
+  assert.equal(old.tts.speed, undefined);
+  assert.equal(speedFor(old.tts, 'pt'), 1);
+  assert.equal(speedFor(old.tts, 'en'), 1);
+  // One language set leaves the other, the voices and the engine alone.
+  const set = merge({ ...old, tts: { ...old.tts, url: 'http://b.test', voices: { pt: 'ana', en: null } } }, { tts: { speed: { pt: 1.5 } } });
+  assert.deepEqual(set.tts, { url: 'http://b.test', voices: { pt: 'ana', en: null }, params: {}, speed: { pt: 1.5 } });
+  assert.equal(speedFor(set.tts, 'pt'), 1.5);
+  assert.equal(speedFor(set.tts, 'en'), 1);
+  assert.deepEqual(merge(set, { tts: { speed: { en: 2, pt: 1 } } }).tts.speed, { pt: 1, en: 2 });
+  for (const bad of [{ pt: 1.3 }, { pt: '1.5' }, { pt: null }, { pt: 0 }, { fr: 1.5 }, 1.5]) {
+    assert.throws(() => merge(set, { tts: { speed: bad } }), { status: 400 }, JSON.stringify(bad));
+  }
+  // A space overrides a speed like a voice; what it does not set comes from the global settings.
+  assert.ok(SPACE_KEYS.includes('tts.speed.pt') && SPACE_KEYS.includes('tts.speed.en'));
+  const override = mergeSpace({ tts: { voices: { en: 'nora' } } }, { tts: { speed: { en: 1.2 } } });
+  assert.deepEqual(override, { tts: { voices: { en: 'nora' }, speed: { en: 1.2 } } });
+  assert.deepEqual(spaceVoice({ ...override, stt: { url: 'http://old.test' } }), override);
+  assert.throws(() => mergeSpace(override, { tts: { speed: { en: 3 } } }), { status: 400 });
+  const ctx = { store: { state: { settings: { voice: set } } }, spaceFor: () => ({ voice: override }) };
+  const eff = effective(ctx, new URL('http://x/?space=s'));
+  assert.deepEqual(eff.tts.speed, { pt: 1.5, en: 1.2 });
+  assert.deepEqual(eff.tts.voices, { pt: 'ana', en: 'nora' });
+  assert.deepEqual(effective(ctx, new URL('http://x/')).tts.speed, { pt: 1.5 });
+
+  // Through the routes and the CLI.
+  const app = await boot();
+  t.after(app.stop);
+  const sp = app.spaces[0];
+  const env = { ...app.env, HC_TERMINAL_ID: sp.tabs[0].terminal };
+  const run = async (...args) => JSON.parse((await execFile('bin/aimeros', args, { env })).stdout);
+  await run('settings', 'set', '--global', 'voice.tts.speed.pt', '1.5');
+  await run('settings', 'set', 'voice.tts.speed.en', '1.2');
+  assert.equal(await run('settings', 'get', 'voice.tts.speed.pt'), 1.5);
+  assert.equal(await run('settings', 'get', 'voice.tts.speed.en'), 1.2);
+  assert.deepEqual((await (await fetch(app.url + '/api/settings')).json()).voice.tts.speed, { pt: 1.5 });
+  assert.deepEqual(open(app.stateDir).state.spaces[sp.id].voice, { tts: { speed: { en: 1.2 } } });
+  await assert.rejects(execFile('bin/aimeros', ['settings', 'set', '--global', 'voice.tts.speed.pt', '3'], { env }), (e) => /invalid voice.tts.speed.pt/.test(e.stderr));
+});
+
 test('disconnect cancels an in-flight OpenAI transcription', { timeout: 8000 }, async (t) => {
   const app = await boot();
   t.after(app.stop);

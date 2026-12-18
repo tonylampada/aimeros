@@ -134,6 +134,39 @@ test('each paragraph in its language\'s voice, one engine request per run, one s
   assert.equal(wav.readUInt32LE(4), wav.length - 8);
 });
 
+test('asked run by run, each comes alone with its speed; runs split where the speed changes too', async (t) => {
+  const eng = await engine(t);
+  const app = await mount(t, [
+    settings({ url: eng.url, voices: { pt: 'ana', en: 'nora' }, speed: { en: 1.2 } }),
+    { op: 'space.voice', space: 's1', voice: { tts: { speed: { pt: 2 } } } },
+    { op: 'space.voice', space: 's2', voice: { tts: { voices: { pt: 'echo', en: 'echo' } } } },
+  ]);
+  const text = 'O build passou.\n\nThe tests are green.\n\nAgora o deploy está no ar.';
+  const head = async (body, query) => {
+    const r = await speak(app, { text, stream: true, ...body }, query);
+    return [r.status, r.headers.get('x-speech-runs'), r.headers.get('x-speech-rate'), [...Buffer.from(await r.arrayBuffer())]];
+  };
+  // Global: pt at 1 (none stored), en at 1.2.
+  assert.deepEqual(await head({ run: 0 }), [200, '3', '1', [1, 1, 1]]);
+  assert.deepEqual(await head({ run: 1 }), [200, '3', '1.2', [2, 2, 2]]);
+  assert.deepEqual(eng.calls.map((c) => [c.voice, c.input]), [['ana', 'O build passou.'], ['nora', 'The tests are green.']]);
+  // The space's own speed for pt, the global one for en.
+  assert.deepEqual((await head({ run: 2 }, '?space=s1')).slice(0, 3), [200, '3', '2']);
+  assert.deepEqual((await head({ run: 1 }, '?space=s1')).slice(0, 3), [200, '3', '1.2']);
+  assert.equal(eng.calls.at(-2).input, 'Agora o deploy está no ar.');
+  // One voice for both languages: still a run per speed when asked by run, one request for all when not.
+  assert.deepEqual((await head({ run: 1 }, '?space=s2')).slice(0, 3), [200, '3', '1.2']);
+  eng.calls.length = 0;
+  const all = await speak(app, { text, stream: true }, '?space=s2');
+  assert.equal(all.headers.get('x-speech-runs'), null);
+  assert.equal(all.headers.get('x-speech-rate'), null);
+  await all.arrayBuffer();
+  assert.deepEqual(eng.calls.map((c) => [c.voice, c.input]), [['echo', text]]);
+  // A named voice is one run with no speed of its own; a run that is not there is refused.
+  assert.deepEqual((await head({ run: 0, voice: 'liam' })).slice(0, 3), [200, '1', null]);
+  for (const run of [3, -1, 1.5, '0']) assert.equal((await head({ run }))[0], 400, String(run));
+});
+
 test('no voice for either language: one request in the engine default', async (t) => {
   const eng = await engine(t);
   const app = await mount(t, [settings({ url: eng.url, voices: { pt: null, en: null } })]);

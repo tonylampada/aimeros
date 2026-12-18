@@ -235,3 +235,103 @@ test('one PCM stream per reply, queued through playback, Stop disconnects the en
   assert.equal(await page.evaluate(() => started.at(-1).context.state === "running" &&
     [...document.querySelectorAll('audio')].every(el => el.paused && !el.srcObject)), true);
 });
+
+test('a speed per voice: chosen beside the voice, heard in the preview before saving, saved per scope, and each language of a reply plays at its own', { timeout: 30000 }, async t => {
+  const { once } = require('node:events');
+  // One second of a 200 Hz tone at 16 kHz for whatever is asked.
+  const tone = Buffer.alloc(32000);
+  for (let i = 0; i < 16000; i++) tone.writeInt16LE(Math.round(12000 * Math.sin(2 * Math.PI * 200 * i / 16000)), i * 2);
+  const requests = [];
+  const engine = require('node:http').createServer(async (req, res) => {
+    if (req.url !== '/v1/audio/speech') return res.end('{"voices":[]}');
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body).input);
+    res.writeHead(200, { 'content-type': 'audio/pcm', 'x-sample-rate': '16000' });
+    res.end(tone);
+  });
+  engine.listen(0, '127.0.0.1');
+  await once(engine, 'listening');
+  t.after(() => { engine.closeAllConnections(); engine.close(); });
+  const app = await open({ spaces: [{ name: 'Speed' }] });
+  t.after(app.stop);
+  const { page, spaces: [space] } = app;
+  page.setDefaultTimeout(6000);
+  const conv = space.tabs[0].terminal;
+  await page.evaluate(async ({ url, conv }) => {
+    await fetch('/api/settings', { method: 'PATCH', body: JSON.stringify({ voice: { tts: { url } } }) });
+    const loaded = new Promise(ok => AM.on('live', m => { if (m.type === 'chat' && m.t === conv) ok(); }));
+    AM.select({ conv, mode: 'chat' });
+    await loaded;
+    // What the player schedules: the samples it was given, after any stretch.
+    window.played = 0;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer.length > 1) played += this.buffer.length;
+      return start.apply(this, args);
+    };
+  }, { url: 'http://127.0.0.1:' + engine.address().port, conv });
+  // Plays `click`'s button to the end and says how many samples went to the player.
+  const samples = async (button) => {
+    await page.evaluate(() => { played = 0; });
+    await page.click(button);
+    await page.waitForSelector(button + '[aria-pressed=true]');
+    await page.waitForSelector(button + '[aria-pressed=false]');
+    return page.evaluate(() => played);
+  };
+  const near = (got, want) => assert.ok(Math.abs(got - want) < 16000 * 0.03, `${got} samples, about ${want} expected`);
+
+  await page.evaluate(() => AM.emit('settings.open'));
+  await page.click('[data-section=voice]');
+  for (const lang of ['pt', 'en']) {
+    assert.deepEqual(await page.locator(`#voice [name=speed-${lang}] option`).allTextContents(), ['1.0x', '1.2x', '1.5x', '2.0x']);
+    assert.equal(await page.inputValue(`#voice [name=speed-${lang}]`), '1');
+  }
+  // Each speed sits in its voice's row, between the voice and its preview.
+  const boxes = await page.evaluate(() => ['voice-en', 'speed-en'].map(n => document.querySelector(`#voice [name=${n}]`).getBoundingClientRect().toJSON())
+    .concat(document.querySelector('#voice [data-preview=en]').getBoundingClientRect().toJSON()));
+  assert.ok(boxes[0].right <= boxes[1].left && boxes[1].right <= boxes[2].left && Math.abs(boxes[0].top - boxes[1].top) < 4);
+
+  // At 1.0x the audio goes to the player untouched; at 2.0x half of it does, chosen but not saved yet.
+  assert.equal(await samples('#voice [data-preview=en]'), 16000);
+  await page.selectOption('#voice [name=speed-en]', '2');
+  near(await samples('#voice [data-preview=en]'), 8000);
+  assert.equal(await samples('#voice [data-preview=pt]'), 16000);
+  assert.equal((await page.evaluate(() => fetch('/api/settings').then(r => r.json()))).voice.tts.speed, undefined);
+
+  // Saved globally; a space shows it, overrides the other language and can give it back.
+  await page.click('#voice [type=submit]');
+  await page.waitForFunction(() => fetch('/api/settings').then(r => r.json()).then(s => s.voice.tts.speed?.en === 2));
+  assert.deepEqual((await page.evaluate(() => fetch('/api/settings').then(r => r.json()))).voice.tts.speed, { en: 2 });
+  await page.click('[data-scope=space]');
+  await page.waitForFunction(() => document.querySelector('#voice [name=speed-en]')?.value === '2');
+  assert.equal(await page.inputValue('#voice [name=speed-pt]'), '1');
+  assert.equal(await page.locator('#voice [data-unset]').count(), 0);
+  await page.selectOption('#voice [name=speed-pt]', '1.5');
+  await page.click('#voice [type=submit]');
+  await page.waitForFunction(() => AM.space().voice?.tts?.speed?.pt === 1.5);
+  assert.deepEqual(await page.evaluate(() => AM.space().voice), { tts: { speed: { pt: 1.5 } } });
+  await page.waitForSelector('#voice [data-unset="tts.speed.pt"]');
+  assert.equal(await page.textContent('#voice [data-unset="tts.speed.pt"]'), 'Use global speed');
+  assert.equal(await page.locator('#voice [data-unset]').count(), 1);
+  // Test reads in the dictation language (none: Portuguese), at that voice's speed here.
+  near(await samples('#voice [data-speak=test]'), 16000 / 1.5);
+  await page.click('#settings [data-dismiss]');
+
+  // A reply in both languages: a request per language, Portuguese at the space's 1.5x, English at the global 2.0x.
+  requests.length = 0;
+  await page.evaluate(t => {
+    AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', id: 'mix', text: 'Agora o deploy está no ar e tudo passou.\n\nThe tests are all green and you can check the logs.' }] });
+  }, conv);
+  near(await samples('[data-speak="a:mix"]'), 16000 / 1.5 + 8000);
+  assert.deepEqual(requests, ['Agora o deploy está no ar e tudo passou.', 'The tests are all green and you can check the logs.']);
+
+  // Back to the global speed: Portuguese at 1.0x again.
+  await page.evaluate(() => AM.emit('settings.open', 'space'));
+  await page.click('[data-section=voice]');
+  await page.click('#voice [data-unset="tts.speed.pt"]');
+  await page.waitForFunction(() => !AM.space().voice);
+  await page.click('#settings [data-dismiss]');
+  near(await samples('[data-speak="a:mix"]'), 16000 + 8000);
+  assert.deepEqual(app.errors, []);
+});

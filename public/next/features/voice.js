@@ -46,7 +46,7 @@ export function voiceFor(space) {
   return {
     stt: { ...globalVoice.stt, ...v?.stt },
     tts: { ...globalVoice.tts, ...v?.tts, params: { ...globalVoice.tts?.params, ...v?.tts?.params },
-      voices: { ...globalVoice.tts?.voices, ...v?.tts?.voices } },
+      voices: { ...globalVoice.tts?.voices, ...v?.tts?.voices }, speed: { ...globalVoice.tts?.speed, ...v?.tts?.speed } },
   };
 }
 
@@ -121,15 +121,17 @@ export const speech = {
     current = null;
     this.paint();
   },
-  toggle(key, text, space, voice) {
+  // `rate` (Settings' previews: the speed chosen there, saved or not) plays all of it at that speed; without it
+  // each language plays at its voice's saved speed, which the server sends with the audio.
+  toggle(key, text, space, voice, rate) {
     const playing = current?.key === key;
     this.stop();
-    if (!playing) this.enqueue(key, text, space, voice);
+    if (!playing) this.enqueue(key, text, space, voice, rate);
   },
-  enqueue(key, raw, space, voice) {
+  enqueue(key, raw, space, voice, rate) {
     const text = stripForSpeech(raw);
     if (!text) return;
-    const job = { key, text, space, voice, controller: new AbortController() };
+    const job = { key, text, space, voice, rate, controller: new AbortController() };
     if (!current) return play(job);
     if (queue.length === 3) queue.pop();
     queue.push(job);

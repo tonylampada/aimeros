@@ -1,5 +1,7 @@
 // Adapted from Bridge ui/js/speech.js. On iOS the element owns the media
 // session across screen lock. A bare AudioContext can be suspended instead.
+import { stretcher } from './stretch.js';
+
 let ctx, sink, el, transport, stop;
 let lastTime, lastWall, dead = false, paused = false;
 
@@ -114,7 +116,11 @@ function closeSink() {
   if (paused) { paused = false; ctx.resume().catch(() => {}); }
 }
 
-export async function streamSpeech(url, { text, voice, controller }) {
+// Plays `text`. With a `voice` it is one request, all at `rate` (1 when none). Without, the server reads each
+// language in its own voice: one request per run of a language (`run`), the next asked for while this one plays,
+// each played at the speed the server gives for it (`x-speech-rate`) unless `rate` says otherwise. A speed other
+// than 1 goes through the stretcher (stretch.js) before it is scheduled; at 1 the samples play as they arrive.
+export async function streamSpeech(url, { text, voice, rate: fixed, controller }) {
   const c = audio();
   openSink(); // play() must be inside the tap, before any await
   const { signal } = controller;
@@ -127,16 +133,32 @@ export async function streamSpeech(url, { text, voice, controller }) {
     drained?.();
   }
   signal.addEventListener('abort', silence, { once: true });
-  try {
-    if (c.state !== 'running') await c.resume().catch(() => {});
-    const response = await fetch(url, {
-      method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice, stream: true }),
-    });
-    if (!response.ok) throw new Error('Speech unavailable (' + response.status + ')');
+  const ask = (run) => fetch(url, {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(voice != null ? { text, voice, stream: true } : { text, stream: true, run }),
+  });
+  let nextAt = 0;
+  function schedule(samples, rate) {
+    if (!samples.length) return;
+    const buffer = c.createBuffer(1, samples.length, rate);
+    buffer.getChannelData(0).set(samples);
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    src.connect(sink || c.destination);
+    sources.add(src);
+    src.onended = () => {
+      sources.delete(src);
+      if (!sources.size) drained?.();
+    };
+    const at = Math.max(c.currentTime, nextAt);
+    src.start(at);
+    nextAt = at + buffer.duration;
+  }
+  async function play(response, speed) {
     const rate = Number(response.headers.get('x-sample-rate')) || 24000;
+    const stretch = speed === 1 ? null : stretcher(speed, rate);
     const reader = response.body.getReader();
-    let carry, nextAt = 0;
+    let carry;
     while (true) {
       const { done, value } = await reader.read();
       signal.throwIfAborted();
@@ -151,21 +173,25 @@ export async function streamSpeech(url, { text, voice, controller }) {
       carry = bytes.length % 2 ? bytes.at(-1) : undefined;
       const count = Math.floor(bytes.length / 2);
       if (!count) continue;
-      const samples = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-      const buffer = c.createBuffer(1, count, rate);
-      const channel = buffer.getChannelData(0);
-      for (let i = 0; i < count; i++) channel[i] = samples.getInt16(i * 2, true) / 32768;
-      const src = c.createBufferSource();
-      src.buffer = buffer;
-      src.connect(sink || c.destination);
-      sources.add(src);
-      src.onended = () => {
-        sources.delete(src);
-        if (!sources.size) drained?.();
-      };
-      const at = Math.max(c.currentTime, nextAt);
-      src.start(at);
-      nextAt = at + buffer.duration;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      const samples = new Float32Array(count);
+      for (let i = 0; i < count; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+      schedule(stretch ? stretch.push(samples) : samples, rate);
+    }
+    if (stretch) schedule(stretch.flush(), rate);
+  }
+  let next;
+  try {
+    if (c.state !== 'running') await c.resume().catch(() => {});
+    next = ask(0);
+    for (let run = 0; next; run++) {
+      const response = await next;
+      if (!response.ok) throw new Error('Speech unavailable (' + response.status + ')');
+      const more = voice == null && run + 1 < Number(response.headers.get('x-speech-runs'));
+      next = more ? ask(run + 1) : null;
+      next?.catch(() => {});
+      const speed = fixed || Number(response.headers.get('x-speech-rate')) || 1;
+      await play(response, speed);
     }
     // Synthesis can finish well ahead of playback. Keep the queue blocked
     // until EOF AND the last scheduled sample, including across pause/resume.
@@ -173,5 +199,7 @@ export async function streamSpeech(url, { text, voice, controller }) {
   } finally {
     signal.removeEventListener('abort', silence);
     if (!signal.aborted) silence();
+    // A run asked for ahead and never played: let the engine stop making it.
+    next?.then(r => r.body?.cancel()).catch(() => {});
   }
 }

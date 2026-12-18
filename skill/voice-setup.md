@@ -31,6 +31,18 @@ curl -fsS --max-time 5 "$tts/v1/voices"
 
 Replace the example IDs with IDs from the list: one voice whose `langs` has `pt`, one with `en` (a voice with no `langs` can fill either). Omit fields already configured correctly. Leave language automatic unless the user requested a language. The last two fields tune VoxCPM and can be omitted for other engines.
 
+The voice settings, all under `voice.`:
+
+| Setting | Value | A space can override |
+| --- | --- | --- |
+| `stt.url`, `tts.url` | service URL, `''` turns it off | no |
+| `stt.language` | a code like `pt`, or `null` for automatic | yes |
+| `tts.voices.pt`, `tts.voices.en` | a listed voice ID, or `null` for the engine's default | yes |
+| `tts.speed.pt`, `tts.speed.en` | `1`, `1.2`, `1.5` or `2`: how fast that voice is played, pitch kept. `1` when never set | yes |
+| `tts.params.cfg_value`, `tts.params.inference_timesteps` | VoxCPM tuning | no |
+
+Set a speed only when the user asks for one (say, English slower than Portuguese): `aimeros settings set --global voice.tts.speed.pt 1.5`.
+
 ```sh
 pt_voice='replace-with-a-listed-pt-id' en_voice='replace-with-a-listed-en-id'
 aimeros settings set --global voice.stt.url "$stt" voice.tts.url "$tts" \

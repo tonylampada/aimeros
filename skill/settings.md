@@ -9,9 +9,10 @@ aimeros voice status
 aimeros settings set --global voice.tts.voices.pt "$pt_voice_id" voice.tts.voices.en "$en_voice_id"
 aimeros settings set --space Research voice.tts.voices.en "$voice_id" voice.stt.language pt
 aimeros settings set --global voice.stt.language en voice.tts.params.cfg_value 2 voice.tts.params.inference_timesteps 14
+aimeros settings set --global voice.tts.speed.pt 1.5 voice.tts.speed.en 1
 ```
 
-**What a space can override:** the read-aloud voice of each language (`voice.tts.voices.pt`, `voice.tts.voices.en`), the dictation language (`voice.stt.language`), the theme, the sounds and push (`push.on`). The servers (`voice.stt.url`, `voice.tts.url`) and the engine parameters (`voice.tts.params.*`) are global only: in a space the CLI and `PATCH /api/space/voice` refuse them, so pass `--global`. "Auto-read new replies" is a setting of each device, not of a space.
+**What a space can override:** the read-aloud voice of each language (`voice.tts.voices.pt`, `voice.tts.voices.en`) and its speed (`voice.tts.speed.pt`, `voice.tts.speed.en`), the dictation language (`voice.stt.language`), the theme, the sounds and push (`push.on`). The servers (`voice.stt.url`, `voice.tts.url`) and the engine parameters (`voice.tts.params.*`) are global only: in a space the CLI and `PATCH /api/space/voice` refuse them, so pass `--global`. "Auto-read new replies" is a setting of each device, not of a space.
 
 **A voice per language.** Read-aloud picks the voice by language: the server splits the text into paragraphs, detects Portuguese or English in each (`lib/lang.js`, function words and accented letters, no model), and reads each run of one language with `voice.tts.voices.pt` or `voice.tts.voices.en`. A paragraph it cannot tell (short, or code) takes the language of the one before; the first falls back to `voice.stt.language`, then `pt`. This covers the app and the browser extension's read-aloud alike. A request that names a voice uses it for everything.
 
@@ -19,6 +20,7 @@ Choose each `voice_id` from the status response's `tts.voices`, by its `langs` (
 
 - `voice.stt.url` and `voice.tts.url` take HTTP(S) service URLs. Use an empty string (`''`) to turn either off. Read [voice-setup.md](voice-setup.md) to discover and verify endpoints.
 - `voice.stt.language` accepts a language code like `pt` or `null` for automatic detection. `voice.tts.voices.pt null` (or `.en`) delegates that language's voice to the engine. The old single `voice.tts.voice` is gone: AimerOS moves a stored one into the slot of the language its voice speaks (both, when the engine gives no `langs`) as soon as the engine lists its voices.
+- `voice.tts.speed.pt` and `voice.tts.speed.en` are how fast each language's voice is played in the app: `1`, `1.2`, `1.5` or `2` (anything else is refused), `1` when never set. The page speeds the audio up as it plays and keeps the pitch; the engine is not asked for anything different, so `aimeros voice test` and the browser extension's read-aloud are not affected. A reply in both languages plays each part at its own speed.
 - `voice.tts.params.cfg_value` is numeric. `voice.tts.params.inference_timesteps` is a positive integer.
 - `aimeros settings set --space Research voice null` clears the space's voice and language overrides. Use it when the user wants the global configuration back.
 
