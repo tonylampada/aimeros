@@ -26,7 +26,7 @@ const bars = (p = page) => p.evaluate(() => [...document.querySelectorAll('#menu
 const lines = (p = page) => p.evaluate(() => [...document.querySelectorAll('#sidemenu .uln')].map((l) => `${l.dataset.agent} ${l.querySelector('.ul').textContent} ${l.querySelector('.up').textContent} ${l.querySelector('.ubig b').className}`));
 const isOpen = (p = page) => p.locator('#sidemenu').isVisible();
 
-test('no data: one Menu button with no bars and no badge; the menu has only Schedules and Settings', async () => {
+test('no data: one Menu button with no bars and no badge; the menu has only Schedules, Usage by space and Settings', async () => {
   assert.deepEqual(await page.locator('#sidefoot > button').allTextContents(), ['Menu']);
   assert.equal(await page.locator('#menu-btn .uag').count(), 0);
   assert.ok(await page.locator('#menu-btn .umini').isHidden());
@@ -35,7 +35,7 @@ test('no data: one Menu button with no bars and no badge; the menu has only Sche
   await page.click('#menu-btn');
   assert.equal(await isOpen(), true);
   assert.equal(await page.getAttribute('#menu-btn', 'aria-expanded'), 'true');
-  assert.deepEqual(await page.locator('#sidemenu button').allTextContents(), ['Schedules', 'Settings']);
+  assert.deepEqual(await page.locator('#sidemenu button').allTextContents(), ['Schedules', 'Usage by space', 'Settings']);
   assert.ok(await page.locator('#sidemenu .usage').isHidden());
   assert.ok(await page.locator('#sidemenu .msep').isHidden());
   // Upward: over the button, inside the sidebar.
@@ -148,7 +148,7 @@ test('the folded sidebar: the button is its icon, the bars go, and the menu open
   await page.click('#menu-btn');
   const [m, s] = await Promise.all(['#sidemenu', '#side'].map((sel) => page.locator(sel).boundingBox()));
   assert.ok(m.width > 250 && m.x + m.width > s.x + s.width, 'wider than the rail');
-  assert.deepEqual(await page.locator('#sidemenu button').allTextContents(), ['Schedules', 'Settings']);
+  assert.deepEqual(await page.locator('#sidemenu button').allTextContents(), ['Schedules', 'Usage by space', 'Settings']);
   assert.ok((await page.locator('#settings-btn').boundingBox()).width > 200, 'its items keep their labels');
   assert.equal((await lines()).length, 3);
   await page.keyboard.press('Escape');

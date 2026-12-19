@@ -8,6 +8,7 @@ import * as chat from '/assets/features/chat.js';
 import * as panes from '/assets/features/panes.js';
 import * as settings from '/assets/features/settings.js';
 import * as schedules from '/assets/features/schedules.js';
+import * as spend from '/assets/features/spend.js';
 import * as files from '/assets/features/files.js';
 import * as git from '/assets/features/git.js';
 import * as browser from '/assets/features/browser.js';
@@ -33,7 +34,7 @@ function shell() {
 
 await start();
 shell();
-for (const [name, f] of Object.entries({ layout, sidebar, tabs, chat, panes, settings, schedules, files, git, browser, notices, sounds, presence })) {
+for (const [name, f] of Object.entries({ layout, sidebar, tabs, chat, panes, settings, schedules, spend, files, git, browser, notices, sounds, presence })) {
   try { f.mount(AM); } catch (e) { console.error(`mount ${name}`, e); }
 }
 // The first `theme` went out before anything was listening.

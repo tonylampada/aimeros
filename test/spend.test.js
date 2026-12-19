@@ -1,0 +1,206 @@
+// Usage by space: the transcript parsers, prices, the incremental index, the ledger and its guess, the summary.
+// Every transcript here is made up.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const spend = require('../lib/spend');
+const ledgers = require('../lib/ledger');
+const { cost, priceOf } = require('../lib/prices');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aimeros-spend-'));
+const T0 = new Date(2026, 11, 10, 9, 0, 0).getTime();
+const iso = (ms) => new Date(ms).toISOString();
+const claudeEntry = ({ id, ms = T0, model = 'claude-opus-5-5', u, cwd = '/w/proj', session = 'sess-1' }) => JSON.stringify({
+  type: 'assistant', timestamp: iso(ms), cwd, sessionId: session, requestId: 'req_' + id,
+  message: { id, model, role: 'assistant', content: [{ type: 'text', text: 'hi' }], usage: u },
+});
+const usage = (i, o, cw, cr, h1 = 0) => ({ input_tokens: i, output_tokens: o, cache_creation_input_tokens: cw, cache_read_input_tokens: cr,
+  cache_creation: { ephemeral_5m_input_tokens: cw - h1, ephemeral_1h_input_tokens: h1 } });
+const sumFile = (f) => {
+  const t = { in: 0, out: 0, w5: 0, w1: 0, r: 0, n: 0 };
+  for (const d of Object.values(f.days)) for (const m of Object.values(d)) for (const k of Object.keys(t)) t[k] += m[k];
+  return t;
+};
+const fresh = (kind) => ({ kind, off: 0, size: 0, mtime: 0, days: {}, st: null });
+
+test('prices: list price per kind; date suffixes and [1m] fold to the model; an unknown model has no price', () => {
+  assert.equal(cost('claude-opus-5-5', { in: 1e6 }), 4);
+  assert.equal(cost('claude-opus-5-5', { out: 1e6, r: 1e6 }), 20.2);
+  assert.equal(cost('claude-opus-5-5', { w5: 1e6, w1: 1e6 }), 5 + 8);
+  assert.equal(cost('claude-haiku-4-5-20251001', { in: 1e6 }), 1);
+  assert.equal(cost('claude-opus-5-5[1m]', { in: 1e6 }), 4);
+  assert.equal(cost('gpt-6-sol', { in: 1e6, r: 1e6, out: 1e6 }), 2 + 0.2 + 10);
+  assert.equal(cost('codex-auto-review', { in: 1e6 }), null);
+  assert.equal(priceOf('something-new'), null);
+});
+
+test('Claude: the streamed copies of one reply count once; a copy whose usage grew adds only the growth', () => {
+  const f = fresh('claude');
+  spend.claudeLine(f, claudeEntry({ id: 'm1', u: usage(10, 5, 100, 1000, 40) }));
+  spend.claudeLine(f, claudeEntry({ id: 'm1', u: usage(10, 5, 100, 1000, 40) })); // same block again
+  spend.claudeLine(f, claudeEntry({ id: 'm1', u: usage(10, 25, 100, 1000, 40) })); // output grew
+  spend.claudeLine(f, claudeEntry({ id: 'm2', ms: T0 + 60e3, u: usage(3, 7, 0, 2000) }));
+  spend.claudeLine(f, JSON.stringify({ type: 'user', message: { content: 'usage' } }));
+  spend.claudeLine(f, claudeEntry({ id: 'm3', model: '<synthetic>', u: usage(1, 1, 1, 1) }));
+  assert.deepEqual(sumFile(f), { in: 13, out: 32, w5: 60, w1: 40, r: 3000, n: 2 });
+  assert.equal(f.cwd, '/w/proj');
+  assert.equal(f.session, 'sess-1');
+  assert.equal(f.first, T0);
+});
+
+const codex = {
+  meta: (id, extra = {}) => JSON.stringify({ timestamp: iso(T0), type: 'session_meta', payload: { id, cwd: '/w/cx', source: 'cli', ...extra } }),
+  turn: (model, ms = T0) => JSON.stringify({ timestamp: iso(ms), type: 'turn_context', payload: { model, cwd: '/w/cx' } }),
+  count: (tot, last, ms = T0) => JSON.stringify({ timestamp: iso(ms), type: 'event_msg', payload: { type: 'token_count',
+    info: { total_token_usage: tot, last_token_usage: last || tot }, rate_limits: null } }),
+};
+const tu = (i, c, o, w = 0) => ({ input_tokens: i, cached_input_tokens: c, cache_write_input_tokens: w, output_tokens: o, reasoning_output_tokens: 0, total_tokens: i + o });
+
+test('Codex: running totals count by how much they grew; a repeat adds nothing; a drop counts its last usage', () => {
+  const f = fresh('codex');
+  spend.codexLine(f, codex.meta('th-1'));
+  spend.codexLine(f, codex.turn('gpt-6-sol'));
+  spend.codexLine(f, codex.count(tu(1000, 600, 50)));
+  spend.codexLine(f, codex.count(tu(1000, 600, 50))); // the same total again
+  spend.codexLine(f, codex.count(tu(2500, 1800, 80, 100)));
+  spend.codexLine(f, codex.turn('gpt-6-luna', T0 + 1000));
+  spend.codexLine(f, codex.count(tu(300, 0, 10), tu(300, 0, 10), T0 + 2000)); // total went down: a new session
+  const days = Object.values(f.days)[0];
+  assert.deepEqual(days['gpt-6-sol'], { in: 400 + 200, out: 80, w5: 100, w1: 0, r: 1800, n: 2 });
+  assert.deepEqual(days['gpt-6-luna'], { in: 300, out: 10, w5: 0, w1: 0, r: 0, n: 1 });
+  assert.equal(f.thread, 'th-1');
+  assert.equal(f.cwd, '/w/cx');
+});
+
+test('Codex: a sub-session names its parent thread', () => {
+  const f = fresh('codex');
+  spend.codexLine(f, codex.meta('th-2', { source: { subagent: { thread_spawn: { parent_thread_id: 'th-1' } } } }));
+  assert.equal(f.parentThread, 'th-1');
+});
+
+test('the index reads only what was appended, whole lines only, and starts over on a file that shrank', async () => {
+  const home = tmp();
+  const dir = path.join(home, 'projects', '-w-proj');
+  fs.mkdirSync(path.join(dir, 'sess-1', 'subagents'), { recursive: true });
+  const main = path.join(dir, 'sess-1.jsonl');
+  const sub = path.join(dir, 'sess-1', 'subagents', 'agent-a.jsonl');
+  const now = () => T0 + 3600e3;
+  fs.writeFileSync(main, claudeEntry({ id: 'm1', u: usage(10, 5, 0, 0) }) + '\n');
+  fs.writeFileSync(sub, claudeEntry({ id: 's1', model: 'claude-haiku-5-5', u: usage(1, 1, 0, 0) }) + '\n');
+  const file = path.join(home, 'state', 'idx.json');
+  const ix = spend.open({ file, claudeHome: home, now });
+  await ix.scan();
+  const rec = ix.files()[main];
+  assert.equal(rec.off, fs.statSync(main).size);
+  assert.equal(ix.files()[sub].conv, main, "a sub-agent's file counts for its session");
+  // Append one whole line and half of another: only the whole one is read.
+  const second = claudeEntry({ id: 'm2', u: usage(20, 7, 0, 0) });
+  const third = claudeEntry({ id: 'm3', u: usage(100, 100, 0, 0) });
+  fs.appendFileSync(main, second + '\n' + third.slice(0, 40));
+  await ix.scan();
+  assert.equal(ix.stats.last.bytes, second.length + 1 + 40);
+  assert.deepEqual(sumFile(ix.files()[main]), { in: 30, out: 12, w5: 0, w1: 0, r: 0, n: 2 });
+  fs.appendFileSync(main, third.slice(40) + '\n');
+  await ix.scan();
+  assert.equal(sumFile(ix.files()[main]).n, 3);
+  // Nothing new: nothing read.
+  await ix.scan();
+  assert.equal(ix.stats.last.bytes, 0);
+  // Saved: a new process carries on from where this one stopped.
+  const again = spend.open({ file, claudeHome: home, now });
+  assert.equal(again.files()[main].off, ix.files()[main].off);
+  fs.appendFileSync(main, claudeEntry({ id: 'm4', u: usage(1, 1, 0, 0) }) + '\n');
+  await again.scan();
+  assert.equal(sumFile(again.files()[main]).n, 4);
+  // Rewritten shorter: read again from the start.
+  fs.writeFileSync(main, claudeEntry({ id: 'x1', u: usage(2, 2, 0, 0) }) + '\n');
+  await again.scan();
+  assert.deepEqual(sumFile(again.files()[main]), { in: 2, out: 2, w5: 0, w1: 0, r: 0, n: 1 });
+});
+
+test('the index skips files that went quiet before the window', async () => {
+  const home = tmp();
+  const dir = path.join(home, 'projects', '-w-old');
+  fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, 'old.jsonl');
+  fs.writeFileSync(f, claudeEntry({ id: 'o', u: usage(1, 1, 0, 0) }) + '\n');
+  const old = (Date.now() - 60 * 86400e3) / 1000;
+  fs.utimesSync(f, old, old);
+  const ix = spend.open({ claudeHome: home });
+  await ix.scan();
+  assert.equal(ix.files()[f], undefined);
+});
+
+test('ledger: an exact entry is not replaced by a guess; closed spaces keep their last name', () => {
+  const dir = tmp();
+  const L = ledgers.open(path.join(dir, 'ledger.json'));
+  L.spaces([{ id: 'sp1', name: '🏹 Bows', theme: 'nord' }, { id: 'sp2', name: 'Two', theme: null }]);
+  assert.ok(L.record('/t/a.jsonl', { space: 'sp1', terminal: 't1', title: 'Lead' }));
+  assert.equal(L.record('/t/a.jsonl', { space: 'sp2', terminal: 't9' }, { exact: false }), false);
+  assert.equal(L.get('/t/a.jsonl').space, 'sp1');
+  L.spaces([{ id: 'sp2', name: 'Two', theme: null }]);
+  assert.deepEqual(L.data.spaces.sp1, { name: '🏹 Bows', theme: 'nord', closed: true });
+  L.save();
+  const back = ledgers.open(path.join(dir, 'ledger.json'));
+  assert.equal(back.get('/t/a.jsonl').title, 'Lead');
+});
+
+test('guess: the session id in argv wins; else same folder and alive across the transcript, an agent of its kind, latest first; workers go to their lead\'s space', () => {
+  const lab = (space, where) => ({ 'herdr.space': space, where });
+  const terms = [
+    { address: 't1', argv: ['/bin/bash'], cwd: '/w/p', created_ms: T0 - 7200e3, finished_ms: T0 + 7200e3, labels: lab('spA', 'A / 1') },
+    { address: 't2', argv: ['claude'], cwd: '/w/p', created_ms: T0 - 3600e3, finished_ms: T0 + 3600e3, labels: lab('spB', 'B / 1') },
+    { address: 't3', argv: ['claude'], cwd: '/w/p', created_ms: T0 - 60e3, finished_ms: T0 + 30e3, labels: lab('spC', 'C / 1') }, // ends too soon
+    { address: 't4', argv: ['claude', '--resume', 'sess-9'], cwd: '/elsewhere', created_ms: T0 + 9e6, labels: lab('spD', 'D / 2') },
+    { address: 't5', argv: ['codex'], cwd: '/w/q', created_ms: T0 - 60e3, finished_ms: T0 + 9e6, parent: 't1', labels: lab('spX', 'X / 1') },
+  ];
+  const file = { kind: 'claude', cwd: '/w/p', first: T0, last: T0 + 600e3 };
+  assert.deepEqual(ledgers.guess(file, terms), { terminal: 't2', space: 'spB', spaceName: 'B', parent: null, how: 'cwd and time' });
+  assert.equal(ledgers.guess({ ...file, session: 'sess-9' }, terms).terminal, 't4');
+  assert.equal(ledgers.guess({ ...file, cwd: '/nowhere' }, terms), null);
+  const w = ledgers.guess({ kind: 'codex', cwd: '/w/q', first: T0, last: T0 + 1000 }, terms);
+  assert.equal(w.terminal, 't5');
+  assert.equal(w.space, 'spA', 'a worker counts in its lead\'s space');
+});
+
+test('summarize: spaces ranked with Claude/Codex split by day; Unassigned last; one space nests workers under their lead', () => {
+  const now = T0 + 3600e3;
+  const day = spend.dayOf(T0), yday = spend.dayOf(T0 - 86400e3);
+  const files = {
+    '/c/lead.jsonl': { kind: 'claude', conv: '/c/lead.jsonl', cwd: '/w/p', last: T0, days: { [day]: { 'claude-opus-5-5': { in: 1e6, out: 0, w5: 0, w1: 0, r: 0, n: 3 } } } },
+    '/c/lead/subagents/a.jsonl': { kind: 'claude', conv: '/c/lead.jsonl', days: { [yday]: { 'claude-opus-5-5': { in: 1e6, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } } },
+    '/c/worker.jsonl': { kind: 'claude', conv: '/c/worker.jsonl', days: { [day]: { 'claude-sonnet-5-5': { in: 0, out: 1e6, w5: 0, w1: 0, r: 0, n: 2 } } } },
+    '/x/main.jsonl': { kind: 'codex', conv: '/x/main.jsonl', thread: 'th-1', days: { [day]: { 'gpt-6-sol': { in: 1e6, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } } },
+    '/x/sub.jsonl': { kind: 'codex', conv: '/x/sub.jsonl', thread: 'th-2', parentThread: 'th-1', days: { [day]: { 'codex-auto-review': { in: 500, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } } },
+    '/c/lost.jsonl': { kind: 'claude', conv: '/c/lost.jsonl', days: { [day]: { 'claude-haiku-5-5': { in: 1e6, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } } },
+    '/c/ancient.jsonl': { kind: 'claude', conv: '/c/ancient.jsonl', days: { '2026-01-01': { 'claude-opus-5-5': { in: 1e9, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } } },
+  };
+  const ledger = {
+    convs: {
+      '/c/lead.jsonl': { space: 'spA', terminal: 't1', title: 'Lead' },
+      '/c/worker.jsonl': { space: 'spA', terminal: 't2', title: 'Helper', parent: 't1' },
+      '/x/main.jsonl': { space: 'spB', terminal: 't3', title: 'Cx' },
+    },
+    spaces: { spA: { name: 'A', theme: 'nord' }, spB: { name: 'B', closed: true } },
+  };
+  const all = spend.summarize({ files, ledger, days: 7, now });
+  assert.equal(all.days.length, 7);
+  assert.equal(all.days[6], day);
+  assert.deepEqual(all.spaces.map((s) => [s.id, +s.usd.toFixed(2)]), [['spA', 18], ['spB', 2], ['_none', 0.1]]);
+  assert.equal(all.spaces[1].closed, true);
+  assert.equal(+all.total.usd.toFixed(2), 20.1);
+  assert.equal(+all.total.claude.toFixed(2), 18.1);
+  assert.equal(+all.total.codex.toFixed(2), 2);
+  assert.equal(all.total.unpriced, 500, 'the auto-review has no price: tokens only');
+  assert.deepEqual(all.spaces[0].byDay.slice(5).map((v) => +v.toFixed(2)), [4, 14]);
+  const one = spend.summarize({ files, ledger, days: 7, now, space: 'spA', live: new Set(['t1']) });
+  assert.equal(one.convs.length, 1);
+  assert.equal(one.convs[0].title, 'Lead');
+  assert.equal(one.convs[0].requests, 4);
+  assert.equal(one.convs[0].ended, false);
+  assert.equal(one.convs[0].kids[0].title, 'Helper');
+  assert.equal(one.convs[0].kids[0].ended, true);
+  assert.deepEqual(one.tokens, { in: 2e6, out: 1e6, w: 0, r: 0 });
+});

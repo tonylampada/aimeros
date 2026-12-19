@@ -1,6 +1,6 @@
 // The sidebar's foot (docs/internals.md, "Details: the foot menu"): one Menu button carrying the usage limits as
 // tiny bars (per agent: 5 hours on top, the week below) and the failed-schedules badge. It opens a menu upward:
-// the limits in full, then Schedules and Settings. Esc or a press outside closes it.
+// the limits in full, then Schedules, Usage by space (with a 14-day sparkline) and Settings. Esc or a press outside closes it.
 // The limits come from GET /api/usage and the live `usage` message (lib/usage.js).
 
 const AGENTS = [['claude', 'Claude', 'agent'], ['codex', 'Codex', 'codex']];
@@ -31,6 +31,7 @@ export function mountFoot(AM, foot, done = () => {}) {
   const { esc, icon } = AM.ui;
   foot.innerHTML = `<div id="sidemenu" role="menu" hidden><div class="usage"></div><div class="msep"></div>`
     + `<button id="sched-btn" role="menuitem">${icon('clock')}Schedules<span class="badge bad" hidden></span></button>`
+    + `<button id="spend-btn" role="menuitem">${icon('chart')}Usage by space<span class="uspark" aria-hidden="true"></span></button>`
     + `<button id="settings-btn" role="menuitem">${icon('sliders')}Settings</button></div>`
     + `<button id="menu-btn" aria-haspopup="menu" aria-expanded="false" title="Menu">${icon('menu')}<span class="ml">Menu</span><span class="umini"></span><span class="badge bad" hidden></span></button>`;
   const $ = (s) => foot.querySelector(s);
@@ -70,10 +71,18 @@ export function mountFoot(AM, foot, done = () => {}) {
     btn.classList.toggle('open', on);
     btn.setAttribute('aria-expanded', String(on));
     clearInterval(tick);
-    if (on) { render(); load(true); tick = setInterval(render, 30000); }
+    if (on) { render(); load(true); loadSpark(); tick = setInterval(render, 30000); }
   }
   btn.onclick = () => open(menu.hidden);
   $('#sched-btn').onclick = () => { open(false); done(); AM.emit('schedules.open'); };
+  $('#spend-btn').onclick = () => { open(false); done(); AM.emit('spend.open'); };
+  // The item's sparkline: what the last 14 days cost, from GET /api/usage/spaces (features/spend.js).
+  const spark = (r) => {
+    const by = r && r.total && r.total.byDay;
+    const max = by ? Math.max(...by) : 0;
+    $('#spend-btn .uspark').innerHTML = max > 0 ? by.map((v) => `<i style="height:${Math.max(1, (v / max) * 16)}px"></i>`).join('') : '';
+  };
+  const loadSpark = () => AM.get('/api/usage/spaces?days=14').then(spark).catch(() => {});
   $('#settings-btn').onclick = () => { open(false); done(); AM.emit('settings.open'); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') open(false); });
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !foot.contains(e.target)) open(false); }, true);

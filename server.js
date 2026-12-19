@@ -112,6 +112,8 @@ function chatFor(addr) {
   if (!t) return { error: 'no such terminal' };
   const map = (fakeStatus && fakeMap(t.address)) || resolve(t);
   let tr = null;
+  // Usage by space keeps which space this transcript is in (lib/ledger.js).
+  if (map.path && routes.ctx.spend) { try { routes.ctx.spend.note(t, map); } catch {} }
   if (map.path) {
     tr = transcripts.get(map.path);
     if (!tr) { tr = new Transcript(map.path, map.kind); transcripts.set(map.path, tr); }
