@@ -2,7 +2,6 @@
 
 ## Combinadas, ainda não feitas
 
-- [x] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver com o AimerOS visível. A base (push, presença dos sons, mudo por space) já existe.
 - [ ] **Extensão no Safari** (iPad e iPhone): precisa de um Mac com Xcode.
 - [ ] **Login dentro do painel browser**: sites como o Slack abrem deslogados no iframe (cookies de terceiros).
 
@@ -10,14 +9,28 @@
 
 - [ ] **Busca**: procurar em todas as conversas e transcrições ("onde a gente falou do VAPID?") e pular para a mensagem.
 - [ ] **Caixa de pendências**: uma tela com tudo que espera você (agentes travados, perguntas, mensagens destacadas não vistas, schedules que falharam), por space.
-- [ ] **Anexar do celular para o agente**: foto, arquivo ou print direto pelo chat.
 - [ ] **Compartilhar para o AimerOS no iOS**: o "Compartilhar" de qualquer app manda texto ou link para um agente. É um web share target do app na Tela de Início, sem Xcode.
 - [ ] **Resumo do space**: ao abrir um space parado há horas, um parágrafo com o que cada conversa fez e onde parou.
-- [ ] **Custo e contexto**: quanto de contexto cada conversa já usou e quanto gastou, com aviso perto de lotar.
 - [ ] **Retomar conversa encerrada**: reabrir uma conversa que terminou (`claude --resume`) com um toque.
+- [ ] **Aviso de contexto quase cheio**: o anel de contexto já existe; falta avisar perto de lotar.
+- [ ] **Pré-carregar conversas trabalhando**: o cache do chat no browser guarda as que você abriu; carregar também as que estão trabalhando, para trocar sem espera.
+- [ ] **Alerta de gasto**: aviso quando um space ou schedule passa de um valor por dia (os dados já estão em Usage by space).
 
-Prioridade sugerida: regras de notificação, compartilhar no iOS e caixa de pendências, nessa ordem. Os três atacam o "não precisar ficar olhando".
+Prioridade sugerida: compartilhar no iOS, caixa de pendências e busca, nessa ordem.
+
+## Feito
+
+- [x] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver olhando.
+- [x] **Anexar do celular para o agente**: foto, câmera, arquivo ou colar, direto no chat.
+- [x] **Custo e contexto**: anel de contexto por conversa e Usage by space (custo por space, schedules à parte, por conversa).
+- [x] **De onde veio o som**: marcas "new" e avisos com space e conversa.
+- [x] **Limites do Claude e do Codex** no menu do rodapé.
+- [x] **Auto-ler no composer** e **velocidade por voz**.
+- [x] **Workers e schedules quietos**: conversas filhas não notificam; schedule só avisa quando falha.
+- [x] **Tab e space fecham sozinhos** quando os terminais terminam.
 
 ## Pendente
 
+- [ ] **node-pty no Mac**: `spawn-helper` sem permissão de execução derruba o servidor ao abrir um terminal; tratar o erro e corrigir a permissão na instalação.
+- [ ] **Voz na extensão e na CLI**: ainda ignoram a velocidade por voz.
 - [x] Rever o PR 3: bug reproduzido no mac, corrigido em 437b416 (PR 3 e PR 2 fechados).
