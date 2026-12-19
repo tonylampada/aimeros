@@ -202,4 +202,20 @@ test('closing a space\'s last tab closes the space and lands on another one', as
   assert.ok(now.space && now.space !== gone.id, 'another space is selected');
 });
 
+test('`exit` typed in a tab closes only that tab; typed in the last one, the space\'s card goes', async () => {
+  const sp = t.spaces[1];
+  const two = await t.api('/api/tab/new', { space: sp.id });
+  await page.click(`.sprow[data-space="${sp.id}"]`);
+  await page.waitForFunction(([id, n]) => window.AM.sel.space === id && document.querySelectorAll('.htab').length === n, [sp.id, 2]);
+  await t.hc.call('terminal.send', { terminal: two.terminal, text: 'exit' });
+  await until(async () => (await space(1)).tabs.length === 1, 'the exited tab leaving the doc', 20000);
+  assert.deepEqual((await space(1)).tabs.map((x) => x.id), [sp.tabs[0].id], 'the other tab stays');
+  await page.waitForFunction((id) => !document.querySelector(`.htab[data-rid="${id}"]`), two.tab);
+  assert.ok(await page.locator(`.sprow[data-space="${sp.id}"]`).isVisible(), 'the space stays');
+
+  await t.hc.call('terminal.send', { terminal: sp.tabs[0].terminal, text: 'exit' });
+  await until(async () => !(await doc()).spaces.some((s) => s.id === sp.id), 'the space leaving the doc', 20000);
+  await page.waitForFunction((id) => !document.querySelector(`.sprow[data-space="${id}"]`), sp.id);
+});
+
 test('the console stayed clean', () => { assert.deepEqual(t.errors, []); });

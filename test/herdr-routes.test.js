@@ -226,6 +226,28 @@ test('a tab whose terminal exits on its own closes, and the space with its last 
   assert.equal((await t.get('/api/state')).spaces.some((s) => s.id === r.id), false);
 });
 
+test('a tab whose terminal was removed closes too; a tab with no terminal (a viewer) stays', async () => {
+  const folder = path.join(t.folder, 'removed');
+  fs.mkdirSync(folder);
+  const r = await t.api('/api/space/new', { name: 'Removed', folder });
+  const two = await t.api('/api/tab/new', { space: r.id });
+  const viewer = { id: 'tbviewer', name: 'notes', root: { id: 'tbviewer', type: 'row', children: [{ id: 'pv', type: 'block', content: { mod: 'markdown-viewer', props: { file: '/x.md' } } }] } };
+  for (;;) {
+    const { value, version } = await read();
+    value.spaces.find((s) => s.id === r.id).tabs.push(viewer);
+    try { await t.hc.call('doc.set', { name: NAME, value, version }); break; } catch (e) { if (!(e.data && e.data.kind === 'conflict')) throw e; }
+  }
+  await t.hc.call('terminal.kill', { terminal: two.terminal });
+  await t.hc.call('terminal.rm', { terminal: two.terminal });
+  for (let i = 0; (await docSpace(r.id)).tabs.some((x) => x.id === two.tab); i++) {
+    assert.ok(i < 250, 'the removed terminal\'s tab closes');
+    await new Promise((ok) => setTimeout(ok, 100));
+  }
+  await t.api('/api/tab/close', { space: r.id, tab: r.tab });
+  await new Promise((ok) => setTimeout(ok, 1000));
+  assert.deepEqual((await docSpace(r.id)).tabs.map((x) => x.id), ['tbviewer'], 'the viewer tab and its space stay');
+});
+
 test('a write is followed by an act and a state push on /live', async () => {
   const ws = new WebSocket(`${t.url.replace('http', 'ws')}/live`);
   const seen = [];
