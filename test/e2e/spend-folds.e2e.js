@@ -73,12 +73,12 @@ test('the sheet on a phone: schedules apart in the total, the bar and the space;
   await page.click('#menu-btn');
   await page.click('#spend-btn');
   await page.waitForSelector('#spend .urow');
-  assert.match(await page.locator('#spend .utot .ul').textContent(), /\$6\.00 schedules/);
-  assert.match(await page.locator('#spend .usplit.usch').textContent(), /Schedules \$6\.00.*Conversations \$59\.00/);
+  assert.match(await page.locator('#spend .ukey').textContent(), /hatched = schedules \$6\.00.*conversations \$59\.00/);
   assert.match(await page.locator('#spend .urow .unm').first().textContent(), /Home.*\$6\.00 schedules/);
-  assert.ok(await page.locator('#spend .ubarc .ustack i.sch').count() >= 1, 'a lighter segment for schedules');
+  assert.ok(await page.locator('#spend .ubarc .ustack i.sch').count() >= 1, 'a hatched segment for schedules');
 
-  await page.click(`#spend .urow[data-space="${S}"]`);
+  await page.click(`#spend .urow[data-row="${S}"]`);
+  await page.click(`#spend .urow[data-row="${S}"]`);
   await page.waitForSelector('#spend [data-sec="schedules"]');
   assert.deepEqual(await page.locator('#spend .uh2 span:first-child').allTextContents(), ['Conversations', 'Schedules', 'Other']);
   // The terminal: one row, its three sessions under it on tap.

@@ -83,7 +83,10 @@ test('the sheet: total, split, a bar per day, the spaces ranked; a day shows its
 });
 
 test('one space: its bars, tokens by kind, its conversations; back to all', async () => {
-  await page.click('#spend .urow[data-space]:first-child');
+  // A row: the first tap picks it out, the second opens it.
+  await page.click('#spend .urow[data-row]:first-child');
+  await page.waitForSelector('#spend .urow.on .uopen');
+  await page.click('#spend .urow[data-row]:first-child');
   await page.waitForSelector('#spend .uconv');
   assert.match(await page.locator('#spend .mh').textContent(), /Bows/);
   assert.equal(await page.locator('#spend .uv').textContent(), '$32.00');

@@ -1,5 +1,6 @@
 /* Usage by space (features/spend.js): the sheet from the foot menu, and the sparkline on its menu item.
-   Look: design mockup "Usage by space". Space colours come inline from each space's theme. */
+   Look: design mockup "Usage by space". Space colours come inline (features/spend.js colours): one per space, the
+   same in its segments, its row's track and its swatch. Schedules: that colour, hatched. */
 
 #spend .mb { padding: 2px 14px 18px; display: flex; flex-direction: column; gap: 14px; }
 #spend .mh .uback { margin: 0 4px 0 -10px; }
@@ -13,14 +14,13 @@
 .utot .uv { font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .utot .ul { color: var(--fg-3); font-size: 12.5px; }
 .usplit { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--fg-2); margin-top: -10px; }
-.usplit i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 .usplit .ut { color: var(--fg-3); }
-/* schedules: the same colour, lighter and striped */
-.ustack i.sch, .usplit i.sch { opacity: .5; background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,.28) 3px 5px); }
-.usplit i.sch { background-color: var(--fg-2); }
-.usplit i.cv { background: var(--fg-2); }
-.usplit.usch { margin-top: -10px; }
-.unm small.usc { color: var(--fg-3); }
+/* a space's swatch; .sch: schedules, the same colour hatched with the surface */
+.usw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.ustack i.sch, .usw.sch, .utrack i.sch { background-image: repeating-linear-gradient(135deg, transparent 0 2.5px, var(--bg) 2.5px 4.5px); }
+.ukey { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; font-size: 12px; color: var(--fg-2); margin-top: -8px; }
+.ukey .usw { width: 14px; height: 10px; margin-right: 0; }
+.ukey .ut { color: var(--fg-3); }
 .unote { font-size: 11.5px; color: var(--fg-3); margin-top: -10px; }
 
 /* the bars: one per day, stacked by space */
@@ -29,7 +29,8 @@
 .uchart.small .ucols { height: 90px; }
 .ubarc { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; padding: 0; border-radius: 3px 3px 0 0; position: relative; z-index: 1; }
 .ustack { width: 100%; display: flex; flex-direction: column-reverse; border-radius: 3px 3px 0 0; overflow: hidden; min-height: 0; }
-.ustack i { display: block; width: 100%; flex: none; }
+.ustack i { display: block; width: 100%; flex: none; box-sizing: border-box; border-top: 1px solid var(--bg); transition: opacity .15s; }
+.uchart.hl .ustack i:not(.on) { opacity: .22; }
 button.ubarc:hover .ustack { filter: brightness(1.15); }
 .ubarc.sel .ustack { outline: 1.5px solid var(--fg); outline-offset: 1px; }
 .ugrid { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line-2); pointer-events: none; }
@@ -37,6 +38,9 @@ button.ubarc:hover .ustack { filter: brightness(1.15); }
 .udays { display: flex; gap: 4px; margin-top: 5px; }
 .udays span { flex: 1; min-width: 0; text-align: center; font-size: 9.5px; color: var(--fg-3); white-space: nowrap; overflow: visible; }
 .utip { position: absolute; right: 4px; top: 0; z-index: 2; max-width: 75%; background: var(--surface-3); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 9px; font-size: 11.5px; line-height: 1.5; box-shadow: 0 6px 18px var(--shadow); cursor: pointer; }
+.utip.l { right: auto; left: 4px; } /* a day on the right half: the box on the left, off its bar */
+.utip .usw { width: 8px; height: 8px; margin-right: 3px; vertical-align: 0; }
+.utip div.on { font-weight: 650; }
 .utip div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .utip em { font-style: normal; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .utip .umore { color: var(--fg-3); }
@@ -47,13 +51,20 @@ button.ubarc:hover .ustack { filter: brightness(1.15); }
 .ulist { display: flex; flex-direction: column; gap: 2px; }
 .urow { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; padding: 8px 6px; border-radius: 10px; text-align: left; width: 100%; color: var(--fg); }
 .urow:hover { background: var(--surface-2); }
-.urow.none { opacity: .6; }
+.urow.none .unm { color: var(--fg-2); }
+.urow.on { background: var(--surface-2); }
+.urow.dim { opacity: .45; }
+.urow .uopen { color: var(--fg); font-weight: 600; }
+.umembers { padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.urow.sub { padding: 5px 6px; }
+.urow.sub .utile { width: 22px; height: 22px; font-size: 12px; }
+.urow.sub .cs { grid-column: 2 / 4; font-size: 11px; color: var(--fg-3); }
 .utile { grid-row: 1 / 3; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; border: 1.5px solid; }
 .utile.none { color: var(--fg-3); font-weight: 650; }
 .unm { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .unm small { font-weight: 400; color: var(--fg-3); font-size: 11px; margin-left: 6px; }
 .uamt { font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
-.utrack { height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; display: flex; }
+.utrack { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; display: flex; }
 .utrack i { display: block; height: 100%; }
 .upct { font-size: 11px; color: var(--fg-3); text-align: right; font-variant-numeric: tabular-nums; }
 
