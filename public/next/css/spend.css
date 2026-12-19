@@ -15,6 +15,12 @@
 .usplit { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--fg-2); margin-top: -10px; }
 .usplit i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 .usplit .ut { color: var(--fg-3); }
+/* schedules: the same colour, lighter and striped */
+.ustack i.sch, .usplit i.sch { opacity: .5; background-image: repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,.28) 3px 5px); }
+.usplit i.sch { background-color: var(--fg-2); }
+.usplit i.cv { background: var(--fg-2); }
+.usplit.usch { margin-top: -10px; }
+.unm small.usc { color: var(--fg-3); }
 .unote { font-size: 11.5px; color: var(--fg-3); margin-top: -10px; }
 
 /* the bars: one per day, stacked by space */
@@ -65,6 +71,17 @@ button.ubarc:hover .ustack { filter: brightness(1.15); }
 .uconv.kid { padding-left: 22px; }
 .uconv.kid .ct { font-weight: 500; color: var(--fg-2); }
 .uconv.more .aicon { background: none; }
+button.uconv { width: 100%; text-align: left; color: var(--fg); }
+button.uconv:hover { background: var(--surface-2); }
+.uconv.more .ct { font-weight: 500; color: var(--fg-2); }
+.uconv .ct small { font-weight: 400; color: var(--fg-3); }
+.uconv .uchev { display: inline-block; width: 14px; margin-left: 4px; color: var(--fg-3); font-size: 11px; text-align: center; }
+.uparts { padding-left: 22px; border-bottom: 1px solid var(--line); }
+.uparts .uconv { padding-top: 6px; padding-bottom: 6px; }
+.uparts .uconv:last-child { border-bottom: none; }
+.uconv.part .ct { font-weight: 500; color: var(--fg-2); }
+.uconv.part .aicon { background: none; }
+.uconv .aicon.clock svg, .uconv.other .aicon svg { color: var(--fg-2); }
 .ufoot { font-size: 11.5px; color: var(--fg-3); }
 
 @media (min-width: 900px) {

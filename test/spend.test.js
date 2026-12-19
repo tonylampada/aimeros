@@ -223,3 +223,118 @@ test('summarize: spaces ranked with Claude/Codex split by day; Unassigned last; 
   assert.equal(one.convs[0].kids[0].ended, true);
   assert.deepEqual(one.tokens, { in: 2e6, out: 1e6, w: 0, r: 0 });
 });
+
+test('the head: what started a transcript and the first thing asked, one line; a bare /model is skipped', async () => {
+  assert.equal(spend.promptLine('<command-message>brains</command-message>\n<command-name>/brains</command-name>\n<command-args># Ingest the inbox\nToday is 2026-12-07.</command-args>'), '/brains Ingest the inbox');
+  assert.equal(spend.promptLine('Fix the login bug\nthen the tests'), 'Fix the login bug');
+  assert.equal(spend.promptLine('<local-command-stdout>x</local-command-stdout>'), '');
+  const dir = tmp();
+  const p = path.join(dir, 'h.jsonl');
+  fs.writeFileSync(p, [
+    JSON.stringify({ type: 'attachment', entrypoint: 'sdk-cli' }),
+    JSON.stringify({ type: 'user', entrypoint: 'sdk-cli', message: { role: 'user', content: '<command-name>/model</command-name>' } }),
+    JSON.stringify({ type: 'user', isMeta: true, message: { role: 'user', content: 'Caveat: meta' } }),
+    JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Summarize the week' }] } }),
+  ].join('\n') + '\n');
+  const f = fresh('claude');
+  await spend.readHead(p, f);
+  assert.deepEqual([f.entry, f.prompt, f.hd], ['sdk-cli', 'Summarize the week', 1]);
+  assert.equal(spend.headless(f), true);
+  const c = path.join(dir, 'c.jsonl');
+  fs.writeFileSync(c, [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'th', source: 'exec', cwd: '/w' } }),
+    JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '# AGENTS.md instructions for /w' }] } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Review the diff' } }),
+  ].join('\n') + '\n');
+  const g = fresh('codex');
+  await spend.readHead(c, g);
+  assert.deepEqual([g.entry, g.prompt], ['exec', 'Review the diff']);
+  // The index reads the head of files it already had too.
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(path.join(home, 'projects', 'p'), { recursive: true });
+  fs.copyFileSync(p, path.join(home, 'projects', 'p', 's.jsonl'));
+  const ix = spend.open({ file: path.join(dir, 'ix.json'), claudeHome: home, now: () => Date.now() });
+  await ix.scan();
+  assert.equal(Object.values(ix.files())[0].prompt, 'Summarize the week');
+});
+
+test('runOf: a run\'s own transcript; one written in its terminal while it ran; a claude -p in its folder while it ran', () => {
+  const runs = [
+    { id: 'r1', schedule: '/w/.aimeros/schedules/a.md', name: 'a', kind: 'claude', space: 'spA', folder: '/w', terminal: 't9', started: T0, ended: T0 + 600e3, transcript: '/c/run1.jsonl' },
+    { id: 'r2', schedule: '/w/.aimeros/schedules/b.sh', name: 'b', kind: 'shell', space: 'spA', folder: '/w', terminal: 't8', started: T0 + 3600e3, ended: T0 + 3900e3 },
+    { id: 'r3', schedule: '/w/.aimeros/schedules/c.sh', name: 'c', kind: 'shell', space: 'spA', folder: '/w', terminal: 't7', started: T0 + 3500e3, ended: T0 + 7200e3 },
+  ];
+  assert.equal(ledgers.runOf('/c/run1.jsonl', { first: T0 + 5e3 }, null, runs).id, 'r1');
+  assert.equal(ledgers.runOf('/c/x.jsonl', { first: T0 + 60e3 }, { terminal: 't9' }, runs).id, 'r1', 'its terminal, in time');
+  assert.equal(ledgers.runOf('/c/x.jsonl', { first: T0 + 9000e3 }, { terminal: 't9' }, runs), null, 'its terminal, later: not the run');
+  assert.equal(ledgers.runOf('/c/x.jsonl', { first: T0 + 3590e3 }, { terminal: 't8' }, runs), null, 'a guessed terminal counts only while its run ran');
+  assert.equal(ledgers.runOf('/c/x.jsonl', { first: T0 + 3590e3 }, { terminal: 't8', exact: true }, runs).id, 'r2', 'an exact one, in the slack too');
+  const hl = { entry: 'sdk-cli', cwd: '/w/sub', first: T0 + 3700e3 };
+  assert.equal(ledgers.runOf('/c/h.jsonl', hl, null, runs).id, 'r2', 'claude -p under the folder while two ran: the latest started');
+  assert.equal(ledgers.runOf('/c/h.jsonl', { ...hl, entry: 'cli' }, null, runs), null, 'a person\'s session is not a script\'s');
+  assert.equal(ledgers.runOf('/c/h.jsonl', { ...hl, cwd: '/elsewhere' }, null, runs), null);
+  assert.equal(ledgers.runOf('/c/h.jsonl', hl, { terminal: 't5', exact: true }, runs), null, 'known exactly to be another terminal\'s');
+  const l = ledgers.open(null);
+  l.record('/c/h.jsonl', { space: 'spB', terminal: 't5' }, { exact: false });
+  assert.equal(l.markRun('/c/h.jsonl', runs[1]), true);
+  assert.equal(l.markRun('/c/h.jsonl', runs[1]), false);
+  l.record('/c/h.jsonl', { space: 'spB', terminal: 't6' }, { exact: false });
+  assert.equal(l.get('/c/h.jsonl').run.name, 'b', 'a later record keeps the run');
+  l.markRun('/c/new.jsonl', runs[0]);
+  assert.equal(l.get('/c/new.jsonl').space, 'spA');
+});
+
+test('summarize one space: a terminal\'s transcripts fold into one conversation; schedules apart with their runs; the rest in "other"', () => {
+  const now = T0 + 3600e3;
+  const day = spend.dayOf(T0);
+  const u = (usd) => ({ [day]: { 'claude-opus-5-5': { in: usd / 4 * 1e6, out: 0, w5: 0, w1: 0, r: 0, n: 1 } } });
+  const file = (extra, usd) => ({ kind: 'claude', cwd: '/w', first: T0, last: T0, days: u(usd), hd: 1, ...extra });
+  const files = {
+    '/c/s1.jsonl': file({ entry: 'cli', prompt: 'Plan the week' }, 4),
+    '/c/s2.jsonl': file({ entry: 'cli', prompt: 'Fix the build', last: T0 + 1 }, 6),
+    '/c/h1.jsonl': file({ entry: 'sdk-cli', prompt: '/brains Ingest the inbox Today is 2026-12-07.' }, 4),
+    '/c/h2.jsonl': file({ entry: 'sdk-cli', prompt: '/brains Ingest the inbox Today is 2026-12-08.' }, 4),
+    '/c/r1.jsonl': file({ entry: 'cli', prompt: 'Check the schedules' }, 2),
+    '/c/r2.jsonl': file({ entry: 'sdk-cli', prompt: 'x' }, 2),
+    '/c/r3.jsonl': file({ entry: 'sdk-cli', prompt: 'y' }, 4),
+    '/c/o1.jsonl': file({ entry: 'sdk-cli', prompt: '/brains Refresh the mind 2026-12-01' }, 4),
+    '/c/o2.jsonl': file({ entry: 'sdk-cli', prompt: '/brains Refresh the mind 2026-12-02' }, 4),
+    '/c/o3.jsonl': file({ entry: 'sdk-cli', prompt: 'Weekly report' }, 4),
+    '/c/n1.jsonl': file({ entry: 'sdk-cli', prompt: 'nowhere' }, 4),
+  };
+  const run = (id, name, space = 'spA') => ({ id, schedule: `/w/.aimeros/schedules/${name}`, name, space, started: T0 });
+  const ledger = {
+    convs: {
+      '/c/s1.jsonl': { space: 'spA', terminal: 't1', title: null },
+      '/c/s2.jsonl': { space: 'spA', terminal: 't1', title: 'Selma' },
+      '/c/h1.jsonl': { space: 'spA', terminal: 't1' },
+      '/c/h2.jsonl': { space: 'spA', terminal: 't1' },
+      '/c/r1.jsonl': { space: 'spA', terminal: 't1', run: run('ra', 'watch') },
+      '/c/r2.jsonl': { space: null, run: run('rb', 'ingest') },
+      '/c/r3.jsonl': { space: 'spA', run: run('rc', 'ingest') },
+      '/c/o1.jsonl': { space: 'spA' }, '/c/o2.jsonl': { space: 'spA' }, '/c/o3.jsonl': { space: 'spA' },
+      '/c/n1.jsonl': { space: null, run: run('rd', 'lost', null) },
+    },
+    spaces: { spA: { name: 'A' } },
+  };
+  const all = spend.summarize({ files, ledger, days: 7, now });
+  const a = all.spaces.find((s) => s.id === 'spA');
+  assert.equal(+a.usd.toFixed(2), 38);
+  assert.equal(+a.sched.toFixed(2), 8);
+  assert.equal(+a.schedByDay[6].toFixed(2), 8);
+  assert.equal(+all.total.sched.toFixed(2), 12);
+  assert.equal(all.spaces.find((s) => s.id === spend.SCHED).name, 'Schedules with no space');
+  const one = spend.summarize({ files, ledger, days: 7, now, space: 'spA', runs: { rb: { result: 'ok' } } });
+  assert.equal(one.convs.length, 1, 'one terminal, one row');
+  const c = one.convs[0];
+  assert.deepEqual([c.title, c.sessions, c.headless, +c.usd.toFixed(2)], ['Selma', 2, 2, 18]);
+  assert.deepEqual(c.parts.map((p) => [p.title, p.n, +p.usd.toFixed(2), p.headless]),
+    [['/brains Ingest the inbox Today is', 2, 8, true], ['Fix the build', 1, 6, false], ['Plan the week', 1, 4, false]]);
+  assert.deepEqual(one.schedules.map((s) => [s.name, s.runs.length, +s.usd.toFixed(2)]), [['ingest', 2, 6], ['watch', 1, 2]]);
+  assert.equal(one.schedules[0].runs.find((r) => r.id === 'rb').result, 'ok');
+  assert.deepEqual([one.other.n, one.other.headless, +one.other.usd.toFixed(2)], [3, 3, 12]);
+  assert.deepEqual(one.other.groups.map((g) => [g.title, g.n]), [['/brains Refresh the mind', 2], ['Weekly report', 1]]);
+  // An untitled terminal is named by its first session's prompt.
+  delete ledger.convs['/c/s2.jsonl'].title;
+  assert.equal(spend.summarize({ files, ledger, days: 7, now, space: 'spA' }).convs[0].title, 'Plan the week');
+});
