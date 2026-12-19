@@ -159,7 +159,7 @@ test('a notice leaves on its own; the conversation in front, a silent space and 
   await page.waitForFunction(() => AM.sounds.global.toast === true);
 });
 
-test('phone: the notice sits under the header, clear of the composer, and a tap opens the chat', async () => {
+test('phone: the notice sits just above the composer, clear of the header, and a tap opens the chat', async () => {
   const phone = await t.newPage({ viewport: PHONE, path: `/#/s/${t.spaces[0].id}/${term(0)}/chat` });
   await phone.evaluate(() => { AM.sounds.player = () => {}; });
   await phone.waitForFunction(() => AM.sounds.global.on === true);
@@ -171,6 +171,7 @@ test('phone: the notice sits under the header, clear of the composer, and a tap 
   assert.ok(box.x >= 0 && box.x + box.width <= PHONE.width, JSON.stringify(box));
   assert.ok(box.y >= head.y + head.height, 'under the header');
   assert.ok(box.y + box.height <= comp.y, `above the composer: ${JSON.stringify({ box, comp })}`);
+  assert.ok(comp.y - (box.y + box.height) <= 24, `resting on the composer: ${JSON.stringify({ box, comp })}`);
   await phone.tap('#mseg [data-m="panes"]');
   await n.tap();
   await phone.waitForFunction((a) => AM.sel.conv === a && document.body.dataset.m === 'chat', term(0, 1));

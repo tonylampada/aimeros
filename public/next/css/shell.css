@@ -249,8 +249,8 @@ body.reordering iframe { pointer-events: none; }
   #mseg button svg { width: 19px; height: 19px; }
   #mseg button.on { background: var(--surface-3); color: var(--fg); }
   #mseg-count:empty { display: none; }
-  /* notices sit under the header and the chip row, so the composer and the keyboard stay free */
-  #notices { top: calc(env(safe-area-inset-top, 0px) + 108px); bottom: auto; left: 12px; right: 12px; width: auto; }
+  /* notices sit just above the composer (features/notices.js sets bottom from its top), so the header stays free */
+  #notices { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); left: 12px; right: 12px; width: auto; }
   .notice { animation-name: am-pop; }
   .notice .nx { width: 36px; height: 36px; }
 }

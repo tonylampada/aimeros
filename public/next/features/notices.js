@@ -1,7 +1,7 @@
 // Notices: the card that comes with a notification sound and says where it came from. features/sounds.js
 // calls AM.notices.show for every sound it plays, so the rules are the sounds' own: the space's switch, the
-// conversation being watched, one per event type every few seconds. Bottom right on the desk, under the
-// header on the phone (the composer stays free). A card lasts LIFE ms, they stack, ✕ dismisses, a click opens
+// conversation being watched, one per event type every few seconds. Bottom right on the desk, just above the
+// composer on the phone (the header and the tabs stay free). A card lasts LIFE ms, they stack, ✕ dismisses, a click opens
 // the conversation. Each is drawn in its space's theme, like the space's row in the sidebar.
 const LIFE = 6000;
 const MAX = 4;
@@ -15,6 +15,18 @@ export function mount(AM) {
   box.id = 'notices';
   box.setAttribute('aria-live', 'polite');
   document.body.appendChild(box);
+
+  // Phone: rest on the composer's top edge, wherever the keyboard and a growing draft have put it.
+  let watched = null;
+  function place() {
+    if (!AM.ui.isPhone()) { box.style.bottom = ''; return; }
+    const comp = document.getElementById('composer');
+    if (comp && comp !== watched && window.ResizeObserver) { watched = comp; new ResizeObserver(place).observe(comp); }
+    const r = comp && comp.getClientRects().length ? comp.getBoundingClientRect() : null;
+    box.style.bottom = r && r.height ? `${Math.max(12, Math.round(window.innerHeight - r.top + 8))}px` : '';
+  }
+  addEventListener('resize', place);
+  if (window.visualViewport) visualViewport.addEventListener('resize', place);
 
   const spaces = () => (AM.state && AM.state.spaces) || [];
   const convOf = (address) => {
@@ -66,6 +78,7 @@ export function mount(AM) {
       else if (sched) AM.emit('schedules.open');
       else if (sp) AM.select({ space: sp.id });
     };
+    place();
     box.appendChild(el);
     while (box.children.length > MAX) box.firstElementChild.remove();
     arm();
