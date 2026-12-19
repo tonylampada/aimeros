@@ -28,9 +28,15 @@ test.after(async () => {
   await c.stop();
 });
 
-test('a doc with no spaces array throws 409', async () => {
+test('a doc that was never written is created by the first mutate', async () => {
   assert.deepEqual(herdr.doc, { spaces: [] }, 'a null doc reads as no spaces');
-  await assert.rejects(herdr.mutate((d) => { d.spaces = []; }), (e) => e.status === 409);
+  assert.equal((await read()).value, null);
+  await herdr.mutate((d) => { d.spaces.push({ id: 'sp0', name: 'First', folder: '/f', tabs: [] }); });
+  assert.deepEqual((await read()).value, { spaces: [{ id: 'sp0', name: 'First', folder: '/f', tabs: [] }] });
+  assert.equal(herdr.doc.spaces[0].name, 'First');
+});
+
+test('a doc with no spaces array throws 409', async () => {
   await write({ tabs: [] });
   await assert.rejects(herdr.mutate(() => {}), (e) => e.status === 409);
   assert.deepEqual((await read()).value, { tabs: [] }, 'and leaves it alone');
