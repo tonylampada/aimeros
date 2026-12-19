@@ -8,7 +8,6 @@
 ## Ideias
 
 - [ ] **Busca**: procurar em todas as conversas e transcrições ("onde a gente falou do VAPID?") e pular para a mensagem.
-- [ ] **Caixa de pendências**: uma tela com tudo que espera você (agentes travados, perguntas, mensagens destacadas não vistas, schedules que falharam), por space.
 - [ ] **Compartilhar para o AimerOS no iOS**: o "Compartilhar" de qualquer app manda texto ou link para um agente. É um web share target do app na Tela de Início, sem Xcode.
 - [ ] **Resumo do space**: ao abrir um space parado há horas, um parágrafo com o que cada conversa fez e onde parou.
 - [ ] **Retomar conversa encerrada**: reabrir uma conversa que terminou (`claude --resume`) com um toque.
@@ -16,10 +15,11 @@
 - [ ] **Pré-carregar conversas trabalhando**: o cache do chat no browser guarda as que você abriu; carregar também as que estão trabalhando, para trocar sem espera.
 - [ ] **Alerta de gasto**: aviso quando um space ou schedule passa de um valor por dia (os dados já estão em Usage by space).
 
-Prioridade sugerida: compartilhar no iOS, caixa de pendências e busca, nessa ordem.
+Prioridade sugerida: compartilhar no iOS e busca, nessa ordem.
 
 ## Feito
 
+- [x] **Cartão de bloqueado**: quando o agente trava num menu (permissão, pergunta, plano, limite, confiar na pasta), um cartão no lugar do composer diz o porquê e responde com um toque; some quando ele destrava, daqui ou do terminal.
 - [x] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver olhando.
 - [x] **Anexar do celular para o agente**: foto, câmera, arquivo ou colar, direto no chat.
 - [x] **Custo e contexto**: anel de contexto por conversa e Usage by space (custo por space, schedules à parte, por conversa).

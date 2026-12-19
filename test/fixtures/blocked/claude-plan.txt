@@ -1,0 +1,33 @@
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+   Here is Claude's plan:
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Plan: add one-line README.md
+
+   Context
+
+   Repo at /home/dev/repos/devbot has no README, no commits on master, and an untracked a.txt. Add a minimal README.md.
+
+   Steps
+
+   - Create README.md at repo root with one line stating what the project is (one-line summary).
+   - Leave a.txt untouched; do not stage it.
+   - Commit only README.md on master (CLAUDE.md allows committing without asking), message ending with the Co-Authored-By trailer.
+
+   Verification
+
+   - cat README.md shows exactly one line.
+   - git status shows README.md committed and a.txt still untracked.
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+  ────────────────────────────────────────────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · ~/.claude/plans/plan-adding-a-one-line-greedy-meadow-of-5f0c2d1e-7a3b-4c8d-9e1f-0a1b2c3d4e5f.md · esc to cancel

@@ -1,0 +1,5 @@
+$ ./deploy.sh staging
+Building image… done
+Pushing to registry… done
+The staging database has 3 pending migrations.
+Apply them now? [y/N]

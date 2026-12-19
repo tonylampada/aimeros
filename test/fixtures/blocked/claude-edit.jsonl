@@ -1,0 +1,4 @@
+{"type": "user", "uuid": "u1", "timestamp": "2026-12-19T12:00:00Z", "message": {"role": "user", "content": "Look at the repo, then push."}}
+{"type": "assistant", "uuid": "a1", "timestamp": "2026-12-19T12:00:01Z", "message": {"role": "assistant", "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": "toolu_read1", "name": "Read", "input": {"file_path": "/home/dev/repos/devbot/a.txt"}}]}}
+{"type": "user", "uuid": "r1", "timestamp": "2026-12-19T12:00:02Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_read1", "content": "1\thi"}]}}
+{"type": "assistant", "uuid": "a2", "timestamp": "2026-12-19T12:00:01Z", "message": {"role": "assistant", "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": "toolu_edit1", "name": "Edit", "input": {"replace_all": false, "file_path": "/home/dev/repos/devbot/a.txt", "old_string": "hi", "new_string": "hello"}}]}}

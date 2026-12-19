@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Fable 5.2 · Claude Max
+ ▝▝   ▝▝   /home/dev/repos/devbot
+
+❯ Add the export button to the toolbar
+
+● I'll add the button next to the share menu.
+
+  ⎿  You've hit your Fable limit · resets Dec 21, 4am (America/Sao_Paulo)
+
+────────────────────────────────────────────────────────────────────────────────
+ What do you want to do?
+
+ ❯ 1. Stop and wait for limit to reset
+   2. Wait here, continue automatically at Dec 21, 4am
+   3. Add funds to continue with usage credits
+
+ Enter to confirm · Esc to cancel

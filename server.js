@@ -83,6 +83,9 @@ const unseen = require('./lib/unseen').open(path.join(STATE, 'unseen.json'), {
 const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says, unseen: unseen.marks });
 const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, presence, STATE, ROOT: __dirname });
 var reap = routes.ctx.tabs.reap;
+// The blocked card (lib/routes/blocked.js) reads transcripts the way the chat does, and the tests' statuses.
+routes.ctx.mapOf = (t) => (fakeStatus && fakeMap(t.address)) || resolve(t);
+routes.ctx.fakeStatus = fakeStatus;
 let stateTimer, stateRev = 0;
 function stateSoon() {
   clearTimeout(stateTimer);
@@ -148,8 +151,37 @@ function pushChat(addr, targets) {
     }
 }
 setInterval(() => {
-  for (const addr of new Set([...clients].map((c) => c.watch).filter(Boolean))) pushChat(addr, clients);
+  for (const addr of new Set([...clients].map((c) => c.watch).filter(Boolean))) { pushChat(addr, clients); pushBlocked(addr); }
 }, 700);
+
+// The blocked card, pushed to the sockets watching a conversation: read again at most every 1.2 s while the
+// terminal is blocked, and `card: null` once when it no longer is (docs/internals.md, "Blocked card").
+const blockedSeen = new Map(); // address -> {at, json, busy}
+function pushBlocked(addr) {
+  const t = terminals.find((x) => x.address === addr);
+  const isBlocked = !!(t && t.state === 'live' && t.status && t.status.state === 'blocked');
+  let b = blockedSeen.get(addr);
+  if (!isBlocked) {
+    if (b) { blockedSeen.delete(addr); sendBlocked(addr, 'null'); }
+    return;
+  }
+  if (!b) blockedSeen.set(addr, (b = { at: 0, json: null, busy: false }));
+  if (b.busy || Date.now() - b.at < 1200) return;
+  b.busy = true;
+  routes.ctx.blocked.card(addr).then((card) => {
+    b.at = Date.now(); b.busy = false;
+    if (blockedSeen.get(addr) !== b) return;
+    b.json = JSON.stringify(card);
+    sendBlocked(addr, b.json);
+  }, (e) => { b.at = Date.now(); b.busy = false; console.error('blocked', e.message); });
+}
+function sendBlocked(addr, json) {
+  for (const c of clients) {
+    if (c.watch !== addr || c.readyState !== 1 || c.blockedJson === json) continue;
+    c.blockedJson = json;
+    c.send(`{"type":"blocked","t":${JSON.stringify(addr)},"card":${json}}`);
+  }
+}
 
 // ---- http ----
 // The whole icon set (favicon, apple-touch-icon, manifest icons, header mark) follows this: full-draw (the identity), 1 bullseye, 2 drawn bow, 3 archer A.
@@ -320,7 +352,7 @@ function liveSocket(ws) {
     try {
       const msg = JSON.parse(m);
       if (msg.type === 'watch') {
-        ws.watch = msg.t || null; ws.mapPath = undefined;
+        ws.watch = msg.t || null; ws.mapPath = undefined; ws.blockedJson = undefined;
         ws.held = msg.boot ? { boot: msg.boot, path: msg.path || null, rev: msg.rev } : null;
         if (ws.watch) { markSeen(ws.watch); pushChat(ws.watch, [ws]); }
       }
