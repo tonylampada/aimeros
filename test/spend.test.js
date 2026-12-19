@@ -11,6 +11,7 @@ const { cost, priceOf } = require('../lib/prices');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aimeros-spend-'));
 const T0 = new Date(2026, 11, 10, 9, 0, 0).getTime();
+const DAY = 86400e3;
 const iso = (ms) => new Date(ms).toISOString();
 const claudeEntry = ({ id, ms = T0, model = 'claude-opus-5-5', u, cwd = '/w/proj', session = 'sess-1' }) => JSON.stringify({
   type: 'assistant', timestamp: iso(ms), cwd, sessionId: session, requestId: 'req_' + id,
@@ -141,7 +142,7 @@ test('ledger: an exact entry is not replaced by a guess; closed spaces keep thei
   assert.equal(L.record('/t/a.jsonl', { space: 'sp2', terminal: 't9' }, { exact: false }), false);
   assert.equal(L.get('/t/a.jsonl').space, 'sp1');
   L.spaces([{ id: 'sp2', name: 'Two', theme: null }]);
-  assert.deepEqual(L.data.spaces.sp1, { name: '🏹 Bows', theme: 'nord', closed: true });
+  assert.deepEqual(L.data.spaces.sp1, { name: '🏹 Bows', theme: 'nord', folder: null, closed: true });
   L.save();
   const back = ledgers.open(path.join(dir, 'ledger.json'));
   assert.equal(back.get('/t/a.jsonl').title, 'Lead');
@@ -163,6 +164,24 @@ test('guess: the session id in argv wins; else same folder and alive across the 
   const w = ledgers.guess({ kind: 'codex', cwd: '/w/q', first: T0, last: T0 + 1000 }, terms);
   assert.equal(w.terminal, 't5');
   assert.equal(w.space, 'spA', 'a worker counts in its lead\'s space');
+  // A resumed session that outlived every terminal: one that overlaps it.
+  const long = ledgers.guess({ kind: 'claude', cwd: '/w/p', first: T0 - 30 * DAY, last: T0 }, terms);
+  assert.equal(long.terminal, 't2', 'an agent of its kind before a longer overlap');
+  assert.equal(long.how, 'cwd and overlapping time');
+});
+
+test('byFolder: the space of the other transcripts of that folder; else the one space whose folder holds it; else one of the same name', () => {
+  const spaces = { a: { name: 'A', folder: '/r/aimeros' }, b: { name: 'B', folder: '/r/dm' }, c: { name: 'C', folder: '/r/dm' }, d: { name: 'D', folder: '/r/devbot' } };
+  const files = { '/1': { cwd: '/r/dm' }, '/2': { cwd: '/r/dm' }, '/3': { cwd: '/r/dm' }, '/4': { cwd: '/r/x' }, '/5': { cwd: '/r/x' } };
+  const convs = { '/1': { space: 'b' }, '/2': { space: 'b' }, '/3': { space: 'c' }, '/4': { space: 'b' }, '/5': { space: 'c' } };
+  const ctx = { convs, files, spaces };
+  assert.deepEqual(ledgers.byFolder({ cwd: '/r/dm' }, ctx), { space: 'b', how: 'same folder as its other transcripts' });
+  assert.equal(ledgers.byFolder({ cwd: '/r/x' }, ctx), null, 'split evenly: no answer');
+  assert.equal(ledgers.byFolder({ cwd: '/r/aimeros/lib' }, ctx).space, 'a');
+  assert.equal(ledgers.byFolder({ cwd: '/r/dm/sub' }, { spaces }), null, 'two spaces share that folder');
+  assert.equal(ledgers.byFolder({ cwd: '/h/.treehouse/aimeros-1/2/aimeros' }, ctx).space, 'a');
+  assert.equal(ledgers.byFolder({ cwd: '/r/devbot.ui' }, ctx).space, 'd');
+  assert.equal(ledgers.byFolder({ cwd: '/elsewhere/thing' }, ctx), null);
 });
 
 test('summarize: spaces ranked with Claude/Codex split by day; Unassigned last; one space nests workers under their lead', () => {
