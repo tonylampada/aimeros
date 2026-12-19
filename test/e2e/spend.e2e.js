@@ -11,7 +11,7 @@ const { open, PHONE } = require('./harness');
 const HOUR = 3600e3, DAY = 86400e3;
 let t, page;
 const iso = (ms) => new Date(ms).toISOString();
-const claudeLines = (id, ms, model, i, o, cw, cr) => JSON.stringify({ type: 'assistant', timestamp: iso(ms), cwd: '/w/bows', sessionId: id,
+const claudeLines = (id, ms, model, i, o, cw, cr, cwd = '/w/bows') => JSON.stringify({ type: 'assistant', timestamp: iso(ms), cwd, sessionId: id,
   message: { id: `msg_${id}_${ms}`, model, role: 'assistant', content: [{ type: 'text', text: 'ok' }],
     usage: { input_tokens: i, output_tokens: o, cache_creation_input_tokens: cw, cache_read_input_tokens: cr } } });
 
@@ -27,8 +27,8 @@ test.before(async () => {
     claudeLines('aaaa-bows', now - HOUR, 'claude-opus-5-5', 1e6, 1e6, 0, 0),
     claudeLines('aaaa-bows', now - DAY, 'claude-opus-5-5', 2e6, 0, 0, 0),
   ].join('\n') + '\n');
-  // Nobody's: $1 of Haiku 4.5.
-  fs.writeFileSync(path.join(proj, 'bbbb-lost.jsonl'), claudeLines('bbbb-lost', now - HOUR, 'claude-haiku-4-5', 1e6, 0, 0, 0) + '\n');
+  // Nobody's (a folder no space has): $1 of Haiku 4.5.
+  fs.writeFileSync(path.join(proj, 'bbbb-lost.jsonl'), claudeLines('bbbb-lost', now - HOUR, 'claude-haiku-4-5', 1e6, 0, 0, 0, '/w/nobody') + '\n');
   // Export: a Codex rollout, $2 + $10 of gpt-6-sol today.
   const d = new Date(now), pad = (n) => String(n).padStart(2, '0');
   const cdir = path.join(t.env.AIMEROS_CODEX_HOME, 'sessions', String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()));
