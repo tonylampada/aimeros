@@ -107,6 +107,9 @@ export function mount(AM) {
   let first = true;
   function check() {
     const st = AM.state;
+    // A schedule's run tab finishing is not news: its result is (only a failure, unless the schedule says `always`).
+    const runTerms = new Set();
+    for (const s of st.schedules?.list || []) for (const r of s.runs || []) if (r.terminal) runTerms.add(r.terminal);
     for (const sp of st.spaces || []) {
       for (const c of sp.convs) {
         const was = status.get(c.address);
@@ -114,7 +117,7 @@ export function mount(AM) {
         if (first || was === c.status || c.worker) continue;
         if (c.status === 'blocked') sounds.play('blocked', sp.id, { conv: c.address });
         else if (c.status === 'error') { if (!watching(c.address)) sounds.play('error', sp.id, { conv: c.address }); }
-        else if (was === 'working' && (c.status === 'done' || c.status === 'idle') && !watching(c.address)) sounds.play('reply', sp.id, { conv: c.address });
+        else if (was === 'working' && (c.status === 'done' || c.status === 'idle') && !watching(c.address) && !runTerms.has(c.address)) sounds.play('reply', sp.id, { conv: c.address });
       }
     }
     for (const s of st.schedules?.list || []) {
@@ -122,7 +125,7 @@ export function mount(AM) {
       const was = runs.get(s.id);
       runs.set(s.id, id);
       if (first || !id || was === id || s.notify === 'never') continue;
-      if (s.last.result === 'ok') sounds.play('run', s.space, { sched: s });
+      if (s.last.result === 'ok') { if (s.notify === 'always') sounds.play('run', s.space, { sched: s }); }
       else if (s.last.result === 'fail' || s.last.result === 'timeout') sounds.play('fail', s.space, { sched: s });
     }
     first = false;
