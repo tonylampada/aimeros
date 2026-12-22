@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // A stand-in for an agent's permission menu, for the blocked card's tests: drawn the way Claude Code draws one,
 // driven by the same keys (up, down, enter; tab on "No" opens a field). It prints what was picked.
-// The key "x" swaps to another question, so a test can make a card stale.
+// The key "x" swaps to another question, so a test can make a card stale; ctrl+r asks the first one again.
+// A test runs it as the terminal's own program (boot's `argv`), not from a shell: a shell is the user's, its
+// startup takes what their .bashrc takes, and a command typed while this still runs is read by this.
 const MENUS = [
   { prompt: 'Do you want to proceed?', head: [' Bash command', '', ' npm test --silent'], rows: ['Yes', "Yes, and don't ask again for npm test", 'No'], hint: 'tab to amend · esc to cancel' },
   { prompt: 'Do you want to make this edit to notes.md?', head: [' Edit file', ' notes.md'], rows: ['Yes', 'No'], hint: 'tab to amend · esc to cancel' },
@@ -26,6 +28,7 @@ process.stdin.setRawMode(true);
 process.stdin.on('data', (b) => {
   let s = b.toString('utf8').replace(/\x1b\[20[01]~/g, '');
   if (s.includes('\x03')) process.exit(0);
+  if (s.includes('\x12')) { menu = 0; sel = 0; field = null; done = null; return draw(); }
   if (done) return;
   const m = MENUS[menu];
   if (field != null) {

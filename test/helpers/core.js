@@ -80,6 +80,8 @@ function freePort() {
   });
 }
 
+// boot({spaces: [{name, tabs, argv}]}): `argv` is what each tab of that space runs, bash when not given. A test
+// that needs a program on the screen gives it here: bash is the user's, and starts when their .bashrc is done.
 async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) {
   const c = await core();
   const { hc } = c;
@@ -105,7 +107,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       for (let n = 1; n <= (w.tabs == null ? 1 : w.tabs); n++) {
         const id = `tb${hex()}`;
         const t = await hc.call('terminal.run', {
-          argv: ['bash'], cwd: folder, keep: true, no_parent: true,
+          argv: w.argv || ['bash'], cwd: folder, keep: true, no_parent: true,
           labels: { 'herdr.space': sp.id, 'herdr.tab': id, where: `${w.name} / ${n}` },
         });
         sp.tabs.push({ id, name: '', root: { id, type: 'row', children: [{ id: `p${hex()}`, type: 'block', content: { terminal: t.address } }] } });

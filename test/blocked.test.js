@@ -111,14 +111,16 @@ test('a numbered list in the scrollback is not a menu', () => {
 });
 
 test('routes: the card of a blocked terminal, a tap that moves and picks, words through tab, and a stale option', { timeout: 60000 }, async (t) => {
-  const s = await boot({ spaces: [{ name: 'Blk', tabs: 1 }] });
+  // The stand-in is the terminal's program. No shell: nothing waits on a .bashrc, and no command is typed.
+  const s = await boot({ spaces: [{ name: 'Blk', tabs: 1, argv: [process.execPath, path.join(F, 'fake-tui.js')] }] });
   t.after(() => s.stop());
   const term = s.spaces[0].tabs[0].terminal;
   const read = async () => (await s.hc.call('terminal.read', { terminal: term })).text;
   const until = async (re, ms = 8000) => { const end = Date.now() + ms; let x; while (Date.now() < end) { x = await read(); if (re.test(x)) return x; await sleep(100); } assert.fail(`screen never matched ${re}:\n${x}`); };
+  // ctrl+r: the first question again, whatever it shows now.
   const start = async () => {
-    await s.hc.call('terminal.send', { terminal: term, text: `clear; node ${path.join(F, 'fake-tui.js')}`, force: true });
-    await until(/❯ 1\. Yes/);
+    await s.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+r'] });
+    await until(/Do you want to proceed\?[^]*❯ 1\. Yes/);
   };
   const post = (body) => fetch(s.url + '/api/blocked/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -136,7 +138,6 @@ test('routes: the card of a blocked terminal, a tap that moves and picks, words 
   let r = await post({ t: term, option: c.options[1].id });
   assert.equal(r.status, 200, await r.text());
   await until(/picked: 2\. Yes, and don't ask again for npm test/);
-  await s.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+c'] });
 
   // "No" with words: down twice, tab, then the words and enter.
   await start();
@@ -145,7 +146,6 @@ test('routes: the card of a blocked terminal, a tap that moves and picks, words 
   r = await post({ t: term, option: '3. No', text: 'run only the unit tests' });
   assert.equal(r.status, 200, await r.text());
   await until(/told: run only the unit tests/);
-  await s.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+c'] });
 
   // The question changed under the card: the old option is refused, and no key went.
   await start();
@@ -157,6 +157,5 @@ test('routes: the card of a blocked terminal, a tap that moves and picks, words 
   const now = await read();
   assert.match(now, /❯ 1\. Yes/, 'the highlight did not move');
   assert.equal((await s.get(`/api/blocked?t=${term}`)).card.title, 'Do you want to make this edit to notes.md?');
-  await s.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+c'] });
   await s.api('/api/test/status', { terminal: term, status: null });
 });

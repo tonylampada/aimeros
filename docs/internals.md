@@ -340,7 +340,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 - `boot()` resolves once `/api/state` shows every seeded space and terminal. Seeded tabs have `name: ""` and ids like the Herdr app's (`sp…`, `tb…`).
 - `t.api` and `t.get` throw an `Error` whose message is the server's `error`, with `.status` and `.body`.
 - `t.env` carries `AIMEROS_URL`, `AIMEROS_PORT` and `AIMEROS_STATE` for a child process. `t.log()` is the server's output so far.
-- `boot({spaces})` takes `{name, tabs}` with `tabs` a count. One file should boot once, in `test.before`, and stop in `test.after`.
+- `boot({spaces})` takes `{name, tabs, argv}` with `tabs` a count and `argv` what each tab runs (bash when not given). A test that needs a program on the screen gives it as `argv` and does not type a command into the shell: bash there is the user's own, it is ready when their `.bashrc` is done, and a command typed while a program still runs is read by that program. One file should boot once, in `test.before`, and stop in `test.after`.
 
 ## Details: panes on the server
 
@@ -474,7 +474,7 @@ While the conversation on screen is `blocked`, a card takes the composer's place
 - **Live.** `server.js` pushes `{type: "blocked", t, card}` to the sockets watching that chat: read again at most every 1.2 s while the terminal is blocked, sent when it changed, and `card: null` once when it is not.
 - **Client** (`features/blocked.js`, `css/blocked.css`). `#blocked` sits after `#dock` in `#chat`; `#chat.blk` hides the dock. Shown in chat mode while the selected conversation's status is `blocked`; it asks `GET /api/blocked` once per blocked spell, then follows the pushes. Buttons for options (short ones side by side), a field with a send button for each free-text option, a "terminal" button that switches to terminal mode. A 409 toasts and reads the card again. When the status leaves `blocked` after a tap here, "✓ Answered" toasts and the composer is back. Workers get the card too; nothing about it notifies.
 - **Not covered.** Codex's own folder trust question comes before Codex reports any status, so hc does not call it blocked and no card shows. Multi-select questions get their rows as buttons, one pick each.
-- **Tests.** `test/blocked.test.js`: the fixtures in `test/fixtures/blocked/` (screens captured from Claude Code and Codex, content made up) and, on a scratch core, the routes against `fake-tui.js`, a stand-in menu that prints what it got. `test/e2e/blocked.e2e.js`: on a phone. `test/e2e/blocked-live.e2e.js` runs real Claude Code (Haiku) and Codex, only with `AIMEROS_LIVE_AGENTS=1`.
+- **Tests.** `test/blocked.test.js`: the fixtures in `test/fixtures/blocked/` (screens captured from Claude Code and Codex, content made up) and, on a scratch core, the routes against `fake-tui.js`, a stand-in menu that prints what it got; it is the tab's own program (`argv`), and ctrl+r puts its first question back. `test/e2e/blocked.e2e.js`: on a phone; the stale card is made by holding the `blocked` pushes back with `context.routeWebSocket` (the page's socket calls core.js's own `emit`, so replacing `AM.emit` holds nothing). `test/e2e/blocked-live.e2e.js` runs real Claude Code (Haiku) and Codex, only with `AIMEROS_LIVE_AGENTS=1`.
 
 ## Details: panes in the browser
 
