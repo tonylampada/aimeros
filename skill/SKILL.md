@@ -9,7 +9,7 @@ The user watches your terminal in a space with conversations and shared panes. R
 
 - **Set up voice for the user** or troubleshoot the microphone or speech. Follow [voice-setup.md](voice-setup.md) through the round trip, even when settings start empty.
 - **Change settings** or choose a different voice in one space. Read [settings.md](settings.md).
-- **Show a file, page or live status** with `aimeros pane open <path-or-url>`. Read [panes.md](panes.md) for placement, switching and closing.
+- **Show a file, page or live status** with `aimeros pane open <path-or-url>`, or a diagram the user can draw on (a `.excalidraw` file). Read [panes.md](panes.md) for placement, switching and closing.
 - **Run something on a schedule** (a script or a Claude prompt, daily, on weekdays, every 2 h): write a file in the space's `.aimeros/schedules/`. Read [schedules.md](schedules.md).
 - **Highlight a decision, result or blocker** with `aimeros say "…"`. Keep it to one or two sentences.
 - **Reach the user while they are away** (a long task done, a blocker, a failure) with `aimeros notify "…"`: a push to their phone. Blocked conversations, long turns ending and failed schedules already push on their own. Sparingly, and never for a reply to what they just asked. Read [notify.md](notify.md).

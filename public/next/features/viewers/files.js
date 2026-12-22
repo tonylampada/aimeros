@@ -77,22 +77,6 @@ async function diagram(pre, text) {
   pre.replaceChildren(img);
 }
 
-async function drawing(text) {
-  const scene = JSON.parse(text);
-  if (!Array.isArray(scene.elements)) throw new Error('Invalid drawing.');
-  window.EXCALIDRAW_ASSET_PATH = new URL('./vendor/excalidraw/', import.meta.url).href;
-  await vendor('react.production.min');
-  await vendor('react-dom.production.min');
-  await vendor('excalidraw/excalidraw.production.min');
-  const lib = window.ExcalidrawLib;
-  const svg = await lib.exportToSvg({
-    elements: lib.restoreElements(scene.elements.filter(e => !e.isDeleted), null),
-    files: scene.files || {},
-    appState: { exportBackground: true, viewBackgroundColor: scene.appState?.viewBackgroundColor || '#fff' },
-  });
-  return svgImage(new XMLSerializer().serializeToString(svg), 'Excalidraw scene');
-}
-
 // Display top-level fields as literal text. Keep lists and nested metadata with their key.
 function frontmatter(doc, text) {
   const block = /^\uFEFF?(---|\+\+\+)[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*(?:\r?\n|$)/.exec(text);
@@ -221,6 +205,7 @@ function player(tag, src) {
 }
 
 // Kinds shown rendered first, with a toggle to their source in the editor. Other text opens in the editor.
+// A drawing's rendered view is its canvas (viewers/drawing.js), with the toggle in its own bar.
 const RENDERED = new Set(['md', 'html', 'table', 'drawing']);
 const VIEWERS = new Set(['image', 'pdf', 'audio', 'video', 'binary']);
 
@@ -233,6 +218,8 @@ export function dispose(host) {
   host.disposed = true;
   host.editor?.destroy();
   host.editor = null;
+  host.drawing?.destroy();
+  host.drawing = null;
 }
 
 // The pill over a rendered file that turns it to its source.
@@ -242,9 +229,21 @@ function flip(host, p) {
   const b = element('button', host.editor?.isDirty() ? 'Source •' : 'Source');
   b.type = 'button';
   b.title = 'Edit the source';
-  b.onclick = () => { host.dataset.view = 'source'; showFile(host, p); };
+  b.onclick = () => toSource(host, p);
   bar.append(b);
   return bar;
+}
+function toSource(host, p) {
+  host.dataset.view = 'source';
+  showFile(host, p);
+}
+// A drawing's source is the file the canvas saves to. Going back to the canvas, what was typed is saved first:
+// two unsaved copies of one file, one of them saving itself, would only meet as a conflict.
+async function toCanvas(host, p) {
+  const ed = host.editor;
+  if (ed && ed.isDirty()) { await ed.save(false); if (ed.isDirty()) return; }
+  host.dataset.view = '';
+  showFile(host, p);
 }
 
 // The editor for a pane, made once and kept on the node while it lives (also while the rendered view shows).
@@ -252,7 +251,7 @@ async function editor(host, p) {
   if (host.editor) { await host.editor.check(); return host.editor; }
   if (!host.editorMaking) {
     host.editorMaking = makeEditor(p, {
-      preview: RENDERED.has(p.kind) ? () => { host.dataset.view = ''; showFile(host, p); } : null,
+      preview: p.kind === 'drawing' ? () => toCanvas(host, p) : RENDERED.has(p.kind) ? () => { host.dataset.view = ''; showFile(host, p); } : null,
       onDirty: (on) => { if (on) host.dataset.dirty = '1'; else delete host.dataset.dirty; },
     }).finally(() => { host.editorMaking = null; });
   }
@@ -277,9 +276,14 @@ export async function showFile(host, p) {
   const note = element('p', 'Loading…');
   note.className = 'pnote';
   note.setAttribute('role', 'status');
+  // The source view takes the canvas's place: it saves what it has and goes (its frame cannot be kept aside,
+  // an iframe that is moved loads again).
+  if (sourceView && host.drawing) { host.drawing.destroy(); host.drawing = null; }
+  // A canvas that is up follows the disk by itself, in place.
+  if (!sourceView && host.drawing) { await host.drawing.check(); return; }
   if (!(sourceView && host.editor) && !host.editorMaking) host.replaceChildren(note);
-  function fail(message) {
-    if (signal.aborted) return;
+  function fail(message, always) {
+    if (signal.aborted && !always) return;
     note.textContent = message + ' ';
     const link = element('a', 'Download file');
     link.download = p.path.split('/').pop();
@@ -302,6 +306,25 @@ export async function showFile(host, p) {
       }
       if (signal.aborted) return;
       if (ed.el.parentNode !== host) { host.replaceChildren(ed.el); ed.view.requestMeasure(); }
+      host.dataset.loaded = '1';
+      return;
+    }
+    if (p.kind === 'drawing') {
+      // Loaded with the first diagram opened; the editor itself loads inside the canvas's frame.
+      const { makeDrawing } = await import('./drawing.js');
+      if (signal.aborted || host.disposed || host.drawing) return;
+      const d = host.drawing = makeDrawing(p, {
+        toSource: () => toSource(host, p),
+        onStuck: (on) => { if (on) host.dataset.dirty = '1'; else if (!host.editor?.isDirty()) delete host.dataset.dirty; },
+      });
+      host.replaceChildren(d.el);
+      try { await d.ready; } catch (e) {
+        if (host.drawing !== d) return; // closed, or turned to its source, while it loaded
+        d.destroy();
+        host.drawing = null;
+        // No canvas: say why, with the way to the source and the file itself. Nothing was written.
+        return fail(e.status === 404 ? 'The file is gone from disk.' : e.message || 'Could not open this diagram.', true);
+      }
       host.dataset.loaded = '1';
       return;
     }
@@ -334,7 +357,6 @@ export async function showFile(host, p) {
       if (text.includes('\0')) return fail('Binary file.');
       if (!text) { content = element('p', 'Empty file.'); content.className = 'pnote'; }
       else if (p.kind === 'md') content = markdown(text, '/pane/' + p.id + '/f/');
-      else if (p.kind === 'drawing') content = await drawing(text);
       else content = await table(text, ext === 'tsv' ? '\t' : ',');
     }
     if (signal.aborted) return;

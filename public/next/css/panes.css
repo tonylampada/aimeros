@@ -137,12 +137,12 @@
 #view .table :is(td,th) { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); white-space: pre; }
 #view .table th { position: sticky; top: 0; background: var(--surface-2); }
 #view .table tr:hover, #view .table caption { background: var(--surface); }
-#view .pane.on:is(.image,.drawing,.video,.audio) { display: flex; padding: 16px; background: var(--bg-2); }
-#view .pane:is(.image,.drawing,.video,.audio) > * { margin: auto; flex: none; }
-#view .pane:is(.image,.drawing) > img, #view video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+#view .pane.on:is(.image,.video,.audio) { display: flex; padding: 16px; background: var(--bg-2); }
+#view .pane:is(.image,.video,.audio) > * { margin: auto; flex: none; }
+#view .pane.image > img, #view video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
 #view audio { width: min(100%,520px); }
 #view .doc .diagram { display: block; margin: auto; background: white; padding: 12px; }
-#view :is(.image,.drawing) img, #view .doc .diagram { cursor: zoom-in; }
+#view .image img, #view .doc .diagram { cursor: zoom-in; }
 #view .pane img.zoomed { max-width: none; max-height: none; min-width: 160%; cursor: zoom-out; }
 #view .pdf .tools { justify-content: center; font-variant-numeric: tabular-nums; }
 #view .pdf .tools button { min-width: 38px; font-size: 16px; }

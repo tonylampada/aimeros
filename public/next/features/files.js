@@ -53,7 +53,7 @@ export function mount(AM) {
   }
 
   // ---- drawing ----
-  const kindIcon = (name) => icon(IMG.test(name) ? 'image' : CODE.test(name) ? 'code' : 'file');
+  const kindIcon = (name) => icon(IMG.test(name) ? 'image' : /\.excalidraw$/i.test(name) ? 'shapes' : CODE.test(name) ? 'code' : 'file');
   // The words of the filter, lit in a name.
   function lit(name, words) {
     const low = name.toLowerCase(), on = new Array(name.length).fill(false);
@@ -133,7 +133,7 @@ export function mount(AM) {
     const old = trees.get(p.id);
     if (old && old.node === n && n.querySelector('.files-pane')) return old;
     n.innerHTML = `<div class="files-pane"><div class="fbar"><label class="field">${icon('search')}<input class="fq" type="search" placeholder="Filter files" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
-      <button class="ib sm feye" aria-label="Show hidden files" title="Show hidden files">${EYE}</button><button class="ib sm ffold" aria-label="Collapse all folders" title="Collapse all folders">${FOLD}</button></div>
+      <button class="ib sm fnew" aria-label="New diagram" title="New diagram">${icon('shapes')}</button><button class="ib sm feye" aria-label="Show hidden files" title="Show hidden files">${EYE}</button><button class="ib sm ffold" aria-label="Collapse all folders" title="Collapse all folders">${FOLD}</button></div>
       <div class="flist" role="tree"></div><div class="ffoot fgit" hidden>Files git ignores are left out.</div></div>`;
     const t = { pane: p.id, space: sp.id, node: n, cache: new Map(), seq: new Map(), query: '', found: null, git: false, sig: null, ...recall(sp.id) };
     trees.set(p.id, t);
@@ -171,6 +171,7 @@ export function mount(AM) {
     if (!t) return;
     if (e.target.closest('.feye')) { t.hidden = !t.hidden; remember(t); reloadAll(t, true); return paint(t); }
     if (e.target.closest('.ffold')) { t.open.clear(); remember(t); return paint(t); }
+    if (e.target.closest('.fnew')) return AM.emit('panes.new', spaceOfPane(t.pane));
     const row = e.target.closest('button.frow');
     if (!row) return;
     if (row.hasAttribute('data-dir')) toggle(t, row.dataset.rel);

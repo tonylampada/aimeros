@@ -56,7 +56,7 @@ export function mount(AM) {
   // A site's own favicon. One that failed once is not asked for again.
   const noFav = new Set();
   const fav = (p) => { const u = urlOf(p); return u && !noFav.has(u.origin) ? `<img class="fav-img" src="${esc(u.origin)}/favicon.ico" data-origin="${esc(u.origin)}" alt="" referrerpolicy="no-referrer">` : ''; };
-  const paneIcon = (p) => (builtin(p) ? icon(builtin(p).icon || 'file') : p.kind === 'url' ? fav(p) || icon('globe') : icon(p.kind === 'html' ? 'code' : p.kind === 'image' ? 'image' : 'file'));
+  const paneIcon = (p) => (builtin(p) ? icon(builtin(p).icon || 'file') : p.kind === 'url' ? fav(p) || icon('globe') : icon(p.kind === 'html' ? 'code' : p.kind === 'image' ? 'image' : p.kind === 'drawing' ? 'shapes' : 'file'));
   const letter = (p) => { const u = urlOf(p); return ((u && u.host.replace(/^www\./, '')) || p.title || '?')[0].toUpperCase(); };
   // An <img> error does not bubble, so both listeners capture.
   function favFailed(e) {
@@ -167,14 +167,16 @@ export function mount(AM) {
   empty.className = 'pempty';
   view.appendChild(empty);
   let emptyKey = null, tilesSig = null;
-  // One tile per built-in kind: what can open here.
+  // One tile per built-in kind: what can open here. And one that makes a file: a new diagram in the space's folder.
   const tiles = (sp) => `<div class="ptiles">${Object.values(kinds).sort((a, b) => (a.order || 99) - (b.order || 99)).map((k) =>
-    `<button class="ptile" data-kind="${esc(k.kind)}"><span class="pti">${icon(k.icon || 'file')}</span><span class="ptx"><b>${esc(k.title)}</b><small>${esc(k.blurb || '')}</small></span>${sp && sp.panes.some((p) => p.kind === k.kind) ? '<em>open</em>' : ''}</button>`).join('')}</div>`;
+    `<button class="ptile" data-kind="${esc(k.kind)}"><span class="pti">${icon(k.icon || 'file')}</span><span class="ptx"><b>${esc(k.title)}</b><small>${esc(k.blurb || '')}</small></span>${sp && sp.panes.some((p) => p.kind === k.kind) ? '<em>open</em>' : ''}</button>`).join('')}${
+    sp && sp.folder ? `<button class="ptile" data-new="drawing"><span class="pti">${icon('shapes')}</span><span class="ptx"><b>New diagram</b><small>Draw on a blank canvas, kept as a file</small></span></button>` : ''}</div>`;
   function drawEmpty(c) {
     const key = !c ? 'nospace' : !c.panes.length ? 'none' : !c.panes.some((p) => p.id === c.active) ? 'pick' : '';
     empty.hidden = !key;
-    if (key === emptyKey && (key !== 'none' || tilesSig === Object.keys(kinds).join())) return;
-    tilesSig = Object.keys(kinds).join();
+    const sig = Object.keys(kinds).join() + (c && c.sp.folder ? ' +' : '');
+    if (key === emptyKey && (key !== 'none' || tilesSig === sig)) return;
+    tilesSig = sig;
     emptyKey = key;
     empty.innerHTML = key === 'nospace' ? '<h3>No space here</h3><p>Panes belong to a space, and this terminal is in none.</p>'
       : key === 'none' ? `<h3>Open a pane</h3><p>Beside the conversation. An agent can too, with <code>aimeros pane open</code>.</p>${tiles(c.sp)}`
@@ -225,19 +227,21 @@ export function mount(AM) {
 
   // ---------- clicks ----------
   // The result is drawn before the request goes out. A refusal puts the state back.
-  function ask(path, id, next) {
+  function ask(path, id, next, first) {
     const c = cur();
     if (!c) return;
     local = { space: c.sp.id, rev: AM.state.rev, ...next(c) };
     render();
-    AM.api(path, { space: c.sp.id, pane: id }).catch(() => { local = null; render(); });
+    Promise.resolve(first).then(() => AM.api(path, { space: c.sp.id, pane: id })).catch(() => { local = null; render(); });
   }
   const switchTo = (id) => { const c = cur(); if (c && c.active !== id) ask('/api/pane/switch', id, (x) => ({ panes: x.panes, active: id })); };
   // The same neighbour the store picks: the one to the right, else the one to the left.
+  // A diagram saves itself (viewers/drawing.js): what it has not sent yet goes out before the server is asked to
+  // close its pane, since a save is to a pane and a closed one takes none.
   const closePane = (id) => (nodes.get(id)?.dataset.dirty && !confirm('This pane has unsaved changes. Close it anyway?')) || ask('/api/pane/close', id, (c) => {
     const i = c.panes.findIndex((p) => p.id === id), panes = c.panes.filter((p) => p.id !== id);
     return { panes, active: c.active === id ? ((panes[i] || panes[i - 1] || {}).id || null) : c.active };
-  });
+  }, nodes.get(id)?.drawing?.flush().catch(() => {}));
 
   strip.addEventListener('click', (e) => {
     if (e.target.closest('.editing')) return;
@@ -324,6 +328,15 @@ export function mount(AM) {
       addEventListener('message', msg);
       f.contentWindow.postMessage({ aimeros: 'pick', on: true }, '*');
       stop = () => { removeEventListener('message', msg); f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick', on: false }, '*'); };
+    } else if (n.dataset.shape === 'drawing' && n.drawing) {
+      // A canvas is in a frame of its own: the reference is what is selected on it, or the diagram.
+      const sel = n.drawing.picked();
+      const veil = document.createElement('button');
+      veil.className = 'pickveil';
+      veil.innerHTML = `<span>${icon('target')}${sel.count ? `Reference the ${sel.count === 1 ? 'selected shape' : `${sel.count} selected shapes`}` : 'Reference this diagram'}</span>`;
+      veil.onclick = () => done(sel.count ? { kind: 'shape', text: sel.text, id: sel.id } : { kind: 'diagram' });
+      n.appendChild(veil);
+      stop = () => veil.remove();
     } else if (n.dataset.shape === 'frame' || n.dataset.shape.startsWith('card')) {
       const veil = document.createElement('button');
       veil.className = 'pickveil';
@@ -354,6 +367,7 @@ export function mount(AM) {
     if (e.target.closest('[data-add]')) return openAdder();
     const tile = e.target.closest('.pempty [data-kind]');
     if (tile) return openTarget(AM.space().id, tile.dataset.kind);
+    if (e.target.closest('.pempty [data-new]')) return newDiagram(AM.space());
     const link = e.target.closest('.doc a[data-markdown]');
     if (link) {
       e.preventDefault();
@@ -370,6 +384,16 @@ export function mount(AM) {
     AM.ui.closeOverlays();
     try { await AM.api('/api/pane/open', { space, target, relativeTo }); } catch { return; }
     // You asked for it, so on the phone you are taken to it. A pane an agent opens leaves you where you are.
+    if (isPhone()) AM.phone('panes');
+  }
+  // A new diagram: an empty .excalidraw file in the space's folder, opened on its canvas (features/viewers/drawing.js).
+  async function newDiagram(sp) {
+    if (!sp) return;
+    if (!sp.folder) return toast('This space has no folder to keep a diagram in');
+    const name = prompt('Name the new diagram', 'diagram');
+    if (name == null) return;
+    AM.ui.closeOverlays();
+    try { await AM.api('/api/pane/new', { space: sp.id, kind: 'drawing', name }); } catch { return; }
     if (isPhone()) AM.phone('panes');
   }
   // The +: one tile per kind of pane, and a URL to open straight away.
@@ -395,7 +419,11 @@ export function mount(AM) {
       openTarget(sp.id, u.href);
     };
     $('#addgo', d).onclick = go;
-    $('.ptiles', d).onclick = (e) => { const t = e.target.closest('[data-kind]'); if (t) openTarget(sp.id, t.dataset.kind); };
+    $('.ptiles', d).onclick = (e) => {
+      const t = e.target.closest('[data-kind]');
+      if (t) openTarget(sp.id, t.dataset.kind);
+      else if (e.target.closest('[data-new]')) newDiagram(sp);
+    };
     urlIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
     urlIn.onpaste = () => setTimeout(go, 0);
   }
@@ -421,6 +449,7 @@ export function mount(AM) {
 
   AM.on('pane.changed', (m) => reload(m.id));
   AM.on('panes.add', openAdder); // for another feature that wants to offer the picker
+  AM.on('panes.new', (sp) => newDiagram(sp)); // the Files pane's own button
   AM.on('state', render);
   AM.on('select', render);
   render();

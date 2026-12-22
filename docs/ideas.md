@@ -19,6 +19,7 @@ Prioridade sugerida: compartilhar no iOS e busca, nessa ordem.
 
 ## Feito
 
+- [x] **Diagramas Excalidraw**: um arquivo `.excalidraw` abre num canvas editável no painel, com mouse ou dedo, e salva sozinho no arquivo; o que o agente reescreve aparece no canvas, e "New diagram" cria um em branco.
 - [x] **Cartão de bloqueado**: quando o agente trava num menu (permissão, pergunta, plano, limite, confiar na pasta), um cartão no lugar do composer diz o porquê e responde com um toque; some quando ele destrava, daqui ou do terminal.
 - [x] **Regras de notificação automática**: push quando o agente trava esperando você ou termina um turno longo, só se nenhum aparelho estiver olhando.
 - [x] **Anexar do celular para o agente**: foto, câmera, arquivo ou colar, direto no chat.

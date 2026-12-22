@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { open, PHONE } = require('./harness');
 
@@ -68,11 +69,19 @@ viewer('flight.html', async (pane) => {
   await frame.getByText('Launch → Cruise → Land').waitFor();
   await frame.locator('img').evaluate(img => img.decode());
 });
-for (const name of ['altitude.svg', 'scene.excalidraw']) viewer(name, async (pane) => {
+viewer('altitude.svg', async (pane) => {
   const img = pane.locator('img');
   await img.evaluate(el => el.decode());
   await img.click();
   await pane.locator('.zoomed').waitFor();
+});
+// A drawing opens on its canvas (viewers/drawing.js; test/e2e/drawing.e2e.js draws on it). Looking writes nothing.
+viewer('scene.excalidraw', async (pane) => {
+  const before = fs.readFileSync(target('scene.excalidraw'), 'utf8');
+  await pane.locator('.dr[data-state="clean"]').waitFor({ timeout: 20000 });
+  await pane.frameLocator('iframe.drframe').locator('canvas.interactive').waitFor();
+  assert.deepEqual(await pane.locator('iframe.drframe').evaluate(f => f.drawing.api.getSceneElements().map(e => e.id)), ['box', 'dot']);
+  assert.equal(fs.readFileSync(target('scene.excalidraw'), 'utf8'), before);
 });
 viewer('flight.csv', async (pane) => {
   assert.equal(await pane.locator('td').nth(2).textContent(), 'Clear, light wind');

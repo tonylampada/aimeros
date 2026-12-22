@@ -205,7 +205,9 @@ const STATIC = {
   '/icon-512.png': [`public/logo/${LOGO}/icon-512.png`, 'image/png'],
 };
 for (const file of fs.readdirSync(path.join(__dirname, 'public/next'), { recursive: true })) {
-  const type = { '.js': 'text/javascript', '.css': 'text/css' }[path.extname(file)];
+  // .woff2: the diagram editor's fonts. The one page: its frame (features/viewers/drawing.js).
+  const type = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }[path.extname(file)]
+    || (file === path.join('features', 'viewers', 'draw-frame.html') ? 'text/html' : null);
   if (type) STATIC['/assets/' + file] = ['public/next/' + file, type];
 }
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };

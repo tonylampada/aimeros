@@ -44,7 +44,8 @@ test('with no panes the view offers a tile per kind of pane', async () => {
   assert.equal(await page.locator('#panestrip .ptab').count(), 0);
   assert.ok(!(await page.locator('#addr').isVisible()));
   await page.waitForSelector('#view .pempty .ptile[data-kind="files"]');
-  assert.deepEqual(await page.locator('#view .pempty .ptile').evaluateAll((b) => b.map((x) => x.dataset.kind)), ['files', 'git', 'browser', 'schedules']);
+  // And one that makes a file: a new diagram (test/e2e/drawing.e2e.js).
+  assert.deepEqual(await page.locator('#view .pempty .ptile').evaluateAll((b) => b.map((x) => x.dataset.kind || 'new ' + x.dataset.new)), ['files', 'git', 'browser', 'schedules', 'new drawing']);
 });
 
 test('an md file opened through the API gets a handle and renders; a rewrite on disk shows within 2 s', async () => {

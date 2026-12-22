@@ -59,8 +59,10 @@ test('a POST from another origin gets 403, and changes nothing', async () => {
   assert.equal(own.status, 200, 'the page\'s own origin is let through');
 });
 
-test('only scripts and styles are served under /assets, with no preview route', async () => {
-  for (const [p, type] of [['/assets/main.js', 'text/javascript'], ['/assets/css/shell.css', 'text/css']]) {
+test('only scripts, styles and the diagram frame are served under /assets, with no preview route', async () => {
+  for (const [p, type] of [['/assets/main.js', 'text/javascript'], ['/assets/css/shell.css', 'text/css'],
+    // The diagram editor's frame and its fonts (features/viewers/drawing.js): the one page, and no other.
+    ['/assets/features/viewers/draw-frame.html', 'text/html'], ['/assets/features/viewers/vendor/excalidraw/excalidraw-assets/Virgil.woff2', 'font/woff2']]) {
     const r = await raw(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.headers['cache-control'], 'no-cache');
