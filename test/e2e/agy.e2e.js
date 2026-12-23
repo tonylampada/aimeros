@@ -14,6 +14,7 @@ test.before(async () => {
   fs.copyFileSync(path.join(__dirname, '..', 'fixtures', 'blocked', 'fake-agy.js'), path.join(bin, 'agy'));
   fs.chmodSync(path.join(bin, 'agy'), 0o755);
   process.env.PATH = `${bin}:${process.env.PATH}`;
+  process.env.AIMEROS_AGY = path.join(bin, 'agy'); // what the server asks for `agy models`
   t = await open({ spaces: [{ name: '📦 Export', tabs: 1 }] });
   page = t.page;
 });
@@ -116,6 +117,44 @@ test('blocked: the card says what agy asks, a tap answers, and Write-in takes wo
   await page.waitForSelector('#blocked', { state: 'hidden' });
   await page.waitForSelector('#dock', { state: 'visible' });
   await t.api('/api/test/status', { terminal: term, status: null });
+});
+
+test('model: the chip opens agy\'s own list, and a switch is typed into its prompt', async () => {
+  const term = made.terminal;
+  const read = async () => (await t.hc.call('terminal.read', { terminal: term })).text;
+  const until = async (re, ms = 8000) => { const end = Date.now() + ms; let x; while (Date.now() < end) { x = await read(); if (re.test(x)) return x; await new Promise((r) => setTimeout(r, 100)); } assert.fail(`screen never matched ${re}:\n${x}`); };
+  const chip = () => page.locator('#chip').innerText().then((x) => x.replace(/\s+/g, ' ').trim());
+  await t.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+t'] }); // the stand-in's idle prompt
+  await until(/\? for shortcuts/);
+  await page.evaluate((c) => window.AM.select({ conv: c, mode: 'chat' }), term);
+  await page.waitForSelector('#dock', { state: 'visible' });
+  await page.waitForFunction(() => document.querySelector('#chip').innerText.replace(/\s+/g, ' ').trim() === 'Gemini Hydrogen Low');
+
+  await page.click('#chip');
+  await page.waitForSelector('#sheetbody [data-model]');
+  assert.equal(await page.textContent('#sheetttl'), 'Antigravity model');
+  assert.deepEqual(await page.locator('#sheetbody [data-model]').evaluateAll((bs) => bs.map((b) => [b.dataset.model, b.querySelector('span').textContent, !!b.querySelector('small')])),
+    [['gemini-helium', 'Gemini Helium', false], ['gemini-4-hydrogen', 'Gemini Hydrogen', true], ['gemini-neon', 'Gemini Neon', false]], 'the list is the one `agy models` printed, the current one marked');
+  assert.equal(await page.locator('#sheetbody [data-model] svg use').first().getAttribute('href'), '#i-agy');
+  assert.deepEqual(await page.locator('#sheetbody [data-eff]').evaluateAll((bs) => bs.map((b) => [b.dataset.eff, b.classList.contains('on')])), [['low', true], ['medium', false], ['high', false], ['xhigh', false]]);
+  assert.equal(await page.isDisabled('#mgo'), true, 'nothing to switch yet');
+
+  await page.click('#sheetbody [data-model="gemini-neon"]');
+  await page.click('#sheetbody [data-eff="high"]');
+  await page.click('#mgo');
+  await until(/Model set to Gemini Neon \(High\)/);
+  await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.waitForFunction(() => document.querySelector('#chip').innerText.replace(/\s+/g, ' ').trim() === 'Gemini Neon High');
+  assert.equal(await chip(), 'Gemini Neon High');
+  assert.equal(await page.locator('#ring').isHidden(), true, 'a model whose window is not known has no ring');
+
+  // Effort alone, from the sheet again.
+  await page.click('#chip');
+  await page.waitForSelector('#sheetbody [data-model="gemini-neon"].on small');
+  await page.click('#sheetbody [data-eff="medium"]');
+  await page.click('#mgo');
+  await until(/Effort set to medium/);
+  await page.waitForFunction(() => document.querySelector('#chip').innerText.replace(/\s+/g, ' ').trim() === 'Gemini Neon Medium');
 });
 
 test('the console stayed clean', () => { assert.deepEqual(t.errors, []); });

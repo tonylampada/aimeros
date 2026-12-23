@@ -8,7 +8,7 @@ const { WebSocketServer } = require('ws');
 const pty = require('node-pty');
 const { Hc } = require('./lib/hc');
 const models = require('./lib/models');
-const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings, agySettings } = require('./lib/transcript');
+const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings, agySettings, agyCurrent } = require('./lib/transcript');
 const { opening } = require('./lib/chat-open');
 
 const PORT = +process.env.AIMEROS_PORT || 7330;
@@ -253,6 +253,12 @@ const server = http.createServer(async (req, res) => {
       if (!t) return json(res, 404, { error: 'no such terminal' });
       const kind = agentKind(t);
       const c = chatFor(t.address);
+      if (kind === 'antigravity') {
+        // agy's own list (a network call of its own, cached); what it runs on is known before its first reply too.
+        await models.loadAgy();
+        const blank = { model: null, effort: null };
+        return json(res, 200, { kind, models: models.list(kind), current: agyCurrent(c.tr ? c.tr.meta : blank, (t.foreground && t.foreground.argv) || [], agySettings()), meta: c.meta });
+      }
       return json(res, 200, { kind, models: models.list(kind), current: c.tr ? { model: c.tr.meta.model, effort: c.tr.meta.effort } : null, meta: c.meta });
     }
     if (url.pathname === '/api/model' && req.method === 'POST') {
@@ -265,8 +271,15 @@ const server = http.createServer(async (req, res) => {
       switching.add(t);
       try {
         const kind = agentKind(term);
-        const r = kind === 'codex' ? await models.switchCodex(hc, t, model, effort) : kind === 'claude-code' ? await models.switchClaude(hc, t, model, effort) : null;
+        const r = kind === 'codex' ? await models.switchCodex(hc, t, model, effort) : kind === 'claude-code' ? await models.switchClaude(hc, t, model, effort)
+          : kind === 'antigravity' ? await models.switchAgy(hc, t, model, effort) : null;
         if (!r) return json(res, 400, { message: 'Not an agent terminal.' });
+        if (kind === 'antigravity') {
+          // agy writes nothing to its transcript for a switch: the chip follows what was typed, until the next reply.
+          const c = chatFor(term.address);
+          const was = (c.tr && c.tr.meta.switched) || {};
+          if (c.tr) c.tr.meta.switched = { model: model || was.model || null, effort: effort || was.effort || null };
+        }
         return json(res, 200, r);
       } catch (e) {
         return json(res, 502, { message: e.message });

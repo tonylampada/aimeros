@@ -126,6 +126,8 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       AIMEROS_TEST: '1', // POST /api/test/status: a shell here has no agent status of its own
       // Usage limits (lib/usage.js): empty homes, so nothing of the user's is read. POST /api/test/usage sets the figures.
       AIMEROS_CODEX_HOME: path.join(c.dir, 'codex'), AIMEROS_CLAUDE_HOME: path.join(c.dir, 'claude'),
+      // Antigravity: a home of the test's own, and no `agy models` unless the test names a stand-in (lib/models.js).
+      AIMEROS_AGY_HOME: path.join(c.dir, 'agy'), AIMEROS_AGY: process.env.AIMEROS_AGY || path.join(c.dir, 'no-agy'),
     };
     const start = () => {
       server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
