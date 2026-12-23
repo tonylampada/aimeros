@@ -1,5 +1,6 @@
 // Antigravity CLI (`agy`) in the page (docs/internals.md, "Antigravity CLI"). No real agy runs here: a stand-in
-// program of that name is first on the scratch core's PATH.
+// program of that name is first on the scratch core's PATH (test/fixtures/blocked/fake-agy.js, which draws agy's
+// menus and prints what it got).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -10,7 +11,8 @@ const { open } = require('./harness');
 let t, page, made;
 test.before(async () => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'am-bin-'));
-  fs.writeFileSync(path.join(bin, 'agy'), '#!/bin/sh\nsleep 600\n', { mode: 0o755 });
+  fs.copyFileSync(path.join(__dirname, '..', 'fixtures', 'blocked', 'fake-agy.js'), path.join(bin, 'agy'));
+  fs.chmodSync(path.join(bin, 'agy'), 0o755);
   process.env.PATH = `${bin}:${process.env.PATH}`;
   t = await open({ spaces: [{ name: '📦 Export', tabs: 1 }] });
   page = t.page;
@@ -68,6 +70,52 @@ test('chat: the transcript is drawn as a chat, with tools, an error notice, the 
   fs.writeFileSync(path.join(t.stateDir, 'test-transcripts.json'), JSON.stringify({ [made.terminal]: { path: path.join(t.folder, 'missing.jsonl'), kind: 'antigravity' } }));
   const r = await t.get('/api/chat?t=' + made.terminal);
   assert.deepEqual([r.items, r.meta], [[], null]);
+});
+
+test('blocked: the card says what agy asks, a tap answers, and Write-in takes words', async () => {
+  const F = path.join(__dirname, '..', 'fixtures', 'blocked');
+  const term = made.terminal;
+  const read = async () => (await t.hc.call('terminal.read', { terminal: term })).text;
+  const until = async (re, ms = 8000) => { const end = Date.now() + ms; let x; while (Date.now() < end) { x = await read(); if (re.test(x)) return x; await new Promise((r) => setTimeout(r, 100)); } assert.fail(`screen never matched ${re}:\n${x}`); };
+  const ask = async (n, re) => { await t.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+r', ...Array(n).fill('x')] }); await until(re); };
+  fs.writeFileSync(path.join(t.stateDir, 'test-transcripts.json'), JSON.stringify({ [term]: { path: path.join(F, 'agy-ask.jsonl'), kind: 'antigravity' } }));
+  await page.evaluate((c) => window.AM.select({ conv: c, mode: 'chat' }), term);
+
+  // The folder's trust question: agy's unnumbered menu.
+  await ask(2, /> Yes, I trust this folder/);
+  await t.api('/api/test/status', { terminal: term, status: 'blocked' });
+  await page.waitForSelector('#blocked:not([hidden]) .bo[data-opt]');
+  assert.equal(await page.isHidden('#dock'), true, 'the composer is gone');
+  assert.match(await page.textContent('#blocked .bt'), /Trust this folder\?/);
+  assert.match(await page.textContent('#blocked .why'), /Antigravity asks before it works in a folder it has not seen\. Folder: \/home\/dev\/repos\/devbot/);
+  assert.deepEqual(await page.$$eval('#blocked .bo[data-opt]', (bs) => bs.map((b) => b.dataset.opt)), ['1. Yes, I trust this folder', '2. No, exit']);
+  await page.click('#blocked .bo[data-opt="1. Yes, I trust this folder"]');
+  await until(/picked: Yes, I trust this folder/);
+
+  // A question: its words from the transcript, and "Write-in..." as a field.
+  await ask(1, /Which colour[^]*> 1\. Red/);
+  await page.waitForFunction(() => /Which colour for the button\?/.test(document.querySelector('#blocked .bt')?.textContent || ''));
+  assert.equal(await page.textContent('#blocked .bt'), 'Which colour for the button?');
+  assert.match(await page.textContent('#blocked .pill'), /Question/i);
+  assert.deepEqual(await page.$$eval('#blocked .bo[data-opt]', (bs) => bs.map((b) => b.dataset.opt)), ['1. Red', '2. Blue']);
+  assert.equal(await page.getAttribute('#blocked form.bf', 'data-opt'), '3. Write-in...');
+  await page.fill('#blocked form.bf textarea', 'Teal');
+  await page.click('#blocked form.bf .bs');
+  await until(/wrote: Teal/);
+
+  // A command: "No, cancel" takes words through tab.
+  await ask(0, /Run this command\?[^]*> 1\. Yes, run command/);
+  await page.waitForFunction(() => /Run this command\?/.test(document.querySelector('#blocked .bt')?.textContent || ''));
+  await page.waitForSelector('#blocked form.bf[data-opt="3. No, cancel"] textarea');
+  assert.equal(await page.getAttribute('#blocked form.bf textarea', 'placeholder'), 'No, and say what to do instead…');
+  await page.fill('#blocked form.bf textarea', 'run only the unit tests');
+  await page.click('#blocked form.bf .bs');
+  await until(/told: run only the unit tests/);
+  // It leaves blocked (here the test says so): the card goes and the composer is back.
+  await t.api('/api/test/status', { terminal: term, status: 'working' });
+  await page.waitForSelector('#blocked', { state: 'hidden' });
+  await page.waitForSelector('#dock', { state: 'visible' });
+  await t.api('/api/test/status', { terminal: term, status: null });
 });
 
 test('the console stayed clean', () => { assert.deepEqual(t.errors, []); });

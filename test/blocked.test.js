@@ -87,6 +87,151 @@ test('Codex approvals: a command with its reason, an edit with its files; key hi
   assert.deepEqual(B.codexPending(B.readTail(path.join(F, 'codex-shell.jsonl'))), { name: 'exec', cmd: 'npm publish', reason: 'Publish the package?' });
 });
 
+// ---------- Antigravity CLI ----------
+test('agy permission to run a command: the transcript names it; "No, cancel" takes words through tab', () => {
+  const c = card('agy-run', 'antigravity', 'agy-run');
+  assert.equal(c.title, 'Permission to run a command');
+  assert.equal(c.body, 'Antigravity wants to run, in');
+  assert.equal(c.cmd, 'git tag v1.4.0 && touch notes.md');
+  assert.equal(c.where, '/home/dev/repos/devbot');
+  assert.deepEqual(labels(c), ['Yes, run command', "Yes, and always allow in this conversation for commands that start with 'git tag'", "Yes, and always allow for commands that start with 'git tag' (Persist to settings.json)", 'No, cancel']);
+  assert.deepEqual(c.options.map((o) => o.free), [false, false, false, true]);
+  assert.equal(c.options.find((o) => o.primary).label, 'Yes, run command');
+  const menu = B.parseMenu(screen('agy-run'));
+  assert.equal(B.freeMode(menu, menu.rows[3], 'antigravity'), 'amend', 'agy says "tab Amend"');
+  // Without a transcript the screen and hc's message still make a card.
+  const bare = card('agy-run', 'antigravity', null, { status: { kind: 'permission', msg: 'Approve Bash: git tag v1.4.0 && touch notes.md' } });
+  assert.deepEqual([bare.title, bare.body, bare.options.length], ['Run this command?', 'Approve Bash: git tag v1.4.0 && touch notes.md', 4]);
+});
+
+test('agy: after tab the row reads "No, and tell Antigravity CLI what…" and is the field itself', () => {
+  const menu = B.parseMenu(screen('agy-amend'));
+  assert.deepEqual(menu.rows.map((r) => r.sel), [false, false, false, true]);
+  assert.equal(menu.rows[3].label, 'No, and tell Antigravity CLI what to do differently');
+  assert.equal(B.freeMode(menu, menu.rows[3], 'antigravity'), 'inline');
+  assert.equal(B.freeMode(menu, menu.rows[0], 'antigravity'), null);
+});
+
+test('agy: two calls in one reply, asked about the second first: the card is the one on screen', () => {
+  assert.deepEqual(pending('agy-two', 'antigravity').calls.map((c) => c.args.CommandLine), ['node --version', 'npm --version']);
+  const c = card('agy-two', 'antigravity', 'agy-two');
+  assert.deepEqual([c.title, c.cmd], ['Permission to run a command', 'npm --version']);
+});
+
+test('agy ask_question: the question from the transcript, the rows from the screen, and Write-in in its two states', () => {
+  const c = card('agy-ask', 'antigravity', 'agy-ask', { status: { kind: 'question', msg: 'Which colour for the button?' } });
+  assert.deepEqual([c.kind, c.title, c.body], ['question', 'Which colour for the button?', null]);
+  assert.deepEqual(c.options.map((o) => [o.id, o.free, o.primary]), [['1. Red', false, true], ['2. Blue', false, false], ['3. Write-in...', true, false]]);
+  const closed = B.parseMenu(screen('agy-ask'));
+  assert.equal(B.freeMode(closed, closed.rows[2], 'antigravity'), 'open', 'Enter on the row opens the field');
+  const on = B.parseMenu(screen('agy-ask-writein'));
+  assert.equal(B.freeMode(on, on.rows[2], 'antigravity'), 'open');
+  const open = B.parseMenu(screen('agy-ask-open'));
+  assert.deepEqual(open.rows.map((r) => r.label), ['Red', 'Blue', 'Write-in...']);
+  assert.equal(B.freeMode(open, open.rows[2], 'antigravity'), 'inline', 'the field is open: the words go straight in');
+  // The screen alone: agy's own prompt line.
+  assert.equal(card('agy-ask', 'antigravity').title, 'Question 1/1: Which colour for the button?');
+});
+
+test('agy folder trust: an unnumbered menu marked with ">", and its own wording', () => {
+  const c = card('agy-trust', 'antigravity', null, { status: { kind: 'permission', msg: 'Trust this folder?' } });
+  assert.equal(c.title, 'Trust this folder?');
+  assert.equal(c.body, 'Antigravity asks before it works in a folder it has not seen. Folder:');
+  assert.equal(c.where, '/home/dev/repos/devbot');
+  assert.deepEqual(c.options.map((o) => [o.id, o.primary]), [['1. Yes, I trust this folder', true], ['2. No, exit', false]]);
+});
+
+test('agy: what waits in the transcript, and what does not', () => {
+  assert.equal(pending('agy-done', 'antigravity'), null, 'the call has its step');
+  assert.deepEqual(pending('agy-run', 'antigravity').calls.map((c) => c.name), ['run_command'], 'only the last reply\'s call waits');
+  assert.equal(pending('agy-ask', 'antigravity').calls[0].args.questions[0].question, 'Which colour for the button?', 'an API error line is not a step of the call');
+  assert.equal(B.pendingOf({ path: path.join(F, 'missing.jsonl'), kind: 'antigravity' }), null);
+  assert.equal(B.agyPending([null, 4, 'x', { type: 'PLANNER_RESPONSE', tool_calls: 'odd' }, { type: 'PLANNER_RESPONSE', tool_calls: [null, { name: 7, args: 'ls' }] }]).calls[0].name, '7');
+  // A pending command while the screen asks something else: the transcript is not trusted.
+  const c = card('agy-ask', 'antigravity', 'agy-run');
+  assert.equal(c.title, 'Question 1/1: Which colour for the button?');
+  // A quoted line or the prompt box in the scrollback is not a menu.
+  assert.equal(B.parseMenu('> Tag the release\n\n  Tagged v1.4.0.\n\n────\n>\n────\n? for shortcuts            Gemini Hydrogen · low'), null);
+  assert.equal(B.parseMenu('  Summary:\n> first quoted line\n  second line\n\n────\n>\n────\n? for shortcuts'), null);
+});
+
+test('agy routes: a pick, words through tab, a write-in through Enter, and the trust question', { timeout: 60000 }, async (t) => {
+  // The stand-in runs under the name `agy`, so the terminal is an Antigravity one to the server.
+  const bin = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'am-agy-'));
+  const agy = path.join(bin, 'agy');
+  fs.copyFileSync(path.join(F, 'fake-agy.js'), agy);
+  fs.chmodSync(agy, 0o755);
+  const s = await boot({ spaces: [{ name: 'Agy', tabs: 1, argv: [process.execPath, agy] }] });
+  t.after(() => s.stop());
+  const term = s.spaces[0].tabs[0].terminal;
+  const read = async () => (await s.hc.call('terminal.read', { terminal: term })).text;
+  const until = async (re, ms = 8000) => { const end = Date.now() + ms; let x; while (Date.now() < end) { x = await read(); if (re.test(x)) return x; await sleep(100); } assert.fail(`screen never matched ${re}:\n${x}`); };
+  const start = async (n = 0) => {
+    await s.hc.call('terminal.keys', { terminal: term, keys: ['ctrl+r', ...Array(n).fill('x')] });
+    await until([/Run this command\?[^]*> 1\. Yes, run command/, /Which colour[^]*> 1\. Red/, /> Yes, I trust this folder/][n]);
+  };
+  const post = (body) => fetch(s.url + '/api/blocked/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const cardNow = async () => (await s.get(`/api/blocked?t=${term}`)).card;
+  fs.writeFileSync(path.join(s.stateDir, 'test-transcripts.json'), JSON.stringify({ [term]: { path: path.join(F, 'agy-ask.jsonl'), kind: 'antigravity' } }));
+
+  await start();
+  // hc names a terminal's foreground program a moment after it starts; each status call lists the terminals again.
+  let agent = null;
+  for (let i = 0; i < 50 && agent !== 'antigravity'; i++) {
+    await s.api('/api/test/status', { terminal: term, status: 'blocked' });
+    agent = (await s.get('/api/state')).spaces[0].convs[0].agent;
+    if (!agent) await sleep(100);
+  }
+  assert.equal(agent, 'antigravity');
+  let c = await cardNow();
+  assert.equal(c.title, 'Run this command?');
+  assert.deepEqual(c.options.map((o) => [o.n, o.free]), [[1, false], [2, false], [3, true]]);
+
+  // A tap on 2: down once, seen to land, then enter.
+  let r = await post({ t: term, option: c.options[1].id });
+  assert.equal(r.status, 200, await r.text());
+  await until(/picked: Yes, and always allow in this conversation/);
+
+  // "No, cancel" with words: down twice, tab, the field seen open, then the words and enter.
+  await start();
+  r = await post({ t: term, option: '3. No, cancel' });
+  assert.equal(r.status, 400, 'a free-text option needs words');
+  r = await post({ t: term, option: '3. No, cancel', text: 'run only the unit tests' });
+  assert.equal(r.status, 200, await r.text());
+  await until(/told: run only the unit tests/);
+
+  // The question: its title from the transcript; Write-in is Enter, the field seen open, then the words.
+  await start(1);
+  c = await cardNow();
+  assert.deepEqual([c.kind, c.title], ['question', 'Which colour for the button?']);
+  assert.deepEqual(c.options.map((o) => o.id), ['1. Red', '2. Blue', '3. Write-in...']);
+  r = await post({ t: term, option: '3. Write-in...' });
+  assert.equal(r.status, 400);
+  r = await post({ t: term, option: '3. Write-in...', text: 'Teal' });
+  assert.equal(r.status, 200, await r.text());
+  await until(/wrote: Teal/);
+  // Left with the field already open, the same row takes the words at once.
+  await start(1);
+  await s.hc.call('terminal.keys', { terminal: term, keys: ['down', 'down', 'enter'] });
+  await until(/Your answer:/);
+  r = await post({ t: term, option: '3. Write-in...', text: 'Plum' });
+  assert.equal(r.status, 200, await r.text());
+  await until(/wrote: Plum/);
+  await start(1);
+  r = await post({ t: term, option: '2. Blue' });
+  assert.equal(r.status, 200, await r.text());
+  await until(/picked: Blue/);
+
+  // The folder's trust question: no numbers, and "No, exit" is one down.
+  await start(2);
+  c = await cardNow();
+  assert.deepEqual([c.title, c.where], ['Trust this folder?', '/home/dev/repos/devbot']);
+  r = await post({ t: term, option: '2. No, exit' });
+  assert.equal(r.status, 200, await r.text());
+  await until(/picked: No, exit/);
+  await s.api('/api/test/status', { terminal: term, status: null });
+});
+
 test('an unknown screen: the last lines, no options', () => {
   const c = card('unknown', null);
   assert.equal(c.title, 'Waiting for you');

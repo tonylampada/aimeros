@@ -77,7 +77,7 @@ export function mount(AM) {
       <span class="k">${esc(o.n)}</span><span class="bl">${esc(o.label)}${o.tag ? ` <em>${esc(o.tag)}</em>` : ''}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</span>${sending === o.id ? '<span class="spin"></span>' : ''}</button>`;
     const field = (o) => `<form class="bf" data-opt="${esc(o.id)}">
       <span class="k">${esc(o.n)}</span>
-      <textarea rows="1" data-opt="${esc(o.id)}" placeholder="${esc(/^no$/i.test(o.label) ? 'No, and say what to do instead' : o.label)}…" enterkeyhint="send"${sending ? ' disabled' : ''}>${esc(drafts.get(t + '|' + o.id) || '')}</textarea>
+      <textarea rows="1" data-opt="${esc(o.id)}" placeholder="${esc(/^no(, cancel)?$/i.test(o.label) ? 'No, and say what to do instead' : o.label)}…" enterkeyhint="send"${sending ? ' disabled' : ''}>${esc(drafts.get(t + '|' + o.id) || '')}</textarea>
       <button type="submit" class="bs" aria-label="Send" ${sending ? 'disabled' : ''}><svg><use href="#i-up"/></svg></button></form>`;
     el.innerHTML = `<div class="bh">
         <span class="pill${q ? ' q' : ''}">${q ? 'Question' : 'Blocked'}</span>

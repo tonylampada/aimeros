@@ -1,0 +1,24 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.6.3
+     ▀▀▀▀▀▀       dev@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini Hydrogen (Low)
+   ▄▀▀    ▀▀▄     /home/dev/repos/devbot
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Ask me which colour the button gets
+
+? Which colour for the button?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which colour for the button?
+
+> 1. Red
+  2. Blue
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                                                                        Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents
