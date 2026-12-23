@@ -8,6 +8,10 @@ const { boot } = require('./helpers/core');
 const NAME = 'herdr-app';
 let t, A, B; // A: two tabs, B: one tab
 test.before(async () => {
+  // A stand-in `agy` on the scratch core's PATH, so a new Antigravity tab starts no real agent.
+  const bin = fs.mkdtempSync(path.join(require('os').tmpdir(), 'am-bin-'));
+  fs.writeFileSync(path.join(bin, 'agy'), '#!/bin/sh\nsleep 600\n', { mode: 0o755 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
   t = await boot({ spaces: [{ name: '📦 Export', tabs: 2 }, { name: '⌨️ Review', tabs: 1 }] });
   [A, B] = t.spaces;
 });
@@ -79,6 +83,19 @@ test('tab/new starts a kept terminal in the space\'s folder and appends its tab'
   await assert.rejects(t.api('/api/tab/new', { space: A.id, run: 'vim' }), status(400));
   await assert.rejects(t.api('/api/tab/new', { space: 'nowhere', run: 'shell' }), status(404));
   assert.equal((await docSpace(A.id)).tabs.length, 3);
+});
+
+test('tab/new with run agy starts Antigravity CLI, which the state names as an agent', async () => {
+  const before = (await docSpace(B.id)).tabs.length;
+  const r = await t.api('/api/tab/new', { space: B.id, run: 'agy' });
+  let conv;
+  for (let i = 0; i < 100 && !(conv && conv.agent); i++) {
+    await new Promise((ok) => setTimeout(ok, 100));
+    conv = (await space(B.id)).convs.find((c) => c.address === r.terminal);
+  }
+  assert.deepEqual([conv.agent, conv.title], ['antigravity', 'Antigravity']);
+  await t.api('/api/tab/close', { space: B.id, tab: r.tab });
+  assert.equal((await docSpace(B.id)).tabs.length, before);
 });
 
 test('a rename and a reorder keep a tab\'s mod block, its size and every other field', async () => {

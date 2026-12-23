@@ -54,7 +54,7 @@ test('clicking the second handle selects its terminal', async () => {
 
 test('+ then Shell adds a handle, and the doc has the new tab with a live terminal, selected in term mode', async () => {
   await page.click('#tab-add');
-  assert.deepEqual(await page.locator('.tmenu [data-run]').allTextContents(), ['Shell', 'Claude', 'Codex']);
+  assert.deepEqual(await page.locator('.tmenu [data-run]').allTextContents(), ['Shell', 'Claude', 'Codex', 'Antigravity']);
   await page.click('.tmenu [data-run="shell"]');
   await page.waitForFunction(() => document.querySelectorAll('.htab').length === 4);
   const sp = await space(0);

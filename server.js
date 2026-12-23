@@ -8,7 +8,7 @@ const { WebSocketServer } = require('ws');
 const pty = require('node-pty');
 const { Hc } = require('./lib/hc');
 const models = require('./lib/models');
-const { resolve, agentKind, Transcript, chatMeta, claudeSettings } = require('./lib/transcript');
+const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings } = require('./lib/transcript');
 const { opening } = require('./lib/chat-open');
 
 const PORT = +process.env.AIMEROS_PORT || 7330;
@@ -34,7 +34,7 @@ function view(t) {
   return {
     address: t.address, name: t.name, where: (t.labels && t.labels.where) || null,
     cwd: (t.foreground && t.foreground.cwd) || t.cwd, agent: agentKind(t),
-    fg: t.foreground && (path.basename((t.foreground.argv || [])[0] || '') || t.foreground.name), title: t.title || null,
+    fg: t.foreground && (path.basename((t.foreground.argv || [])[0] || '') || t.foreground.name), title: windowTitle(t) || null,
     state: t.state, status: (t.status && t.status.state) || null, status_ms: t.status_ms || null,
     cols: t.cols, rows: t.rows, says: unread(t.address),
   };

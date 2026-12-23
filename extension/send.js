@@ -11,6 +11,7 @@ let base, cap, spaces = [], value = '';
 const ICONS = {
   agent: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M6 18l2.1-2.1M15.9 8.1L18 6"/>',
   codex: [0, 60, 120].map((r) => `<rect x="9.2" y="3" width="5.6" height="18" rx="2.8" transform="rotate(${r} 12 12)"/>`).join(''),
+  agy: '<path d="M5 19.5C6.2 10 8.6 4.5 12 4.5s5.8 5.5 7 15"/><path d="M9.2 15.5c.8-2.6 1.7-4 2.8-4s2 1.4 2.8 4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   chevdown: '<path d="M6 9l6 6 6-6"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -62,9 +63,9 @@ function drawCapture() {
 // ---------- the destination picker ----------
 // The app's sidebar in a list: each space with its glyph and name, in its own theme; its live top-level
 // conversations, the most recent first, with their agent icon and status. A space with just one is a single row.
-const kind = (c) => (c.agent === 'codex' ? 'codex' : 'claude');
+const kind = (c) => (c.agent === 'codex' ? 'codex' : c.agent === 'antigravity' ? 'agy' : 'claude');
 const right = (c) => (c.status === 'working' ? '<span class="pulse"><i></i><i></i><i></i></span>' : c.status === 'blocked' ? '<span class="stl blocked">blocked</span>' : c.status === 'error' ? '<span class="stl error">error</span>' : '');
-const aicon = (c) => `<span class="aicon ${kind(c)}">${icon(kind(c) === 'codex' ? 'codex' : 'agent')}<span class="sd ${esc(c.status || 'idle')}"></span></span>`;
+const aicon = (c) => `<span class="aicon ${kind(c)}">${icon(kind(c) === 'claude' ? 'agent' : kind(c))}<span class="sd ${esc(c.status || 'idle')}"></span></span>`;
 const tile = (sp) => `<span class="stile">${esc(sp.glyph)}</span>`;
 const varsOf = (sp) => Object.entries(S.themeVars(S.themeFor(T.cache, sp.id))).map(([k, v]) => `${k}:${v}`).join(';');
 

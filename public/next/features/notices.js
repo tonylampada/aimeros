@@ -33,7 +33,7 @@ export function mount(AM) {
     for (const s of spaces()) { const c = s.convs.find((x) => x.address === address); if (c) return c; }
     return ((AM.state && AM.state.loose) || []).find((c) => c.address === address) || null;
   };
-  const kind = (c) => (c && c.agent === 'claude-code' ? 'claude' : c && c.agent === 'codex' ? 'codex' : 'shell');
+  const kind = (c) => (c && c.agent === 'claude-code' ? 'claude' : c && c.agent === 'codex' ? 'codex' : c && c.agent === 'antigravity' ? 'agy' : 'shell');
 
   // show({event, space, conv, text?}) for a conversation, show({event, space, sched}) for a schedule's run.
   function show({ event, space, conv = null, sched = null, text = '' }) {
@@ -47,7 +47,7 @@ export function mount(AM) {
     }
     const dot = DOT[event] || (c && c.status) || '';
     const name = sched ? sched.name : c ? c.title : conv || '';
-    const glyph = sched ? icon('clock') : icon(c && c.agent === 'codex' ? 'codex' : c && c.agent ? 'agent' : 'term');
+    const glyph = sched ? icon('clock') : icon(c && c.agent === 'codex' ? 'codex' : c && c.agent === 'antigravity' ? 'agy' : c && c.agent ? 'agent' : 'term');
     const el = document.createElement('div');
     el.className = 'notice';
     el.dataset.event = event;

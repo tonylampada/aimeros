@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Transcript, unwrapHc, chatMeta, pickCodexRollout, codexContextPct } = require('../lib/transcript');
+const { Transcript, unwrapHc, chatMeta, pickCodexRollout, codexContextPct, agentKind, windowTitle } = require('../lib/transcript');
 
 const tmp = (lines) => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aimeros-')), 't.jsonl');
@@ -220,4 +220,26 @@ test('liftFiles drops the wrapper Claude Code puts around a long paste', () => {
   const { liftFiles } = require('../lib/transcript');
   assert.equal(liftFiles('<pasted_content id="181d">\nfirst line\n\nsecond\n</pasted_content id="181d">').text, 'first line\n\nsecond');
   assert.equal(liftFiles('look:\n<pasted_content id="ab">\nbody\n</pasted_content id="ab">\nthanks').text, 'look:\nbody\nthanks');
+});
+
+test('agentKind: the status app first, else the program in the foreground', () => {
+  const kind = (status, name, argv) => agentKind({ status, foreground: name ? { name, argv: argv || [name] } : null });
+  assert.strictEqual(kind({ app: 'antigravity', state: 'idle' }, 'agy'), 'antigravity');
+  assert.strictEqual(kind(null, 'agy', ['agy', '--model', 'gemini-4-hydrogen-low']), 'antigravity', 'before its first status report');
+  assert.strictEqual(kind(null, 'node', ['node', '/opt/google/bin/agy']), 'antigravity');
+  assert.strictEqual(kind(null, 'bash', ['bash', '-c', 'echo agy-like; foggy agyle']), 'bash');
+  assert.strictEqual(kind({ app: 'claude' }, 'agy'), 'claude-code', 'what the program reports wins');
+  assert.strictEqual(kind(null, 'codex'), 'codex');
+  assert.strictEqual(kind(null, null), 'shell');
+});
+
+test('windowTitle: an Antigravity terminal shows its conversation, not the program or the waiting flag', () => {
+  const agy = (title, status = {}) => windowTitle({ title, status: { app: 'antigravity', ...status } });
+  assert.strictEqual(agy('Antigravity CLI · Fix the build'), 'Fix the build');
+  assert.strictEqual(agy('⚑ 1 needs you · Antigravity CLI · Fix the build'), 'Fix the build');
+  assert.strictEqual(agy('⚑ 3 need you · Antigravity CLI'), '');
+  assert.strictEqual(agy(''), '');
+  assert.strictEqual(agy('Antigravity CLI · Old', { title: 'New' }), 'New');
+  assert.strictEqual(agy('A title · with dots'), 'A title · with dots');
+  assert.strictEqual(windowTitle({ title: 'Antigravity CLI · x', foreground: { name: 'bash' } }), 'Antigravity CLI · x');
 });

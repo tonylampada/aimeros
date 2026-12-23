@@ -14,7 +14,9 @@ export function mount(AM) {
   // Icons come from the sprite below, not AM.ui.icon: the chat uses a dozen the shell's set does not have.
   const icon = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
   const toast = AM.ui.toast;
-  const AGENTS = ['claude-code', 'codex'];
+  const AGENTS = ['claude-code', 'codex', 'antigravity'];
+  // An agent's icon in the sprite, its .aicon class, and what it is called.
+  const AGENT = { 'claude-code': ['agent', 'claude', 'Claude Code', 'Claude'], codex: ['codex', 'codex', 'Codex', 'Codex'], antigravity: ['agy', 'agy', 'Antigravity', 'Antigravity'] };
   const fine = matchMedia('(pointer:fine)').matches;
   let cur = null; // {t, mode}, from AM.sel: the terminal address and "chat" or "term"
   let chat = blankChat(null);
@@ -78,7 +80,7 @@ export function mount(AM) {
   const findT = (a) => AM.terminals.find((x) => x.address === a || x.name === a);
   const isAgent = (t) => t && AGENTS.includes(t.agent);
   // Shell titles like "user@host: ~/dir" only repeat the cwd: show the program instead.
-  const label = (t) => t.name || (t.title && !/^\S+@\S+:/.test(t.title) ? t.title : null) || (isAgent(t) ? (t.agent === 'codex' ? 'Codex' : 'Claude Code') : t.fg) || t.address;
+  const label = (t) => t.name || (t.title && !/^\S+@\S+:/.test(t.title) ? t.title : null) || (isAgent(t) ? AGENT[t.agent][2] : t.fg) || t.address;
   // The state's title for a terminal (tab name, aimeros.title, …), else what the terminal list alone can say.
   function titleOf(a) {
     const st = AM.state;
@@ -87,9 +89,8 @@ export function mount(AM) {
     return t ? label(t) : a;
   }
   function agentIcon(t) {
-    const k = t ? t.agent : '';
-    const ic = k === 'claude-code' ? 'agent' : k === 'codex' ? 'codex' : 'prompt';
-    return { cls: k === 'claude-code' ? 'claude' : k === 'codex' ? 'codex' : 'shell', html: icon(ic) }; // the shell's .aicon kinds
+    const a = t && AGENT[t.agent];
+    return { cls: a ? a[1] : 'shell', html: icon(a ? a[0] : 'prompt') }; // the shell's .aicon kinds
   }
   const hhmm = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
   const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -153,7 +154,7 @@ export function mount(AM) {
     // The state's title, as the sidebar and the tab strip show it. When that is only the agent's kind, the
     // transcript's own title says more.
     let title = c ? c.title : label(t);
-    if (['Claude Code', 'Codex'].includes(title) && chat.meta && chat.meta.title && cur.t === chat.t) title = chat.meta.title;
+    if (['Claude Code', 'Codex', 'Antigravity'].includes(title) && chat.meta && chat.meta.title && cur.t === chat.t) title = chat.meta.title;
     $('#ttl').textContent = title;
     $('#sub').textContent = c && c.parent ? `child of ${titleOf(c.parent)}` : '';
     document.title = `${title} · AimerOS`;
@@ -196,7 +197,7 @@ export function mount(AM) {
       if (chat.at == null) stickBottom(true); else { $('#scroller').scrollTop = chat.at; $('#newpill').hidden = true; }
     }
     const k = findT(t);
-    $('#input').placeholder = k && k.agent === 'codex' ? 'Message Codex…' : k && k.agent === 'claude-code' ? 'Message Claude…' : 'Send to terminal…';
+    $('#input').placeholder = k && AGENT[k.agent] ? `Message ${AGENT[k.agent][3]}…` : 'Send to terminal…';
     $('#input').value = drafts.get(t) || ''; autosize(); renderAtts();
   }
   function loadChat(m) {
@@ -426,7 +427,7 @@ export function mount(AM) {
     $('#ring').hidden = !(m && m.pct != null);
     if (!m) return;
     $('#chip').className = m.kind || '';
-    $('#chip').innerHTML = `${icon(m.kind === 'codex' ? 'codex' : 'agent')}<span>${esc(m.model || '')}</span>${m.effort ? `<span class="eff">${esc(m.effort)}</span>` : ''}`;
+    $('#chip').innerHTML = `${icon((AGENT[m.kind] || AGENT['claude-code'])[0])}<span>${esc(m.model || '')}</span>${m.effort ? `<span class="eff">${esc(m.effort)}</span>` : ''}`;
     if (m.pct != null) {
       $('#ringval').style.strokeDashoffset = 50.27 * (1 - Math.min(m.pct, 100) / 100);
       $('#ring').className = `ib sm ${m.pct >= 90 ? 'hi' : m.pct >= 70 ? 'mid' : ''}`;
@@ -712,10 +713,10 @@ export function mount(AM) {
     const m = msel.models.find((x) => x.id === msel.model);
     if (!m.efforts.includes(msel.effort)) msel.effort = m.def && m.efforts.includes(m.def) ? m.def : m.efforts.includes('medium') ? 'medium' : m.efforts[0];
     const same = msel.model === msel.curId && msel.effort === msel.curEff;
-    $('#sheetbody').innerHTML = `<div class="mlist">${msel.models.map((x) => `<button data-model="${esc(x.id)}" class="${x.id === msel.model ? 'on' : ''}">${icon(msel.kind === 'codex' ? 'codex' : 'agent')}<span>${esc(x.label)}</span>${x.id === msel.curId ? '<small>current</small>' : ''}${x.id === msel.model ? icon('check', 'ck') : ''}</button>`).join('')}</div>
+    $('#sheetbody').innerHTML = `<div class="mlist">${msel.models.map((x) => `<button data-model="${esc(x.id)}" class="${x.id === msel.model ? 'on' : ''}">${icon((AGENT[msel.kind] || AGENT['claude-code'])[0])}<span>${esc(x.label)}</span>${x.id === msel.curId ? '<small>current</small>' : ''}${x.id === msel.model ? icon('check', 'ck') : ''}</button>`).join('')}</div>
       <div class="msec">Effort</div><div class="effs">${m.efforts.map((e) => `<button data-eff="${esc(e)}" class="${e === msel.effort ? 'on' : ''}">${esc(effName(e))}</button>`).join('')}</div>
       <div class="mfoot"><span class="mstat">${status}</span><button id="mgo" class="primary" ${same || msel.busy ? 'disabled' : ''}>${msel.busy ? 'Switching…' : 'Switch'}</button></div>`;
-    $('#sheetttl').textContent = msel.kind === 'codex' ? 'Codex model' : 'Claude model';
+    $('#sheetttl').textContent = `${(AGENT[msel.kind] || AGENT['claude-code'])[3]} model`;
   }
   $('#sheetbody').addEventListener('click', async (e) => {
     if (!msel) return;

@@ -41,6 +41,7 @@ export const SPRITE = `<svg id="chat-sprite" style="display:none" aria-hidden="t
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4.5 3.5"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
     <symbol id="i-codex" viewBox="0 0 24 24"><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(0 12 12)"/><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(60 12 12)"/><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(120 12 12)"/><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(180 12 12)"/><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(240 12 12)"/><rect x="9.2" y="3" width="5.6" height="11.2" rx="2.8" transform="rotate(300 12 12)"/></symbol>
+    <symbol id="i-agy" viewBox="0 0 24 24"><path d="M5 19.5C6.2 10 8.6 4.5 12 4.5s5.8 5.5 7 15"/><path d="M9.2 15.5c.8-2.6 1.7-4 2.8-4s2 1.4 2.8 4"/></symbol>
     <symbol id="i-agent" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M6 18l2.1-2.1M15.9 8.1L18 6"/></symbol>
   </defs>
 </svg>`;

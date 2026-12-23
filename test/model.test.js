@@ -67,6 +67,14 @@ test('the title fallback order', () => {
   assert.equal(title({ ...claude, title: 'me@box: ~/repos/x' }), 'Claude Code', 'a user@host: title is the shell prompt, not a title');
   assert.equal(title({ status: { app: 'codex' }, foreground: { name: 'codex', argv: ['codex'] } }), 'Codex');
   assert.equal(title({ title: 'me@box: ~' }), 'bash');
+  // Antigravity CLI: the window title carries the program's name, and a flag while it waits.
+  const agy = { foreground: { name: 'agy', argv: ['agy'], cwd: '/w' } };
+  assert.equal(title({ ...agy, title: '' }), 'Antigravity', 'before its first report hc knows only the program');
+  assert.equal(title({ ...agy, status: { app: 'antigravity', state: 'idle' }, title: 'Antigravity CLI' }), 'Antigravity');
+  assert.equal(title({ ...agy, status: { app: 'antigravity', state: 'working' }, title: 'Antigravity CLI · Faster export' }), 'Faster export');
+  assert.equal(title({ ...agy, status: { app: 'antigravity', state: 'blocked' }, title: '⚑ 1 needs you · Antigravity CLI · Faster export' }), 'Faster export');
+  assert.equal(title({ ...agy, status: { app: 'antigravity', state: 'done', title: 'Check the model' }, title: '⚑ 2 need you · Antigravity CLI · Old name' }), 'Check the model', 'the status carries the title on every state');
+  assert.equal(title({ title: 'Antigravity CLI · notes.txt', foreground: { name: 'vim', argv: ['vim'] } }), 'Antigravity CLI · notes.txt', 'only an agy terminal is cleaned');
   assert.equal(title({ foreground: null }), 't1');
 });
 
@@ -80,6 +88,9 @@ test('a conversation carries agent, status, says and cwd; a space carries aimero
     state: 'live', status: 'blocked', status_ms: 7, says: 2, cwd: '/w/a', fg: 'claude', worker: false, unseen: null,
   });
   assert.equal(s.spaces[0].convs[1].agent, null);
+  const agy = (extra) => build({ doc, terminals: [term('t1', { labels: inSpace('spA', 'tb1'), ...extra })], state: empty() }).spaces[0].convs[0];
+  assert.deepEqual([agy({ status: { app: 'antigravity', state: 'idle' } }).agent, agy({ foreground: { name: 'agy', argv: ['/opt/bin/agy', '--model', 'x'] } }).agent], ['antigravity', 'antigravity']);
+  assert.equal(agy({ foreground: { name: 'node', argv: ['node', 'agy-tools.js'] } }).agent, null, 'a word that only starts with agy is not it');
   assert.deepEqual([s.spaces[0].theme, s.spaces[0].active, s.spaces[0].panes], ['dracula', 'p1', [{ id: 'p1' }]]);
   assert.deepEqual([s.spaces[1].theme, s.spaces[1].active, s.spaces[1].panes, s.spaces[1].tabs[0].terminal], [null, null, [], 't3']);
 });

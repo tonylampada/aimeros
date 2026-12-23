@@ -27,8 +27,8 @@ export function mount(AM) {
   const tile = (sp) => { const un = unseenOf(sp); return `<span class="stile"><span class="sg">${esc(glyph(sp.name))}</span><i class="sd ${stateOf(sp)}"></i>${un.n ? `<i class="un" data-unseen="${un.kind}"></i>` : ''}</span>`; };
   const spaceRow = (sp) => `<div class="sprow ${stateOf(sp)} ${sp.id === AM.sel.space ? 'cur' : ''}" role="button" tabindex="0" data-space="${esc(sp.id)}" title="${esc(label(sp.name) || 'Untitled')}" data-rn style="${themeVars(themeOf(sp))}">${tile(sp)}<div class="grow"><div class="at" data-rename="space:${esc(sp.id)}">${esc(label(sp.name) || 'Untitled')}</div>${minis(sp)}</div>${pill(sp)}</div>`;
 
-  const kind = (c) => (c.agent === 'claude-code' ? 'claude' : c.agent === 'codex' ? 'codex' : 'shell');
-  const agentIcon = (c) => `<span class="aicon ${kind(c)}"${ring(c)}>${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}<span class="sd ${esc(c.status || '')}"></span></span>`;
+  const kind = (c) => (c.agent === 'claude-code' ? 'claude' : c.agent === 'codex' ? 'codex' : c.agent === 'antigravity' ? 'agy' : 'shell');
+  const agentIcon = (c) => `<span class="aicon ${kind(c)}"${ring(c)}>${icon(c.agent === 'codex' ? 'codex' : c.agent === 'antigravity' ? 'agy' : c.agent ? 'agent' : 'term')}<span class="sd ${esc(c.status || '')}"></span></span>`;
   const right = (c) => (c.says ? `<span class="badge">${c.says}</span>` : '')
     + (c.status === 'working' ? '<span class="pulse"><i></i><i></i><i></i></span>' : c.status === 'blocked' ? '<span class="stl blocked">blocked</span>' : c.status === 'error' ? '<span class="stl error">error</span>' : '');
   const convRow = (c) => `<div class="crow ${c.depth ? '' : 'root'} ${c.address === AM.sel.conv ? 'sel' : ''}" role="button" tabindex="0" data-conv="${esc(c.address)}" data-depth="${c.depth}" data-rn style="--d:${c.depth}">${agentIcon(c)}<span class="ct" data-rename="conv:${esc(c.address)}">${esc(c.title)}</span><span class="cr">${right(c)}</span></div>`;
@@ -38,7 +38,7 @@ export function mount(AM) {
   const NEW = { done: 'finished, not seen yet', blocked: 'blocked, not seen yet', error: 'error, not seen yet' };
   const tip = (c) => esc(c.title) + (c.unseen ? ` · ${NEW[c.unseen]}` : LOUD.includes(c.status) ? ` · ${c.status}` : '');
   const mini = (c) => { const run = runOf(AM.state, c.address); return run ? `<span class="aicon mini clock ${c.address === AM.sel.conv ? 'on' : ''}"${ring(c)} title="${tip(c)}">${icon('clock')}<span class="sd ${runDot(run.run, c)}"></span></span>` : agentMini(c); };
-  const agentMini = (c) => `<span class="aicon mini ${kind(c)} ${c.address === AM.sel.conv ? 'on' : ''}"${ring(c)} title="${tip(c)}">${icon(c.agent === 'codex' ? 'codex' : c.agent ? 'agent' : 'term')}${LOUD.includes(c.status) ? `<span class="sd ${c.status}"></span>` : ''}</span>`;
+  const agentMini = (c) => `<span class="aicon mini ${kind(c)} ${c.address === AM.sel.conv ? 'on' : ''}"${ring(c)} title="${tip(c)}">${icon(c.agent === 'codex' ? 'codex' : c.agent === 'antigravity' ? 'agy' : c.agent ? 'agent' : 'term')}${LOUD.includes(c.status) ? `<span class="sd ${c.status}"></span>` : ''}</span>`;
   function minis(sp) { const roots = sp.convs.filter((c) => !c.depth); return roots.length ? `<div class="minis">${roots.map(mini).join('')}</div>` : ''; }
   // Only the families: a tab with children, and its descendants. A lone tab is already in the strip.
   function families(convs) {

@@ -28,7 +28,7 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
     convs: [                                 // depth-first: each tab's terminal, then its descendants
       { address: "t1j", tab: "tb994489…", parent: null, depth: 0,
         title: "Faster export",              // see "titles" below
-        agent: "claude-code",                // "claude-code" | "codex" | null (a shell)
+        agent: "claude-code",                // "claude-code" | "codex" | "antigravity" | null (a shell)
         state: "live",                       // "live" | "finished"
         status: "working",                   // "working" | "blocked" | "done" | "idle" | "error" | null
         status_ms: 1797085061199, says: 0, cwd: "~/repos/exporter", fg: "claude",
@@ -52,7 +52,7 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
 ```
 
 - **A terminal's space** is its `herdr.space` label, else its nearest ancestor's (walk `parent`). `model.spaceOf(address)` returns the space id or null.
-- **Titles.** For a conversation: the label `aimeros.title`, else `tabs[].name` when it is a tab's terminal and the name is not empty, else the terminal's `name`, else its `title` unless that looks like `user@host:…`, else "Claude Code" or "Codex", else `fg`, else the address.
+- **Titles.** For a conversation: the label `aimeros.title`, else `tabs[].name` when it is a tab's terminal and the name is not empty, else the terminal's `name`, else its `title` unless that looks like `user@host:…`, else "Claude Code", "Codex" or "Antigravity", else `fg`, else the address. An Antigravity terminal's `title` is cleaned first (`windowTitle` in `lib/transcript.js`; see "Antigravity CLI").
 - **A space's status** is derived in the client: blocked if any conversation is blocked, else working if any is working.
 
 ## Store (`lib/store.js`)
@@ -147,7 +147,7 @@ module.exports = (ctx) => {
 | `POST /api/space/rename` | `{space, name}` | `{ok}` |
 | `POST /api/space/order` | `{ids}` | `{ok}` |
 | `POST /api/space/new` | `{name, folder}` | `{id, tab, terminal}` |
-| `POST /api/tab/new` | `{space, run}`; `run` is `"shell"`, `"claude"` or `"codex"` | `{tab, terminal}` |
+| `POST /api/tab/new` | `{space, run}`; `run` is `"shell"`, `"claude"`, `"codex"` or `"agy"` | `{tab, terminal}` |
 | `POST /api/tab/rename` | `{space, tab, name}` | `{ok}` |
 | `POST /api/tab/order` | `{space, ids}` | `{ok}` |
 | `POST /api/tab/close` | `{space, tab}` | `{ok, space_closed}` |
@@ -324,7 +324,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 - A terminal that is in a space but is no tab's first terminal (a second block in a tab) comes after the tab trees in `convs`, at depth 0 with `tab: null`.
 - `loose` is flat: a child of a loose terminal is listed at depth 0 too, with its `parent` set.
 - `conv.state` is always `"live"` today. `server.js` lists terminals without `all`, so a finished terminal is not in the state, and a tab whose terminal finished keeps its `terminal` address with no conversation behind it until the reap closes it ("Details: herdr writes").
-- `conv.agent` is `"claude-code"`, `"codex"` or `null`. `conv.fg` is the foreground program's base name, or `null`.
+- `conv.agent` is `"claude-code"`, `"codex"`, `"antigravity"` or `null`. `conv.fg` is the foreground program's base name, or `null`.
 
 **herdr**
 
@@ -387,7 +387,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 - Beyond the slots: `#lrow` is the left header row (`#hamb`, `#lhead`, `#mseg`, `#lhead-tools`), `#rstrip` the right strip row (`#panestrip`, `#rtools`), `#sidetools` an empty span in the sidebar head for a `+`. A slot with nothing in it takes no room (`:empty`), so fill yours with elements, not whitespace.
 - `/xterm.css` is linked. `marked`, `DOMPurify`, `Terminal` and `FitAddon` are globals by the time `mount` runs.
 - Phone: `body[data-m]` is `"chat"` or `"panes"`. `#left` and `#right` are `display: contents` there, and the column runs `#lrow`, the chip row (`#tabstrip` in chat, `#rstrip` in panes), then `#lbody` or `#addr` and `#view`. `shell.css` does the hiding. `#mseg-count` is the pane count on the switch, the element T10 pulses. `#lhead-tools` and `#rtools` are hidden.
-- `shell.css` holds the shared pieces: tokens, `.ib`, `.grow`, `.aicon` (`claude`, `codex`, `shell`), `.sd`, `.stl`, `.badge`, `.pulse`, `.sec`, `.msheet`, `.toast`, `.editing`, `.lift`, `.drag`. Its keyframes are prefixed `am-`. The tokens `--scrim` and `--shadow` stand in for the mockup's `rgba(0,0,0,…)`.
+- `shell.css` holds the shared pieces: tokens, `.ib`, `.grow`, `.aicon` (`claude`, `codex`, `agy`, `shell`), `.sd`, `.stl`, `.badge`, `.pulse`, `.sec`, `.msheet`, `.toast`, `.editing`, `.lift`, `.drag`. Its keyframes are prefixed `am-`. The tokens `--scrim` and `--shadow` stand in for the mockup's `rgba(0,0,0,…)`.
 
 **AM**
 
@@ -446,7 +446,7 @@ t.page                     // a playwright Page on `${t.url}/next/`, after body[
 3. **Close** is on the active handle only, and not at all while the space has one tab, since the server refuses that. A greyed tab is never active, so the strip cannot close it. The neighbour is selected before the request goes out, the nearest tab with a live terminal to the right, else to the left. A refusal selects the old one back.
 4. **What an edit starts from.** A tab: the title on the handle, so an unnamed tab starts from its fallback. A space: the whole name, its emoji included. A conversation: its title. A root row in the sidebar renames too, and the server writes it as the tab's name.
 5. **While a save is out** the strip and the sidebar skip their redraws and keep what the gesture left on screen. Each redraws from the state when its request settles, whichever way.
-6. **New tab and new space select after the state that carries them.** The route's reply can come before or after that state, so both are checked. A shell opens in `term`, Claude and Codex in `chat`.
+6. **New tab and new space select after the state that carries them.** The route's reply can come before or after that state, so both are checked. A shell opens in `term`, Claude, Codex and Antigravity in `chat`.
 7. **`popover(AM, el, anchor)`** is exported from `features/tabs.js`: `el` under `anchor` on the desk, a bottom sheet on the phone, put up with `AM.ui.sheet`, so `Esc` and the scrim close it. `tabs.css` has what goes inside: `.tpop`, `.tmenu`, `.tconfirm`, `.tform`, `.tfield`, `.tacts`, `.tbtn` (`.primary`, `.danger`).
 8. **New space** is `#space-add` in `#sidetools`. A refusal (a folder that is not a directory) is toasted and the sheet stays for another try.
 9. **Tests.** Two clicks on one space row, conversation row or handle within 400 ms are a double-click, and now that every kind is registered that starts a rename. `shell.e2e.js` got `pick(i)`, which opens a space only when it is not open already. The engine swallows clicks for 150 ms after a drag, so a test waits that long before its next click.
@@ -475,6 +475,15 @@ While the conversation on screen is `blocked`, a card takes the composer's place
 - **Client** (`features/blocked.js`, `css/blocked.css`). `#blocked` sits after `#dock` in `#chat`; `#chat.blk` hides the dock. Shown in chat mode while the selected conversation's status is `blocked`; it asks `GET /api/blocked` once per blocked spell, then follows the pushes. Buttons for options (short ones side by side), a field with a send button for each free-text option, a "terminal" button that switches to terminal mode. A 409 toasts and reads the card again. When the status leaves `blocked` after a tap here, "✓ Answered" toasts and the composer is back. Workers get the card too; nothing about it notifies.
 - **Not covered.** Codex's own folder trust question comes before Codex reports any status, so hc does not call it blocked and no card shows. Multi-select questions get their rows as buttons, one pick each.
 - **Tests.** `test/blocked.test.js`: the fixtures in `test/fixtures/blocked/` (screens captured from Claude Code and Codex, content made up) and, on a scratch core, the routes against `fake-tui.js`, a stand-in menu that prints what it got; it is the tab's own program (`argv`), and ctrl+r puts its first question back. `test/e2e/blocked.e2e.js`: on a phone; the stale card is made by holding the `blocked` pushes back with `context.routeWebSocket` (the page's socket calls core.js's own `emit`, so replacing `AM.emit` holds nothing). `test/e2e/blocked-live.e2e.js` runs real Claude Code (Haiku) and Codex, only with `AIMEROS_LIVE_AGENTS=1`.
+
+## Antigravity CLI
+
+Google's Antigravity CLI (`agy`) is a third agent, on the same pattern as Claude Code and Codex: a TUI in an hc terminal. It reports its status itself (OSC 7501, `status.app: "antigravity"`), so the dot, the unseen marks, the sounds and the notices need nothing from here. Measured on agy 1.6.3.
+
+- **Kind.** `agentKind` (`lib/transcript.js`) is `"antigravity"` when `status.app` says so, or when the foreground is `agy` (what hc knows before agy's first report). The state's `conv.agent` carries it; the client draws the `agy` icon in `--agy` and calls it "Antigravity" (`features/chat.js`, `tabs.js`, `sidebar.js`, `notices.js`, and the extension's picker).
+- **New tab.** `POST /api/tab/new {run: "agy"}` runs `agy` (`RUN` in `lib/routes/herdr.js`); the tab menu has an Antigravity row.
+- **Title.** agy sets the window title to `Antigravity CLI · <conversation>`, with `⚑ 1 needs you · ` before it while it waits. `windowTitle(t)` gives the conversation's name alone: `status.title` when agy reports one (it does on every state), else the window title with that prefix dropped, `""` when nothing is left. The state's title and the terminal list's `title` both go through it. Terminals of any other kind keep their title as it is.
+- **Tests.** `test/model.test.js` and `test/transcript.test.js` for the kind and the title; `test/herdr-routes.test.js` and `test/e2e/agy.e2e.js` start a tab with a stand-in `agy` put first on the scratch core's PATH, so no real agent runs.
 
 ## Details: panes in the browser
 
@@ -512,7 +521,7 @@ While the conversation on screen is `blocked`, a card takes the composer's place
 
 **Behaviour**
 
-- The header's title is the conversation's `title` from the state. When that is only "Claude Code" or "Codex" and the transcript has a title of its own, the transcript's shows. `#sub` reads `child of <parent's title>` and is empty, taking no room, for anything else. `document.title` is `<title> · AimerOS`.
+- The header's title is the conversation's `title` from the state. When that is only "Claude Code", "Codex" or "Antigravity" and the transcript has a title of its own, the transcript's shows. `#sub` reads `child of <parent's title>` and is empty, taking no room, for anything else. `document.title` is `<title> · AimerOS`.
 - On the phone the header keeps `#toggle` and `#more`, where the mockup hides them: terminal mode has to be reachable there.
 - Everything follows `select`. Nothing else needs calling: `AM.select({conv, mode})` after a state that holds the terminal is enough to open it.
 - **`watch` belongs to the chat.** It sends `{type: "watch", t}` in chat mode and `t: null` in terminal mode or with nothing selected. `AM.send` remembers one `watch`, so a second feature sending its own would take the chat's place.

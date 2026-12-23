@@ -10,7 +10,7 @@
   --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.12);
   --fg: #ececf1; --fg-2: #a6a9b6; --fg-3: #6e717d; --hi: #fff;
   --acc: #8b9bff; --acc-soft: rgba(139,155,255,.14); --acc-line: rgba(139,155,255,.45); --acc-ink: #0d0f1a;
-  --brand: #f3bf60; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --claude: #e8845f; --codex: #a7b4c8;
+  --brand: #f3bf60; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --claude: #e8845f; --codex: #a7b4c8; --agy: #8ab4f8;
   /* what sits over the page, whatever the theme: the dimmer behind a sheet, and the shadow under one */
   --scrim: rgba(0,0,0,.45); --shadow: rgba(0,0,0,.45);
   --sans: "InterV", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -51,6 +51,7 @@ svg .f { fill: currentColor; stroke: none; }
 .aicon.claude { background: color-mix(in srgb, var(--claude) 16%, transparent); color: var(--claude); }
 .aicon.codex { background: color-mix(in srgb, var(--codex) 14%, transparent); color: var(--codex); }
 .aicon.codex svg { stroke-width: 1.4; }
+.aicon.agy { background: color-mix(in srgb, var(--agy) 15%, transparent); color: var(--agy); }
 .aicon .sd, .sd { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bg-2); background: var(--fg-3); }
 .sd.done, .sd.idle { background: var(--ok); }
 .sd.working { background: var(--acc); animation: am-breathe 1.6s ease-in-out infinite; }
