@@ -243,3 +243,110 @@ test('windowTitle: an Antigravity terminal shows its conversation, not the progr
   assert.strictEqual(agy('A title · with dots'), 'A title · with dots');
   assert.strictEqual(windowTitle({ title: 'Antigravity CLI · x', foreground: { name: 'bash' } }), 'Antigravity CLI · x');
 });
+
+// ---------- Antigravity CLI ----------
+const AGY = path.join(__dirname, 'fixtures', 'agy', 'chat.jsonl');
+const agyItems = (file = AGY) => { const tr = new Transcript(file, 'antigravity'); tr.poll(); return tr; };
+
+test('agy: what the user typed without the injected blocks, replies, thinking, and the sender of an hc note', () => {
+  const tr = agyItems();
+  const said = tr.items.filter((i) => ['user', 'assistant', 'thinking'].includes(i.role)).map((i) => [i.role, i.text]);
+  assert.deepStrictEqual(said.slice(0, 5), [
+    ['user', 'Which model are you?'],
+    ['thinking', 'The user asks which model answers. The settings change names it.'],
+    ['assistant', 'I am **Gemini Helium**, at high effort.'],
+    ['user', 'Reply with the single word pong.'],
+    ['assistant', 'pong'],
+  ]);
+  assert.strictEqual(tr.items.find((i) => i.text === 'Reply with the single word pong.').from, 't4b lead');
+  assert.ok(!tr.items.some((i) => /ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|USER_REQUEST/.test(i.text || '')));
+  assert.strictEqual(tr.items[0].ts, '2026-11-03T12:00:00Z');
+  assert.strictEqual(new Set(tr.items.map((i) => i.id)).size, tr.items.length, 'every item has its own id');
+});
+
+test('agy: each tool call takes the step that follows it, in order; a canceled or refused one is an error', () => {
+  const tools = agyItems().items.filter((i) => i.role === 'tool').map((i) => [i.name, i.summary, i.output, i.error]);
+  assert.deepStrictEqual(tools, [
+    ['Bash', 'npm test --silent', 'Step was canceled', true],
+    ['Question', 'Which colour for the button?', 'A1: Blue', false],
+    ['Bash', 'node --version', 'v24.1.0', false],
+    ['Bash', 'npm --version', '11.3.0\nnpm error missing: left-pad\n(exit 1)', false],
+    ['Read', '/home/dev/repos/devbot/notes.txt', 'Showing lines 1-1 of 1\nship the export on Friday', false],
+    ['Bash', 'rm -rf build', 'permission check failed for unsandboxed "rm -rf build": user denied permission to run command:\nrm -rf build\nDo not attempt to circumvent this denial by rephrasing the command, using alternative tools/scripts (e.g. python, sh, curl), or accessing the same target resource. Proceed without performing this action.', true],
+  ]);
+  const tr = agyItems();
+  const both = tr.items.filter((i) => /version/.test(i.summary || ''));
+  assert.deepStrictEqual(both.map((i) => i.id), ['s13:c0', 's13:c1'], 'two calls of one reply');
+  assert.match(tr.items.find((i) => i.id === 's13:c1').input, /npm ls --depth=0/, 'the whole call is kept for the fold');
+});
+
+test('agy: an API error is a notice; the model, effort and tokens follow the last reply, a change is a notice', () => {
+  const tr = agyItems();
+  const events = tr.items.filter((i) => i.role === 'event').map((i) => [i.kind, i.text]);
+  assert.strictEqual(events.length, 2);
+  assert.deepStrictEqual(events[0], ['info', 'Model changed to Gemini Hydrogen · low']);
+  assert.strictEqual(events[1][0], 'error');
+  assert.match(events[1][1], /^API error \(attempt 1\): transport error \(Unavailable, HTTP 503\)/);
+  assert.deepStrictEqual([tr.meta.model, tr.meta.effort, tr.meta.tokens], ['gemini-4-hydrogen', 'low', 2203 + 14010 + 78]);
+  assert.deepStrictEqual(chatMeta(tr.meta, 'antigravity', ['agy']), { model: 'Gemini Hydrogen', kind: 'antigravity', effort: 'Low', tokens: 16291, window: 512000, pct: 3.2, title: null });
+});
+
+test('agy: the chip before the first reply comes from --model, else the saved default; an unknown model has no ring', () => {
+  const none = { model: null, effort: null, tokens: 0, window: null, title: null };
+  const chip = (argv, settings) => { const m = chatMeta(none, 'antigravity', argv, settings); return [m.model, m.effort, m.pct]; };
+  assert.deepStrictEqual(chip(['agy', '--model', 'gemini-4-hydrogen-medium'], { model: 'Gemini Helium (High)' }), ['Gemini Hydrogen', 'Medium', null]);
+  assert.deepStrictEqual(chip(['agy', '--model=gemini-helium-xhigh']), ['Gemini Helium', 'Xhigh', null]);
+  assert.deepStrictEqual(chip(['agy'], { model: 'Gemini Helium (High)' }), ['Gemini Helium', 'High', null]);
+  assert.deepStrictEqual(chip(['agy'], { model: 7 }), [null, null, null]);
+  assert.deepStrictEqual(chip(['agy'], {}), [null, null, null]);
+  const odd = chatMeta({ ...none, model: 'some-new-model', effort: 'max', tokens: 5000 }, 'antigravity', ['agy']);
+  assert.deepStrictEqual([odd.model, odd.effort, odd.window, odd.pct], ['some-new-model', 'Max', null, null]);
+  const { agyModel } = require('../lib/transcript');
+  assert.deepStrictEqual(agyModel('gemini-4-hydrogen-xhigh'), { model: 'gemini-4-hydrogen', effort: 'xhigh' });
+  assert.deepStrictEqual(agyModel('Claude Opus 5.5 (Medium)'), { model: 'Claude Opus 5.5', effort: 'medium' });
+  assert.deepStrictEqual(agyModel('gemini-helium'), { model: 'gemini-helium', effort: null });
+});
+
+test('agy: user text that holds the wrapper\'s own tags, and input with no wrapper at all', () => {
+  const { stripAgyInjected } = require('../lib/transcript');
+  assert.strictEqual(stripAgyInjected('<USER_REQUEST>\nwhat does </USER_REQUEST> mean?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>'), 'what does </USER_REQUEST> mean?');
+  assert.strictEqual(stripAgyInjected('plain words\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>'), 'plain words');
+  assert.strictEqual(stripAgyInjected('<ADDITIONAL_METADATA>\nonly this\n</ADDITIONAL_METADATA>'), '');
+  assert.strictEqual(stripAgyInjected(null), '');
+});
+
+test('agy: an odd file gives fewer items, never a throw; a line shows when it is whole; a rewritten file is read again', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aimeros-'));
+  const f = path.join(dir, 't.jsonl');
+  const odd = [
+    'null', '7', '"text"', '[1,2]', '{not json', '{}',
+    JSON.stringify({ type: 'USER_INPUT' }),
+    JSON.stringify({ type: 'USER_INPUT', content: { nested: true } }),
+    JSON.stringify({ step_index: 'x', type: 'PLANNER_RESPONSE', model: 5, content: 9, thinking: [], tool_calls: 'none', input_tokens: 'many' }),
+    JSON.stringify({ step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [null, 4, { name: 'run_command', args: 'ls' }, { args: { CommandLine: ['a'] } }] }),
+    JSON.stringify({ step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: null }),
+    JSON.stringify({ step_index: 5, source: 'SYSTEM', type: 'SOMETHING_NEW', content: 'not a result' }),
+    JSON.stringify({ step_index: 6, source: 'MODEL', type: 'SOMETHING_NEW', status: 'DONE', content: 'Created At: now\nCompleted At: now\nfine' }),
+    JSON.stringify({ step_index: 7, source: 'MODEL', type: 'GENERIC', content: 'a step no call waits for' }),
+    JSON.stringify({ step_index: 8, source: 'SYSTEM', type: 'ERROR_MESSAGE' }),
+    JSON.stringify({ step_index: 9, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nstill here\n</USER_REQUEST>' }),
+  ];
+  fs.writeFileSync(f, odd.join('\n') + '\n');
+  const tr = new Transcript(f, 'antigravity');
+  assert.doesNotThrow(() => tr.poll());
+  assert.deepStrictEqual(tr.items.map((i) => [i.role, i.name || i.text, i.output]), [
+    ['tool', 'Bash', ''], ['tool', 'tool', 'fine'], ['user', 'still here', undefined],
+  ]);
+  assert.deepStrictEqual([tr.meta.model, tr.meta.tokens], [null, 0]);
+  fs.appendFileSync(f, '{"step_index":10,"source":"MODEL","type":"PLANNER_RESPONSE","content":"ha');
+  assert.deepStrictEqual(tr.poll(), []);
+  fs.appendFileSync(f, 'lf"}\n');
+  assert.strictEqual(tr.poll()[0].text, 'half');
+  // agy rolls a long log over: a shorter file is read from its start, with nothing left waiting from before.
+  fs.writeFileSync(f, JSON.stringify({ step_index: 0, source: 'MODEL', type: 'GENERIC', content: 'orphan' }) + '\n' + JSON.stringify({ step_index: 1, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'new' }) + '\n');
+  tr.poll();
+  assert.deepStrictEqual(tr.items.map((i) => i.text), ['new']);
+  // A file that is gone gives nothing more.
+  fs.rmSync(f);
+  assert.deepStrictEqual(tr.poll(), []);
+});

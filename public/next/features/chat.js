@@ -703,7 +703,7 @@ export function mount(AM) {
     if (!cur || !isAgent(findT(cur.t))) return;
     sheet('Model', '<div class="mlist muted">Loading…</div>');
     const r = await fetch('/api/models?t=' + encodeURIComponent(cur.t)).then((x) => x.json()).catch(() => null);
-    if (!r || !r.models) return sheet('Model', '<div class="muted">Could not load models.</div>');
+    if (!r || !r.models || !r.models.length) return sheet('Model', '<div class="muted">Could not load models.</div>');
     const c = r.current || {};
     const curId = r.models.find((m) => m.id === c.model || m.label === c.model)?.id;
     msel = { t: cur.t, kind: r.kind, models: r.models, model: curId || r.models[0].id, effort: (c.effort || '').toLowerCase(), curId, curEff: (c.effort || '').toLowerCase() };

@@ -130,6 +130,8 @@ body.show-thinking #lbody .th, body.show-thinking #lbody .meta { display: block;
 #lbody .notice { text-align: center; color: var(--fg-3); font-size: 13px; padding: 0 12px; }
 #lbody .notice span { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 #lbody .notice.recap span { white-space: normal; }
+#lbody .notice.error { color: var(--bad); }
+#lbody .notice.error span { white-space: normal; }
 
 /* said */
 #lbody .said { border-left: 3px solid var(--acc); padding: 2px 0 2px 14px; }

@@ -95,3 +95,71 @@ test('codex: a session with no rollout yet has no transcript; the rollout it ope
     assert.strictEqual(guess.exact, false);
   }
 });
+
+// ---------- Antigravity CLI ----------
+const agyHome = () => path.join(fs.realpathSync(home), '.gemini/antigravity-cli');
+function agyConversation(id, { log = true } = {}) {
+  const lock = path.join(agyHome(), 'presence', `${id}.lock`);
+  const logs = path.join(agyHome(), 'brain', id, '.system_generated/logs');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.mkdirSync(logs, { recursive: true });
+  fs.writeFileSync(lock, '');
+  if (log) fs.writeFileSync(path.join(logs, 'transcript_full.jsonl'), '');
+  return { lock, transcript: path.join(logs, 'transcript_full.jsonl') };
+}
+const agyTerm = (pid, cwd = '/work') => ({ address: 't4', pid, cwd, foreground: { name: 'agy', argv: ['agy'], cwd } });
+
+test('agy: the conversation whose presence lock the terminal holds; none held, or no steps yet, is no transcript', async () => {
+  const mine = agyConversation('11111111-aaaa-4bbb-8ccc-000000000001');
+  const other = agyConversation('22222222-aaaa-4bbb-8ccc-000000000002');
+  const empty = agyConversation('33333333-aaaa-4bbb-8ccc-000000000003', { log: false });
+  fs.utimesSync(other.transcript, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+  // The folder's history names the other conversation: a terminal that can be read never takes it.
+  fs.writeFileSync(path.join(agyHome(), 'history.jsonl'), JSON.stringify({ display: 'hi', timestamp: Date.now(), workspace: '/work', conversationId: '22222222-aaaa-4bbb-8ccc-000000000002' }) + '\n');
+
+  const busy = await holding(mine.lock);
+  const fresh = await holding(null);
+  const starting = await holding(empty.lock);
+  try {
+    const got = resolve(agyTerm(busy.pid));
+    assert.deepStrictEqual([got.kind, got.path, got.exact], ['antigravity', mine.transcript, true]);
+    const none = resolve(agyTerm(fresh.pid));
+    assert.deepStrictEqual([none.path, none.exact], [null, true]);
+    assert.match(none.how, /no conversation lock open yet/);
+    const soon = resolve(agyTerm(starting.pid));
+    assert.deepStrictEqual([soon.path, soon.exact], [null, true]);
+    assert.match(soon.how, /no transcript yet/);
+    // The first step lands: the same terminal now has its chat.
+    fs.writeFileSync(empty.transcript, '{}\n');
+    assert.strictEqual(resolve(agyTerm(starting.pid)).path, empty.transcript);
+  } finally { busy.kill(); fresh.kill(); starting.kill(); }
+});
+
+test('agy: processes that cannot be read fall back to the folder\'s last conversation in history.jsonl, a guess', () => {
+  const a = agyConversation('44444444-aaaa-4bbb-8ccc-000000000004');
+  const b = agyConversation('55555555-aaaa-4bbb-8ccc-000000000005');
+  const line = (o) => JSON.stringify(o) + '\n';
+  fs.writeFileSync(path.join(agyHome(), 'history.jsonl'),
+    line({ display: 'first', timestamp: 100, workspace: '/proj', conversationId: '44444444-aaaa-4bbb-8ccc-000000000004' })
+    + 'not json\n' + 'null\n' + line({ display: 'no id', timestamp: 900, workspace: '/proj' }) + line({ workspace: '/proj', conversationId: '../../etc', timestamp: 950 })
+    + line({ display: '/clear', timestamp: 200, workspace: '/proj/', conversationId: '55555555-aaaa-4bbb-8ccc-000000000005', type: 'slash_command' })
+    + line({ display: 'elsewhere', timestamp: 300, workspace: '/other', conversationId: '44444444-aaaa-4bbb-8ccc-000000000004' })
+    + line({ display: 'gone', timestamp: 400, workspace: '/lost', conversationId: '66666666-aaaa-4bbb-8ccc-000000000006' }));
+  for (const pid of [undefined, 2147483000]) {
+    const got = resolve(agyTerm(pid, '/proj'));
+    assert.deepStrictEqual([fs.realpathSync(got.path), got.exact], [b.transcript, false]);
+    assert.match(got.how, /^guess:/);
+    assert.strictEqual(fs.realpathSync(resolve(agyTerm(pid, '/other')).path), a.transcript);
+    assert.strictEqual(resolve(agyTerm(pid, '/lost')).path, null, 'a conversation with no log on disk');
+    assert.strictEqual(resolve(agyTerm(pid, '/nowhere')).path, null);
+  }
+});
+
+test('agy: a home with nothing in it, or a history that is not a file, gives no transcript and no throw', () => {
+  fs.rmSync(path.join(agyHome(), 'history.jsonl'), { force: true });
+  fs.mkdirSync(path.join(agyHome(), 'history.jsonl'));
+  assert.strictEqual(resolve(agyTerm(undefined, '/proj')).path, null);
+  fs.rmSync(path.join(home, '.gemini'), { recursive: true, force: true });
+  const got = resolve({ address: 't5', pid: undefined, cwd: undefined, status: { app: 'antigravity' } });
+  assert.deepStrictEqual([got.kind, got.path], ['antigravity', null]);
+});

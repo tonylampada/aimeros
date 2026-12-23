@@ -8,7 +8,7 @@ const { WebSocketServer } = require('ws');
 const pty = require('node-pty');
 const { Hc } = require('./lib/hc');
 const models = require('./lib/models');
-const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings } = require('./lib/transcript');
+const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings, agySettings } = require('./lib/transcript');
 const { opening } = require('./lib/chat-open');
 
 const PORT = +process.env.AIMEROS_PORT || 7330;
@@ -116,13 +116,16 @@ function chatFor(addr) {
   const map = (fakeStatus && fakeMap(t.address)) || resolve(t);
   let tr = null;
   // Usage by space keeps which space this transcript is in (lib/ledger.js).
-  if (map.path && routes.ctx.spend) { try { routes.ctx.spend.note(t, map); } catch {} }
+  if (map.path && map.kind !== 'antigravity' && routes.ctx.spend) { try { routes.ctx.spend.note(t, map); } catch {} }
   if (map.path) {
     tr = transcripts.get(map.path);
-    if (!tr) { tr = new Transcript(map.path, map.kind); transcripts.set(map.path, tr); }
-    tr.poll();
+    // The file may be gone since it was found (Antigravity's path is its own business): then there is no chat.
+    try {
+      if (!tr) { tr = new Transcript(map.path, map.kind); transcripts.set(map.path, tr); }
+      tr.poll();
+    } catch (e) { tr = null; }
   }
-  const meta = tr ? chatMeta(tr.meta, map.kind, (t.foreground && t.foreground.argv) || [], claudeSettings()) : null;
+  const meta = tr ? chatMeta(tr.meta, map.kind, (t.foreground && t.foreground.argv) || [], map.kind === 'antigravity' ? agySettings() : claudeSettings()) : null;
   return { map, tr, meta };
 }
 // Push new transcript items to sockets watching a terminal's chat: every 700 ms, and at once to a socket that
