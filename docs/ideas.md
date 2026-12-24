@@ -2,6 +2,7 @@
 
 ## Combinadas, ainda não feitas
 
+- [ ] **Telas do plugin GitHub**: a tela de PR (diff, checks, threads de review, comentar e revisar), a de issue e a lista. O backend, a CLI e o painel já existem; as telas esperam o mockup aprovado e hoje mostram uma página provisória.
 - [ ] **Extensão no Safari** (iPad e iPhone): precisa de um Mac com Xcode.
 - [ ] **Login dentro do painel browser**: sites como o Slack abrem deslogados no iframe (cookies de terceiros).
 - [ ] **Antigravity no gasto e nos limites** (caminho B do agy): os tokens das conversas do agy (o `transcript_full.jsonl` que o chat já lê) entram em Usage by space, com a divisão Claude / Codex / Antigravity, e a quota semanal (`agy usage --json`) entra nas barras de limite do menu. Falta a tabela de preços oficial dos modelos Gemini; sem ela, os tokens aparecem como "sem preço". Esforço pequeno.
@@ -20,6 +21,7 @@ Prioridade sugerida: compartilhar no iOS e busca, nessa ordem.
 
 ## Feito
 
+- [x] **Plugins**: uma pasta com `plugin.json` acrescenta telas (painéis em iframe isolado), rotas no servidor e verbos na CLI; liga e desliga em Settings → Plugins; guia em `docs/plugins.md` e exemplo em `plugins/examples/hello`. O plugin GitHub embutido usa o `gh` logado na máquina (`aimeros gh pr 123`).
 - [x] **Antigravity CLI (agy)**: status, card de bloqueado, chat e troca de modelo e esforço.
 
 - [x] **Diagramas Excalidraw**: um arquivo `.excalidraw` abre num canvas editável no painel, com mouse ou dedo, e salva sozinho no arquivo; o que o agente reescreve aparece no canvas, e "New diagram" cria um em branco.

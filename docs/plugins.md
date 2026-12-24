@@ -1,0 +1,284 @@
+# Plugins
+
+A plugin is a folder that adds to AimerOS: views that open as panes, routes on the server, verbs of the `aimeros` command, and notes for agents. AimerOS stays small; a GitHub view, a board game or a dashboard is a plugin.
+
+This page is the whole contract. An agent can follow it to build one ("make me a chess plugin"): read "Build one" and copy `plugins/examples/hello`.
+
+## Where plugins live, and when they run
+
+| Folder | What |
+|---|---|
+| `plugins/<id>/` in the AimerOS repository | Built in. Ships with AimerOS. |
+| `plugins/examples/<id>/` | Examples for this guide. |
+| `~/.aimeros/plugins/<id>/` | Yours. `AIMEROS_PLUGINS` names another folder. |
+
+- A plugin is **off until the user turns it on** in **Settings → Plugins**. That section lists every plugin found, with a switch, its status, and a form for its settings. Nobody else can turn one on: not an agent, not the CLI.
+- While it is off, nothing of it runs: its backend is not loaded, its routes and view files answer 404, its verbs are refused.
+- Nothing is downloaded or installed. A plugin is the files in its folder, and it has no dependencies of its own to fetch: a backend uses Node's standard library and the programs on the machine.
+- What is on, and each plugin's settings, are kept in the server's state (`state.jsonl`), so they survive a restart and are the same on every device.
+- If a built-in plugin and one of yours have the same id, the built-in wins and yours is listed with an error.
+
+## Trust
+
+Read this before enabling a plugin you did not write.
+
+- **A backend is code that runs inside the AimerOS server, as you.** It can read your files and run programs. An enabled plugin with a backend is as trusted as any program you start. Settings → Plugins asks before it enables one of your own plugins that has a backend.
+- **A view is boxed in.** It runs in a sandboxed iframe with an origin of its own: it cannot read the app's page, its storage or cookies, and it cannot call the app's API. It reaches AimerOS only through the bridge below, and the app answers each call for the plugin the pane belongs to: a view cannot call another plugin's routes or name another plugin's files.
+- **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
+- A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
+- **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
+- **Secrets** stay on the server. A setting marked `"secret": true` is never sent to a browser; the backend reads it. Prefer a credential the machine already has (the GitHub plugin runs the logged-in `gh` and never sees a token).
+
+## The folder
+
+```
+~/.aimeros/plugins/chess/
+  plugin.json        the manifest (required)
+  views/             the pages a pane can show; only this folder is served to the browser
+    board.html
+    board.js
+  backend.js         optional: routes and CLI verbs
+  SKILL.md           optional: notes for agents
+```
+
+## `plugin.json`
+
+```json
+{
+  "id": "chess",
+  "name": "Chess",
+  "version": "0.1.0",
+  "description": "A chess board in a pane: you move, the agent answers.",
+  "settings": {
+    "side": { "type": "select", "label": "You play", "options": ["white", "black"], "default": "white" }
+  },
+  "contributes": {
+    "views": {
+      "board": { "title": "Chess", "icon": "shapes", "file": true, "description": "A game kept in a file" }
+    },
+    "backend": "backend.js",
+    "cli": { "verbs": { "play": { "view": "board", "args": ["file"], "description": "Open a game file as a board" } } },
+    "skill": "SKILL.md"
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `id` | Required. 2 to 32 of `a-z 0-9 -`, starting with a letter. **The folder has the same name.** |
+| `name`, `version`, `description` | Shown in Settings → Plugins and in `aimeros plugins`. |
+| `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser. |
+| `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"). |
+| `contributes.backend` | A Node module inside the folder. See "The backend". |
+| `contributes.cli` | `command`: the word after `aimeros` (default: the id; not one of aimeros's own commands). `verbs`: each has `description`, and either `view` (+ `args`: the names its words take as the view's params) or is answered by the backend's `cli()`. `usage` overrides the line shown in help. |
+| `contributes.skill` | A Markdown file for agents: when to use the plugin and its commands. `aimeros plugins skill <id>` prints it. |
+
+A manifest that does not hold is listed in Settings → Plugins with what is wrong, and cannot be enabled. AimerOS reads `plugin.json` again each time the list is shown, so fix it and look again.
+
+## A view
+
+A view is an HTML page in `views/`. Pages, scripts, styles and images beside it load by relative path. Start from this:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess</title>
+<link rel="stylesheet" href="/assets/aimeros-plugin.css">
+</head>
+<body>
+<h1 id="line">…</h1>
+<script src="/assets/aimeros-plugin.js"></script>
+<script>
+(async () => {
+  const A = window.aimeros;
+  const { params, settings, space } = await A.ready;
+  document.getElementById('line').textContent = (await A.get('/greet', { name: params.name })).line;
+})();
+</script>
+</body>
+</html>
+```
+
+`/assets/aimeros-plugin.js` is the bridge, `window.aimeros`:
+
+| Call | What it does |
+|---|---|
+| `await A.ready` | Resolves once the app answered, with `{ plugin, view, params, settings, theme, space, pane, phone, visible }`. The same values stay current on `A.params`, `A.settings`, … |
+| `A.params` | The pane target's query, as strings: `plugin:chess/board?game=7` → `{ game: "7" }`. |
+| `A.settings` | The plugin's settings, without the secret ones. |
+| `A.theme` | `{ key, name, light, vars }`. The bridge already sets `vars` on `:root`. |
+| `A.space`, `A.pane` | `{ id, name, folder }` and `{ id, title, file }`. |
+| `A.phone`, `A.visible` | Whether the app is in its phone layout; whether this pane is the one showing. |
+| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk). Returns a function that removes the listener. |
+| `await A.get(path, query)` | `GET /api/plugins/<id><path>` on the plugin's own backend → the JSON. Throws an `Error` with `.status` on a refusal. |
+| `await A.post(path, body)` | The same with `POST`. |
+| `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
+| `await A.openPane(view, params, { title, background })` | Opens another view of this plugin as a pane, or a web page when `view` is an `http(s)` address. |
+| `A.setPane({ title, link })` | Names this pane's handle; `link` is where "open in the browser" leads. |
+| `A.toast(text)` | A short notice in the app. |
+| `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
+| `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
+| `A.sendToConversation(text)` | Puts text in the composer of the open conversation. The user sends it. |
+| `await A.notifyAgent(text)` | Sends text to the agent after the user confirmed in a dialog → `true` or `false`. |
+
+Rules for a view that feels part of the app:
+
+- **Colours are the theme's.** Use the CSS variables, never a literal colour: `--bg`, `--bg-2`, `--surface`, `--surface-2`, `--surface-3`, `--fg`, `--fg-2`, `--fg-3`, `--hi`, `--acc`, `--acc-ink`, `--acc-soft`, `--acc-line`, `--ok`, `--warn`, `--bad`, `--line`, `--line-2`. They change when the user changes theme, with no reload.
+- `/assets/aimeros-plugin.css` gives the base: the app's font, headings, links, `button`, `button.pri` and `button.bad`, inputs, `code` and `pre`, and `.card`, `.row`, `.pill` (`.ok`, `.warn`, `.bad`, `.acc`), `.dim`.
+- **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
+- The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.
+- A pane can be opened twice (two devices, two spaces). Keep what matters in the backend or in a file, not in the page.
+
+## A view of a file
+
+The pattern for a game, a board, a tool: **the pane shows a file, and the agent edits the file.** It is how Excalidraw diagrams work in AimerOS. The file is the whole state, so the user and the agent work on the same thing with no protocol between them: the user moves a piece in the pane and the view writes the file; the agent reads the file, edits it, and the open view takes the change.
+
+Mark the view `"file": true`. Its pane is then opened for a file:
+
+```sh
+aimeros chess play game.json                 # with the verb above; a relative path is the caller's
+aimeros pane open "plugin:chess/board?file=/home/you/games/game.json"
+```
+
+A file that does not exist is made empty. In the view:
+
+```js
+const A = window.aimeros;
+await A.ready;                                 // A.pane.file is the path
+let version;
+async function load() {
+  const f = await A.file.read();               // { text, version, editable }
+  version = f.version;
+  draw(f.text ? JSON.parse(f.text) : newGame());
+}
+async function save(game) {
+  try { ({ version } = await A.file.write(JSON.stringify(game, null, 2) + '\n', version)); }
+  catch (e) {
+    if (e.status !== 409) throw e;             // 409: the file changed since we read it
+    await load();                              // take what is on disk, then let the user move again
+  }
+}
+A.on('file', load);                            // someone else wrote the file
+load();
+```
+
+- `A.openPane` refuses a `file: true` view. To let the user pick or start a game from a view, give the plugin a backend route that calls `ctx.openPane({ space }, 'board', { file })` with the `A.space.id` the view sent, or tell them the command.
+- `version` is a hash of the bytes. Pass the one you read: a write on top of someone else's change is refused with 409, never silently lost.
+- Keep the file readable and small (JSON, one move per line, Markdown). The agent edits it with its ordinary file tools.
+- Say in `SKILL.md` what the file holds and what the agent may change. That file is the agent's whole knowledge of your format.
+- `plugins/examples/hello/views/counter.html` is this pattern in 40 lines.
+
+## The backend
+
+Optional. A CommonJS module, loaded with `require` when the plugin is enabled and let go when it is turned off.
+
+```js
+// routes(router, ctx): mounted at /api/plugins/<id>/
+exports.routes = (router, ctx) => {
+  router.get('/games/:id', async ({ params, query }) => {
+    const r = await ctx.exec('git', ['log', '-1', '--format=%s'], { cwd: ctx.dir });
+    if (r.code !== 0) throw ctx.fail(502, r.stderr.trim());
+    return { id: params.id, last: r.stdout.trim() };
+  });
+  router.post('/games', ({ body }) => ({ made: body.name }));
+};
+
+// cli(verb, { args, cwd, who }, ctx): what `aimeros <command> <verb> …` does.
+exports.cli = (verb, { args }) => {
+  if (verb === 'play') return { open: { view: 'board', params: { file: args[0] }, title: 'Chess' }, out: 'your move' };
+};
+
+// status(ctx): one line for Settings → Plugins. `hint` is shown as a command to run.
+exports.status = async (ctx) => ({ ok: true, text: 'Ready' });
+
+// dispose(ctx): the plugin was turned off or reloaded. Stop timers, close what you opened.
+exports.dispose = () => {};
+```
+
+- **Routes.** `router.get`, `post`, `put`, `patch`, `delete`. A path part `:name` takes one segment; a last `*` takes the rest (`params['*']`). The handler gets `{ query, body, params, url, req, res }` and returns what to send as JSON. `throw ctx.fail(status, message)` is a refusal: the view sees `{ error: message }` with that status. A `GET` must not change anything.
+- **`ctx`**
+
+| | |
+|---|---|
+| `ctx.id`, `ctx.dir` | The plugin's id and folder. |
+| `ctx.settings()` | The settings now, defaults filled in, secrets included. Call it each time; do not keep the result. |
+| `ctx.dataDir` | A folder of the plugin's own in the server's state, made on first use. Keep caches and small data here, not in the plugin's folder. |
+| `ctx.log.info / warn / error` | To the server's log, with the plugin's name. Never log a credential. |
+| `await ctx.exec(cmd, args, { cwd, timeout, input, env })` | Runs a program with its arguments, never a shell → `{ code, stdout, stderr }`. It rejects when the program is not there (`.code === 'ENOENT'`) or ran past `timeout` (default 30 s). |
+| `ctx.fail(status, message)` | An error to throw. |
+| `ctx.spaceFor(who)` | The space of a caller (`who` is what `cli()` gets) → `{ id, name, folder, … }`. |
+| `ctx.openPane(who, view, params, { title, background })` | Opens one of the plugin's views in the caller's space. |
+
+- **`cli()`** returns `{ open: { view, params, title } }` to open a view in the caller's space, `{ out }` to print a line or lines, both, or nothing to let the manifest's verb do its default (its words become the params named in `args`). `cwd` is where the command ran. Throw `ctx.fail(400, 'aimeros chess play <file>')` for wrong words.
+- **After you change a backend**, run `aimeros plugins reload <id>` (or Reload in Settings → Plugins): the module is read again. A view file needs nothing: reload the pane.
+- A backend that throws while loading shows its error in Settings → Plugins, and the plugin's routes answer 503 until it is fixed and reloaded.
+- No `npm install`: AimerOS has no dependencies to lend and a plugin folder has none. Use Node's standard library, `ctx.exec` and plain `fetch`.
+
+## Panes and the CLI
+
+A view's pane has a target, like a file's path or a page's URL:
+
+```
+plugin:<id>/<view>?<key>=<value>&…
+```
+
+```sh
+aimeros pane open "plugin:chess/board?file=/home/you/game.json"
+aimeros chess play game.json            # the plugin's own verb
+aimeros plugins                         # every plugin found; commands and views of the enabled ones
+aimeros plugins skill chess             # its notes for agents
+aimeros plugins reload chess            # read its backend again
+```
+
+- A plugin pane is a pane like any other: it belongs to the space, stays across reloads and devices, is listed by `aimeros pane list`, and closes with `aimeros pane close`.
+- Opening the same target twice switches to the pane that is open.
+- A verb prints what `cli()` said, then the pane's id. `--space <s>`, `--background` and `--title <t>` work as for `aimeros pane open`.
+- When the plugin is turned off, its panes stay and say so, with a way to Settings → Plugins.
+
+## Build one
+
+1. Make the folder `~/.aimeros/plugins/<id>/` and write `plugin.json`. Start by copying `plugins/examples/hello`.
+2. Write the view in `views/`. Include the stylesheet and the bridge. Use the theme's variables.
+3. If the state can be a file, make it a view of a file and skip the backend.
+4. Add a backend only for what a page cannot do: a credential, a program to run, data shared by all devices.
+5. Write `SKILL.md`: when an agent should use the plugin, its commands, and the format of any file it may edit.
+6. Ask the user to turn it on in Settings → Plugins. You cannot do this for them.
+7. Check it: `aimeros plugins` lists it as enabled with no error; open a view (`aimeros <id> <verb>` or `aimeros pane open "plugin:<id>/<view>"`); look at it narrow and wide, and in a light theme.
+
+When something is wrong: Settings → Plugins shows a manifest's errors and a backend's load error; the browser's console shows a view's; the server's log has what `ctx.log` wrote.
+
+## The example
+
+`plugins/examples/hello` uses every part in about 150 lines:
+
+| File | Shows |
+|---|---|
+| `plugin.json` | Two settings, two views (one of a file), two verbs, a skill. |
+| `backend.js` | A route that reads the settings, `ctx.exec`, `cli()`, `status()`. |
+| `views/hello.html` | `A.ready`, `A.get`, `A.openPane`, the `settings` event. |
+| `views/counter.html` | A view of a file: read, write with a version, the 409 retry, the `file` event, `A.sendToConversation`. |
+| `SKILL.md` | What an agent needs to know. |
+
+Turn it on in Settings → Plugins, then:
+
+```sh
+aimeros hello greet Ann
+aimeros hello counter count.json     # then edit count.json and watch the pane
+```
+
+## The GitHub plugin
+
+Built in, off by default. It reads and writes GitHub through the `gh` CLI that is logged in on the machine that runs AimerOS, so there is no login to do in AimerOS and no token in its hands. Settings → Plugins says who `gh` is logged in as, or the command to run when it is not (`gh auth login`).
+
+```sh
+aimeros gh pr 123                       # a number: the repository of the folder you are in, else the space's
+aimeros gh pr owner/repo#123            # or named
+aimeros gh pr https://github.com/owner/repo/pull/123
+aimeros gh issue 45
+aimeros gh prs                          # yours, the ones waiting for your review, the repository's open ones
+```
+
+Its setting `host` names a GitHub Enterprise host. Its backend caches a pull request for 20 seconds and a diff for as long as the head commit stays; a review is posted only after the user confirmed it in the view.

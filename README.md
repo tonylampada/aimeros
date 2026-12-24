@@ -64,6 +64,13 @@ Press **?** for the keyboard shortcuts: a quick switcher (⌘K, or Alt+K on Wind
 
 Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone the Home Screen web app: see [notifications](docs/notifications.md), then **Settings → Notifications → Enable**.
 
+## Plugins
+
+A plugin is a folder that adds panes, server routes and `aimeros` commands. Built-in ones ship in `plugins/`, yours live in `~/.aimeros/plugins/`, and each is off until you turn it on in **Settings → Plugins**. Nothing is downloaded. An enabled plugin's backend runs on your machine as you, so enable only what you trust.
+
+- **GitHub** (built in): `aimeros gh pr 123` opens a pull request beside the conversation, through the `gh` CLI you are already logged in to.
+- **Make your own**: ask an agent ("make me a chess plugin"). The guide it follows is [docs/plugins.md](docs/plugins.md), and `plugins/examples/hello` is a complete small one.
+
 ## Browser extension
 
 `extension/` is a Chrome extension (Manifest V3, plain JS). Load it unpacked from `chrome://extensions` (Developer mode → Load unpacked → the `extension` folder), then open AimerOS's **Settings → Extension** and click **Connect this browser** (or set the AimerOS address on the extension's options page). Its settings (sites on or off, unlocked sites) are in **Settings → Extension** and are shared by every browser you connect. It adds:

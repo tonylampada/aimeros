@@ -37,7 +37,7 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
       { address: "t4f", tab: null, parent: "t1j", depth: 1, … }
     ],
     panes: [
-      { id: "p3k9x2", kind: "md",            // "md" | "html" | "image" | "text" | "url"
+      { id: "p3k9x2", kind: "md",            // "md" | "html" | "image" | "text" | "url" | … | "plugin"
         title: "plan.md",
         path: "~/repos/exporter/docs/plan.md",   // files; null for url
         url: null,                           // url panes; null for files
@@ -47,7 +47,12 @@ One snapshot, built by `lib/model.js`, served at `GET /api/state` and pushed on 
     ],
     active: "p3k9x2"                         // or null
   }],
-  loose: [ /* convs of live terminals that belong to no space, depth 0 */ ]
+  loose: [ /* convs of live terminals that belong to no space, depth 0 */ ],
+  plugins: [                                 // the enabled plugins only; see "Plugins"
+    { id: "github", name: "GitHub", version: "0.1.0", error: null,
+      views: { pr: { title, entry, icon, description, file, launcher } },
+      settings: { host: "github.com" } }     // never a secret one
+  ]
 }
 ```
 
@@ -87,6 +92,7 @@ reduce(state, op)               // pure; returns the next state; an unknown op r
 | `run.end` | `schedule, id, ended, result, duration?, exit?, summary?, output?, transcript?, reason?` | `result` is `ok`, `fail`, `timeout` or `skipped`; a run ends once |
 | `run.ack` | `ids?` | marks failed runs (all, or those named) as seen |
 | `sched.folder` | `folder` | a folder that held schedules, kept so they show as orphans once its space is gone |
+| `plugin.set` | `id, on?, settings?` | `plugins[id] = {on, settings}`; `settings` replaces the plugin's whole settings object |
 
 `open` compacts when the file passes 2000 lines: it writes one `snapshot` line to a temp file and renames it over.
 
@@ -172,6 +178,14 @@ module.exports = (ctx) => {
 | `POST /api/schedule/new` | Sched | `{space\|terminal, name, kind: "sh"\|"md", every, body, description?}` | `{schedule, file}`; writes `.aimeros/schedules/<name>.<ext>`, 409 if it exists, 400 on a bad name, kind, `every` or empty body |
 | `POST /api/schedule/ack` | Sched | `{ids?}` | `{ok}` |
 | `POST /api/run/fail` | Sched | `{terminal, reason}` | `{run}`; 404 when the terminal is not a running schedule |
+| `GET /api/plugins` | `?health=1` | `{dir, plugins}`: every plugin found, after a rescan of the folders; `health` adds each enabled backend's `status()` |
+| `POST /api/plugin/enable` | `{id, on?}` | the plugin's entry, with `health` when it was turned on |
+| `PATCH /api/plugin/settings` | `{id, settings}` | the entry; `null` or `""` puts a setting back to its default |
+| `POST /api/plugin/reload` | `{id}` | the entry; the backend is required again |
+| `GET /api/plugin/skill` | `?id=` | `{id, text}`; an enabled plugin only |
+| `POST /api/plugin/cli` | `{command, verb, args, cwd, space\|terminal, title?, background?}` | `{plugin, out, pane?, existed?}`; 404 `unknown command <c>` when no plugin owns the word |
+| `* /api/plugins/<id>/<path>` | | what the plugin's backend route returns; GET, POST, PUT, PATCH, DELETE |
+| `GET /plugins/<id>/<path>` | | a file under the plugin's `views/`, with a `sandbox` Content-Security-Policy |
 
 `pane` in a body is a pane id, or a title that matches exactly one pane of the space. No match is a 404. Two matches is a 409 that lists the ids.
 
@@ -256,6 +270,10 @@ aimeros schedule ls [--json]
 aimeros schedule run|pause|resume <name> [--space <s>]
 aimeros schedule runs <name> [--json] [--space <s>]
 aimeros run fail "<reason>"                      inside a scheduled run
+aimeros plugins [--json]                         every plugin found; commands and views of the enabled ones
+aimeros plugins skill <id>                       an enabled plugin's notes for agents
+aimeros plugins reload <id>                      reads its backend again
+aimeros <command> <verb> [words…]                a plugin's verb, e.g. aimeros gh pr 123; prints what it said, then the pane id
 aimeros --skill                                  prints docs/agents.md
 aimeros skill install [--dir <skills dir>]       writes <dir>/aimeros/SKILL.md; default dir ~/.claude/skills
 ```
@@ -745,3 +763,19 @@ A built-in pane kind, `git` (title Changes): git status plus git diff of the spa
 - **The address line of a url pane is an input** (`panes.js` drawAddr, `input[data-nav]`); `browser.js` listens on `#addr`: Enter navigates, Escape or leaving the field puts the address back. `drawView` refills a pane whose `url` changed (`n.dataset.url`), so the iframe or the refusal card follows.
 - **The browser extension** (`extension/`, its README has the protocol): its content script on this page answers a `postMessage` hello with the domains its rule covers in this browser (the server's `settings.extension.unlocked`, as it last read them) and tells about frames the browser refused. A pane's **Unlock** posts the domain to it: it puts the rule in and has the server keep the domain (POST /api/extension/unlock). `panes.js` frames an unlocked domain whatever `frameable` says; a refused one (by the server's check or by the browser) gets the card with `Unlock <domain>` (`data-unlock`, shape `card unlockable`) when the extension is there, `Open in a tab` otherwise.
 - **Recent addresses**: `GET /api/browser/recent?space=` → `{recent: [{url, title, at}]}`, newest first, 12 per space, kept in `$AIMEROS_STATE/browser-recent.json`. Only navigations are recorded, not `pane open <url>`.
+
+## Plugins
+
+The contract for a plugin's author is `docs/plugins.md`. This is how it is built.
+
+- **`lib/plugins.js`** is the manager: `create({ROOT, STATE, store, dir, hooks})` → `scan()`, `list()`, `enabled()`, `enable(id, on)`, `setSettings(id, patch)`, `reload(id)`, `health(id)`, `handle(id, method, rest, req)`, `viewFile(id, rel)`, `paneFor(target, {cwd})`, `cli(body)`, `skill(id)`. It emits `change` when the summary of the enabled plugins changes, and `server.js` pushes the state. Pure and exported for tests: `validate(raw, dir)`, `discover(roots)`, `coerce(schema, value)`, `formatTarget`, `parseTarget`, `matchRoute`, `makeRouter`.
+- **Found in** `<repo>/plugins/*`, `<repo>/plugins/examples/*`, then `AIMEROS_PLUGINS` (default `~/.aimeros/plugins`), in that order; `source` is `builtin`, `example` or `user`. A second plugin with a taken id is listed with an error and never loaded.
+- **`lib/routes/plugins.js`** makes the manager (`ctx.plugins`), adds `model.extra.plugins`, and holds the routes. A backend's routes are dispatched by the manager under `/api/plugins/<id>/`, so they pass the same origin guard as every route.
+- **On and settings** are the store's `plugins: {[id]: {on, settings}}`, outside `settings`: `settings` is sent whole to browsers, and a plugin's may hold a secret. `list()` gives `values` (non-secret) and `secrets: {key: true|false}` (set or not).
+- **A backend** is `require`d when its plugin is enabled, at boot or by the switch, and never before. Turning it off, a reload, or a changed `plugin.json` calls its `dispose()` and drops every module under the plugin's folder from `require.cache`. A load error is kept as the plugin's `error`; its routes then answer 503.
+- **A view** is served from `/plugins/<id>/…`, only from the plugin's `views/` (the real path is checked, so a link out is refused), with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads`. The iframe carries the same `sandbox`. With no `allow-same-origin` the page's origin is opaque: no access to the app's DOM, storage, cookies or API. `/assets/*` and the font answer `Access-Control-Allow-Origin: null` to an `Origin: null` request, so a sandboxed page can load the bridge as a module and the app's font.
+- **The bridge.** `public/next/aimeros-plugin.js` (the view's side, `window.aimeros`) posts `{aimerosPlugin: 1, id, type, …}` to its parent; `public/next/features/plugins.js` answers `{aimerosPlugin: 1, re, ok, result | error, status}` and sends events `{aimerosPlugin: 1, event, data}` (`theme`, `settings`, `visible`, `file`). The parent finds the pane by the frame that sent the message (`event.source`), and the plugin by the pane: a message cannot name a plugin. `fetch` is confined to `/api/plugins/<that id>/` after the URL is folded.
+- **A plugin pane** is `{kind: "plugin", title, path, url}`: `url` is its target `plugin:<id>/<view>?<query>` (keys sorted, so the same view with the same params is the same pane), `path` the bound file of a `file: true` view, else null. A bound pane is watched like a file pane (`pane.changed` → the view's `file` event) and read and saved through `/api/pane/source` and `/api/pane/save`.
+- **The CLI** sends any first word that is not one of its own commands to `POST /api/plugin/cli`. The backend's `cli()` answers, else the manifest's verb (its words become the params named in `args`). The server opens the pane through `ctx.panes.open`, so dedupe, `--background` and `by` are those of `pane open`.
+- **`plugins/github`**: `lib/ref.js` (what names a pull request; a git remote → owner/repo), `lib/gh.js` (runs `gh api`; maps its failures to 401 not logged in, 503 no gh, the HTTP status otherwise), `lib/queries.js` (GraphQL), `lib/shape.js` (answers → plain objects), `backend.js` (routes, caches, CLI). `AIMEROS_GH` names the program to run as `gh`. Its views are a stand-in page (`views/wip.html`) until the designed ones land.
+- **Tests.** `boot()` gives each test a plugins folder of its own (`t.pluginsDir`) and a `gh` that does not exist, unless `AIMEROS_GH` is set before it: `test/fixtures/github/fake-gh.js` answers `gh api` from made-up files. `test/plugins.test.js`, `test/plugin-github.test.js`, `test/e2e/plugins.e2e.js`.

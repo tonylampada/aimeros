@@ -10,6 +10,10 @@ Follow [voice-setup.md](../skill/voice-setup.md) for service discovery, installa
 
 Read [panes.md](../skill/panes.md) for live files, framing and pane lifetime. Use `aimeros pane open <target> --title <name>` and add `--background` for unsolicited material. Use `pane list`, `pane switch <id>` and `pane close <id>` to manage the space's panes.
 
+## Plugins
+
+Read [plugins.md](../skill/plugins.md). A plugin adds views and `aimeros <command> <verb>` commands; the user turns each one on in Settings → Plugins. `aimeros plugins` lists them, `aimeros plugins skill <id>` prints an enabled plugin's own notes. With the GitHub plugin on, `aimeros gh pr <url | owner/repo#n | n>` opens a pull request beside the conversation. To build one for the user, follow `docs/plugins.md`.
+
 ## Schedules
 
 Read [schedules.md](../skill/schedules.md). A schedule is `.aimeros/schedules/<name>.sh` or `<name>.md` in the space's folder, with `every:` in its header. Use `aimeros schedule ls|run|pause|resume|runs <name>`, and `aimeros run fail "<reason>"` inside a run to mark it failed.
@@ -24,4 +28,4 @@ Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's
 
 `AIMEROS_URL` defaults to http://127.0.0.1:7330. Add `--json` to pane and space commands for structured output. Empty lists produce a note on stderr. Exit 1 indicates a failed request or test, exit 2 a usage error.
 
-`aimeros skill install` copies the complete skill into `~/.claude/skills/aimeros/`. Pass `--dir <skills directory>` for another agent. For plain terminal access, run `aimeros --skill voice-setup`, `aimeros --skill settings`, `aimeros --skill panes` or `aimeros --skill schedules`.
+`aimeros skill install` copies the complete skill into `~/.claude/skills/aimeros/`. Pass `--dir <skills directory>` for another agent. For plain terminal access, run `aimeros --skill voice-setup`, `aimeros --skill settings`, `aimeros --skill panes`, `aimeros --skill schedules` or `aimeros --skill plugins`.
