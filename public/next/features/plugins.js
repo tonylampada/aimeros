@@ -1,11 +1,13 @@
-// Plugins in the page (docs/plugins.md, lib/plugins.js). Three things:
+// Plugins in the page (docs/plugins.md, lib/plugins.js). Four things:
 //  - a plugin's view in a pane: a sandboxed iframe on /plugins/<id>/<entry>, which features/panes.js asks for
 //    through AM.plugins (shape, fill, addr, launchers, fileChanged);
 //  - the bridge: the view's postMessage requests (aimeros-plugin.js), answered here for the plugin that pane
 //    belongs to and for no other. The frame has an opaque origin, so this is all it can ask of the app;
+//  - links: a web address a plugin takes (contributes.links) opens as its view in a pane, wherever it is clicked;
 //  - Settings → Plugins (mountPluginSettings): every plugin found, its switch, its status and its settings form.
 // The enabled plugins ride on the state (AM.state.plugins), so a switch thrown anywhere redraws every page.
 import { row, group, note } from './settings-kit.js';
+import { matchLink } from '../links.js';
 
 const TARGET = /^plugin:([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)(?:\?(.*))?$/;
 export const parseTarget = (s) => { const m = TARGET.exec(String(s || '')); return m ? { id: m[1], view: m[2], query: m[3] || '', params: Object.fromEntries(new URLSearchParams(m[3] || '')) } : null; };
@@ -39,16 +41,73 @@ export function mount(AM) {
   const post = (frame, msg) => { try { frame.contentWindow.postMessage({ aimerosPlugin: 1, ...msg }, '*'); } catch {} };
   const links = new Map(); // pane id -> the address its view gave for "open in browser"
 
+  // ---------- links: an address one of the plugins takes opens as that plugin's view ----------
+  const linkFor = (url) => { const hit = /^https?:\/\//i.test(String(url || '')) ? matchLink(enabled(), url) : null; return hit ? { ...hit, target: formatTarget(hit.id, hit.view, hit.params), url: String(url) } : null; };
+  const patterns = () => enabled().flatMap((p) => (p.error ? [] : (p.links || []).map((l) => l.re)));
+  const arriving = new Map(); // pane target -> { url, at }: the address a pane was opened for, until its view hears it
+  const said = new WeakSet(); // the frames whose view has said hello
+  const paneOfFrame = (f) => { const n = f.closest('.pane'), found = n && findPane(n.dataset.pane); return found ? found.pane : null; };
+  // The view learns which address brought the user: a pull request's pane is one pane, whichever comment was linked.
+  function deliver() {
+    for (const [target, w] of arriving) {
+      if (Date.now() - w.at > 15000) { arriving.delete(target); continue; }
+      const f = frames().find((x) => said.has(x) && (paneOfFrame(x) || {}).url === target);
+      if (f) { arriving.delete(target); post(f, { event: 'link', data: { url: w.url } }); }
+    }
+  }
+  // → true when a plugin took the address and its pane is open (or opening); false when it is nobody's.
+  async function openLink(url, space) {
+    const hit = linkFor(url), sp = space || (AM.space() && AM.space().id);
+    if (!hit || !sp) return false;
+    arriving.set(hit.target, { url: hit.url, at: Date.now() });
+    try { await send('POST', '/api/pane/open', { space: sp, target: hit.target }); } catch (e) { arriving.delete(hit.target); toast(e.message || 'Could not open it'); return true; }
+    if (isPhone()) AM.phone('panes');
+    setTimeout(deliver, 0);
+    return true;
+  }
+  // A click on a link anywhere in the app's own page: the chat, a markdown pane, a notice. Cmd or Ctrl (and
+  // Shift, Alt, the middle button) leave it to the browser, so the address opens where it lives; so do the
+  // controls whose whole point is to go there (data-popout, data-outside).
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.closest('[data-popout], [data-outside]')) return;
+    const hit = linkFor(a.href);
+    if (!hit) return;
+    e.preventDefault(); e.stopPropagation();
+    const at = a.closest('[data-link-space]');
+    openLink(a.href, at ? at.dataset.linkSpace : undefined);
+  }, true);
+  // An html pane is a sandbox the app cannot see into: its page carries pick-in.js, which asks for the patterns,
+  // keeps a click on a matching link from leaving, and says which address it was.
+  const pages = () => [...document.querySelectorAll('#view .pane iframe:not(.plframe)')];
+  const asked = new WeakMap(); // frame -> when it last named an address
+  const tellPage = (w) => { try { w.postMessage({ aimeros: 'links', links: patterns() }, '*'); } catch {} };
+  addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || (m.aimeros !== 'links?' && m.aimeros !== 'link')) return;
+    const f = pages().find((x) => x.contentWindow === e.source);
+    if (!f) return;
+    if (m.aimeros === 'links?') return tellPage(e.source);
+    // A page cannot be seen clicking, so it is held to a person's pace: one address a moment, and only one
+    // that is some plugin's view.
+    const now = Date.now(), found = findPane(f.closest('.pane').dataset.pane);
+    if (now - (asked.get(f) || 0) < 400) return;
+    asked.set(f, now);
+    if (typeof m.url === 'string' && m.url.length < 4000 && found) openLink(m.url, found.space.id);
+  });
+
   function themeFor() {
     const t = AM.ui.theme(), vars = {};
     for (const d of AM.ui.themeVars(t.key).split(';')) { const i = d.indexOf(':'); if (d.startsWith('--')) vars[d.slice(0, i)] = d.slice(i + 1); }
-    return { key: t.key, name: t.name, light: !!t.light, vars };
+    // `ansi`: the theme's sixteen terminal colours, for a view that paints code.
+    return { key: t.key, name: t.name, light: !!t.light, vars, ansi: Array.isArray(t.ansi) ? t.ansi : [] };
   }
   const shown = (frame) => { const n = frame.closest('.pane'); return !document.hidden && !!n && n.classList.contains('on') && frame.getClientRects().length > 0; };
 
   // ---------- what features/panes.js asks ----------
   AM.plugins = {
-    list: enabled, find, parseTarget, formatTarget,
+    list: enabled, find, parseTarget, formatTarget, linkFor, openLink,
     shape: (p) => (viewOf(p) ? 'plugin' : 'plugin off'),
     icon: (p) => { const hit = viewOf(p); return icon((hit && hit.v.icon) || 'plug'); },
     fill(n, p) {
@@ -84,12 +143,19 @@ export function mount(AM) {
   async function handle(m, { pane, space, hit, frame }) {
     const id = hit.pl.id;
     switch (m.type) {
-      case 'hello':
+      case 'hello': {
+        said.add(frame);
+        const came = arriving.get(pane.url);
+        if (came) arriving.delete(pane.url);
         return {
+          link: came ? came.url : null, links: patterns(),
           plugin: { id, name: hit.pl.name, version: hit.pl.version }, view: hit.t.view, params: hit.t.params, settings: hit.pl.settings,
           theme: themeFor(), space: { id: space.id, name: space.name, folder: space.folder || '' },
           pane: { id: pane.id, title: pane.title, file: pane.path || null }, phone: isPhone(), visible: shown(frame),
         };
+      }
+      // An address, opened the way the app opens one: as a view when a plugin takes it. → whether one did.
+      case 'openLink': return typeof m.url === 'string' && m.url.length < 4000 ? openLink(m.url, space.id) : false;
       case 'fetch': {
         const method = String(m.method || 'GET').toUpperCase();
         if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) throw new Error(`no such method: ${method}`);
@@ -176,10 +242,13 @@ export function mount(AM) {
     for (const f of frames()) { const v = shown(f); if (seen.get(f) !== v) { seen.set(f, v); post(f, { event: 'visible', data: v }); } }
   }
   const soon = () => setTimeout(tellVisible, 0); // after panes.js drew
-  let lastSettings = '';
+  let lastSettings = '', lastLinks = '[]';
   AM.on('state', () => {
     soon();
     for (const id of links.keys()) if (!findPane(id)) links.delete(id);
+    deliver();
+    const pat = JSON.stringify(patterns());
+    if (pat !== lastLinks) { lastLinks = pat; for (const f of frames()) post(f, { event: 'links', data: patterns() }); for (const f of pages()) tellPage(f.contentWindow); }
     const sig = JSON.stringify(enabled().map((p) => [p.id, p.settings]));
     if (sig === lastSettings) return;
     lastSettings = sig;
@@ -206,9 +275,10 @@ async function refresh(AM) {
 const SOURCE = { builtin: 'Built in', example: 'Example', user: 'Yours' };
 
 export function mountPluginSettings(AM, box) {
-  const { esc, toast } = AM.ui;
+  const { esc, toast, icon } = AM.ui;
   const field = (p, k, s) => {
-    const at = `data-plugin-set="${esc(p.id)}" data-key="${esc(k)}" aria-label="${esc(s.label)}"`;
+    // A readonly setting is shown as it is: the plugin says so, the user cannot change it.
+    const at = `data-plugin-set="${esc(p.id)}" data-key="${esc(k)}" aria-label="${esc(s.label)}"${s.readonly ? ' disabled' : ''}`;
     const v = p.values[k];
     if (s.type === 'boolean') return `<input type="checkbox" class="tog" ${at}${v ? ' checked' : ''}>`;
     if (s.type === 'select') return `<select ${at}>${s.options.map((o) => `<option value="${esc(o.value)}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
@@ -217,20 +287,32 @@ export function mountPluginSettings(AM, box) {
     if (s.secret) return `<input type="password" autocomplete="off" ${at} placeholder="${p.secrets[k] ? '•••••••• kept on the server' : 'Not set'}">${p.secrets[k] ? `<button type="button" class="btn" data-plugin-clear="${esc(p.id)}" data-key="${esc(k)}">Clear</button>` : ''}`;
     return `<input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" ${at} value="${esc(v)}" placeholder="${esc(s.placeholder || '')}">`;
   };
+  // The manifest's icon, when it is one of the app's own; else a plug.
+  const pico = (name) => { const svg = icon(name || 'plug'); return /><\/svg>$/.test(svg) && !/\/><\/svg>$/.test(svg) ? icon('plug') : svg; };
   function card(p) {
     const broken = p.status === 'error';
     const stat = broken ? '<span class="pstat bad">Error</span>' : p.enabled ? '<span class="pstat on">Enabled</span>' : '<span class="pstat">Off</span>';
     // A plugin that cannot load can still be turned off.
     const toggle = `<input type="checkbox" class="tog" data-plugin-on="${esc(p.id)}" data-source="${esc(p.source)}" data-backend="${p.backend ? 1 : ''}" aria-label="Enable ${esc(p.name)}"${p.enabled ? ' checked' : ''}${broken && !p.enabled ? ' disabled' : ''}>`;
-    let rows = row(`${esc(p.name)} <span class="pver">${p.version ? `v${esc(p.version)} · ` : ''}${SOURCE[p.source] || esc(p.source)}</span>`, stat + toggle, { sub: note(esc(p.description || '')), cls: 'phead' });
+    let rows = row(`<span class="pico">${pico(p.icon)}</span>${esc(p.name)} <span class="pver">${p.version ? `v${esc(p.version)} · ` : ''}${SOURCE[p.source] || esc(p.source)}</span>`, stat + toggle, { sub: note(esc(p.description || '')), cls: 'phead' });
     if (p.error) rows += row('Problem', '', { sub: `<small class="perr">${esc(p.error)}</small>`, cls: 'pwide' });
-    if (p.health) rows += row('Status', `<span class="estat ${p.health.ok ? 'on' : 'pbad'}" data-plugin-health>${esc(p.health.text)}</span>`, { sub: p.health.hint ? `<small>Run <code>${esc(p.health.hint)}</code> on the machine that runs AimerOS.</small>` : '' });
+    // What the plugin says of itself (its backend's status()). Not well: what is wrong, the command that
+    // fixes it when there is one, and "Check again".
+    const h = p.health, again = `<button type="button" class="btn" data-plugin-check="${esc(p.id)}">Check again</button>`;
+    let warn = '';
+    if (h && h.ok) rows += row('Status', `<span class="estat on" data-plugin-health>${esc(h.text)}</span>${again}`, { sub: h.detail ? note(esc(h.detail)) : '' });
+    else if (h) {
+      const cmd = h.hint && !/^https?:\/\//.test(h.hint);
+      warn = `<div class="pwarn" data-plugin-health><div class="wh">${icon('warn')}<div><b>${esc(h.title || h.text)}</b>${h.detail ? `<span>${esc(h.detail)}</span>` : ''}</div></div>`
+        + (cmd ? `<div class="cmd"><span class="p">$</span><code>${esc(h.hint)}</code><button type="button" class="btn" data-plugin-copy="${esc(h.hint)}">${icon('copy')}Copy</button></div>` : '')
+        + `<div class="acts">${again.replace('class="btn"', 'class="btn pri"')}${cmd ? `<button type="button" class="btn" data-plugin-term>${icon('term')}Open a terminal</button>` : h.hint ? `<a class="btn" href="${esc(h.hint)}" target="_blank" rel="noopener">${esc(h.hint.replace(/^https?:\/\//, ''))}</a>` : ''}</div></div>`;
+    }
     if (!broken) for (const [k, s] of Object.entries(p.settings)) rows += row(esc(s.label), field(p, k, s), { sub: s.description ? note(esc(s.description)) : '', cls: 'pset' });
     if (p.enabled && !broken && p.cli) {
       rows += row('Commands', '', { sub: `<ul class="pcmds">${Object.values(p.cli.verbs).map((v) => `<li><code>${esc(v.usage)}</code>${v.description ? ` <small>${esc(v.description)}</small>` : ''}</li>`).join('')}</ul>`, cls: 'pwide' });
     }
     rows += row('Folder', p.enabled ? `<button type="button" class="btn" data-plugin-reload="${esc(p.id)}" title="Read the plugin's files again">Reload</button>` : '', { sub: `<small><code>${esc(p.dir)}</code></small>` });
-    return `<div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}">${group(rows)}</div>`;
+    return `<div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}">${warn}${group(rows)}</div>`;
   }
   const TYPED = /^(text|password|number)$/;
   function draw() {
@@ -270,6 +352,21 @@ export function mountPluginSettings(AM, box) {
   box.onclick = (e) => {
     const r = e.target.closest('[data-plugin-reload]');
     if (r) return act(send('POST', '/api/plugin/reload', { id: r.dataset.pluginReload }).then(() => { AM.plugins.reload(r.dataset.pluginReload); toast('Reloaded'); }));
+    if (e.target.closest('[data-plugin-check]')) return refresh(AM).then(() => toast('Checked again'));
+    const cp = e.target.closest('[data-plugin-copy]');
+    if (cp) return navigator.clipboard.writeText(cp.dataset.pluginCopy).then(() => toast(`Copied: ${cp.dataset.pluginCopy}`), () => toast('Could not copy'));
+    // A terminal in the space on screen, to run the command in; Settings gets out of its way.
+    if (e.target.closest('[data-plugin-term]')) {
+      const sp = AM.space();
+      if (!sp) return toast('Open a space first');
+      return AM.api('/api/tab/new', { space: sp.id, run: 'shell' }).then((made) => {
+        const x = document.querySelector('#settings [data-dismiss]'); if (x) x.click();
+        // The state that carries the new terminal may be here already, or come next.
+        let n = 0;
+        const go = () => { if (AM.state.spaces.some((s) => s.convs.some((c) => c.address === made.terminal))) AM.select({ conv: made.terminal, mode: 'term' }); else if (n++ < 40) setTimeout(go, 100); };
+        if (made && made.terminal) go();
+      }, (err) => toast(err.message || 'Could not open a terminal'));
+    }
     const c = e.target.closest('[data-plugin-clear]');
     if (c) act(send('PATCH', '/api/plugin/settings', { id: c.dataset.pluginClear, settings: { [c.dataset.key]: null } }));
   };

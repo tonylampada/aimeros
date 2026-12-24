@@ -276,6 +276,90 @@ test('settings: coerced, defaults for what is not set, and a secret never leaves
   assert.throws(() => P.setSettings('dice', 'x'), { status: 400 });
 });
 
+// ---------- links: a web address that is one of a plugin's views ----------
+test('linkPattern: names, a narrowed name, the rest, a setting; and what it will not read', () => {
+  const re = (m, set) => { const p = plugins.linkPattern(m, set); return p && new RegExp(p.re, 'i'); };
+  const pr = re('https://{settings.host}/:owner/:repo/pull/:n(\\d+)/*', { host: ' github.com ' });
+  assert.deepStrictEqual({ ...pr.exec('https://github.com/acme/rocket/pull/12').groups }, { owner: 'acme', repo: 'rocket', n: '12', rest: '' });
+  assert.strictEqual(pr.exec('https://www.GitHub.com/acme/rocket/pull/12/files?w=1#diff-abcR3').groups.rest, '/files', 'www, capitals, a query and a fragment do not count');
+  for (const no of ['https://github.com/acme/rocket/pull/new/x', 'https://github.com/acme/rocket/pulls', 'http://github.com/acme/rocket/pull/12', 'https://github.com.evil.example/acme/rocket/pull/12', 'https://evil.example/https://github.com/acme/rocket/pull/12', 'https://github.com/acme/pull/12'])
+    assert.strictEqual(pr.test(no), false, no);
+  const exact = re('https://dice.example/games');
+  assert.deepStrictEqual(['https://dice.example/games', 'https://dice.example/games/', 'https://dice.example/games?x=1', 'https://dice.example/games/7', 'https://dice.example/gamesx'].map((u) => exact.test(u)), [true, true, true, false, false]);
+  assert.ok(re('http://localhost:8080/g/:id').test('http://localhost:8080/g/7'));
+  for (const bad of ['dice.example/g', 'ftp://dice.example/g', 'https://dice.example/g/:a/:a', 'https://dice.example/g/:rest', 'https://dice.example/*/x', 'https://dice.example/g/:n((a|b))', 'https://dice.example/g/x:y', 'https://{settings.host}/g', 'https://a b/g', ''])
+    assert.strictEqual(plugins.linkPattern(bad, {}), null, bad);
+  assert.strictEqual(plugins.linkPattern('https://{settings.host}/g', { host: 'evil.example/x' }), null, 'a setting cannot widen the host into a path');
+});
+
+const LINKED = () => {
+  const m = structuredClone(DICE['plugin.json']);
+  m.settings.host = { type: 'string', label: 'Host', default: 'dice.example' };
+  m.settings.here = { type: 'boolean', label: 'Open links here', default: true };
+  m.contributes.links = [
+    { match: 'https://{settings.host}/games/:game/*', view: 'board', params: { game: ':game', from: 'link-:game' }, when: 'here' },
+    { match: 'https://{settings.host}/u/:who', view: 'board' },
+  ];
+  return { ...DICE, 'plugin.json': m };
+};
+test('validate: contributes.links, and each thing wrong with one', () => {
+  const ok = plugins.validate(LINKED()['plugin.json']);
+  assert.deepStrictEqual(ok.errors, []);
+  assert.deepStrictEqual(ok.manifest.links, [
+    { match: 'https://{settings.host}/games/:game/*', view: 'board', params: { game: ':game', from: 'link-:game' }, when: 'here' },
+    { match: 'https://{settings.host}/u/:who', view: 'board', params: null, when: null }]);
+  const wrong = (links) => { const m = LINKED()['plugin.json']; m.contributes.links = links; return plugins.validate(m).errors; };
+  assert.deepStrictEqual(wrong('x'), ['contributes.links: a list of {match, view, params?, when?}']);
+  assert.deepStrictEqual(wrong([{ view: 'board' }, { match: 'games/:id', view: 'board' }, { match: 'https://dice.example/g', view: 'nope' }, { match: 'https://dice.example/g', view: 'sheet' },
+    { match: 'https://dice.example/g', view: 'board', params: { a: 1 } }, { match: 'https://dice.example/g', view: 'board', when: 'sides' }, { match: 'https://dice.example/g', view: 'board', when: 'gone' }]), [
+    'links[0]: {match: "https://host/path/:name", view}', 'links[1].match: not an address pattern: "games/:id"', 'links[2].view: there is no view "nope"', 'links[3].view: a view of a file cannot take a link',
+    'links[4].params: {name: "text with :names"}', 'links[5].when: there is no boolean setting "sides"', 'links[6].when: there is no boolean setting "gone"']);
+});
+test('links: what is on says which addresses it takes; a setting moves them, a switch drops them, off takes none', () => {
+  const { P } = manager({ dice: LINKED() });
+  assert.strictEqual(plugins.matchLink(P.enabled(), 'https://dice.example/games/7'), null, 'off: nothing is taken');
+  P.enable('dice', true);
+  const on = () => P.enabled();
+  assert.deepStrictEqual(on()[0].links.map((l) => [l.view, l.params]), [['board', { game: ':game', from: 'link-:game' }], ['board', null]]);
+  assert.deepStrictEqual(plugins.matchLink(on(), 'https://dice.example/games/7/moves?x=1#m3'), { id: 'dice', view: 'board', params: { game: '7', from: 'link-7' } });
+  assert.deepStrictEqual(plugins.matchLink(on(), 'https://dice.example/u/ana%20b'), { id: 'dice', view: 'board', params: { who: 'ana b' } }, 'no params: the names, decoded');
+  assert.strictEqual(plugins.matchLink(on(), 'https://dice.example/rules'), null);
+  assert.strictEqual(plugins.matchLink(on(), 'https://other.example/games/7'), null);
+  assert.ok(!JSON.stringify(on()).includes('settings.host'), 'the page gets expressions, never the pattern or a setting it did not have');
+  P.setSettings('dice', { host: 'play.dice.example' });
+  assert.strictEqual(plugins.matchLink(on(), 'https://dice.example/games/7'), null);
+  assert.strictEqual(plugins.matchLink(on(), 'https://play.dice.example/games/7').params.game, '7');
+  P.setSettings('dice', { here: false });
+  assert.strictEqual(plugins.matchLink(on(), 'https://play.dice.example/games/7'), null, 'the link with `when` is off');
+  assert.strictEqual(plugins.matchLink(on(), 'https://play.dice.example/u/ana').view, 'board', 'the one without stays');
+  P.setSettings('dice', { host: 'not a host' });
+  assert.deepStrictEqual(on()[0].links, [], 'a host that is none takes nothing');
+  assert.strictEqual(plugins.matchLink([{ id: 'x', links: [{ re: '(', view: 'v' }] }], 'https://a.example/'), null, 'an expression that does not compile matches nothing');
+});
+test('the page\'s own copy (public/next/links.js): the same match, and the addresses in a line of text', async () => {
+  const L = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(__dirname, '../public/next/links.js'), 'utf8')));
+  const { P } = manager({ dice: LINKED() });
+  P.enable('dice', true);
+  for (const u of ['https://dice.example/games/7/moves#m3', 'https://dice.example/u/ana%20b', 'https://dice.example/rules', 'not an address'])
+    assert.deepStrictEqual(L.matchLink(P.enabled(), u), plugins.matchLink(P.enabled(), u), u);
+  assert.strictEqual(L.matchLink([{ id: 'dice', error: 'broken', links: P.enabled()[0].links }], 'https://dice.example/u/ana'), null, 'a plugin with an error takes nothing');
+  const text = 'see https://dice.example/games/7. Then (https://x.example/a_(b)), "https://y.example/p?q=1#f", [https://z.example/x] and http://a.example/b│';
+  const found = L.urlsIn(text);
+  assert.deepStrictEqual(found.map((u) => u.url), ['https://dice.example/games/7', 'https://x.example/a_(b)', 'https://y.example/p?q=1#f', 'https://z.example/x', 'http://a.example/b']);
+  for (const u of found) assert.strictEqual(text.slice(u.start, u.end), u.url);
+  assert.deepStrictEqual(L.urlsIn('https:// nothing, ftp://x.example, example.com'), []);
+});
+
+test('a readonly setting is shown and never changed', () => {
+  const m = structuredClone(DICE['plugin.json']);
+  m.settings.fair = { type: 'boolean', label: 'Fair dice', default: true, readonly: true };
+  assert.strictEqual(plugins.validate(m).manifest.settings.fair.readonly, true);
+  const { P } = manager({ dice: { ...DICE, 'plugin.json': m } });
+  P.enable('dice', true);
+  assert.throws(() => P.setSettings('dice', { fair: false }), { status: 400, message: 'fair cannot be changed' });
+  assert.strictEqual(P.enabled()[0].settings.fair, true);
+});
+
 test('view files: only views/, whatever the path tries', () => {
   const { P, user } = manager();
   P.enable('dice', true);

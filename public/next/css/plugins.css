@@ -10,6 +10,23 @@
 
 #plugins .sintro code, #plugins .sl code { font: 12px var(--mono); color: var(--fg-2); overflow-wrap: anywhere; }
 #plugins .phead .sn { font-weight: 650; font-size: 15px; }
+#plugins .pico { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 8px; border-radius: 7px; background: var(--surface-2); color: var(--fg-2); vertical-align: middle; }
+#plugins .pico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#plugins .estat + .btn { margin-left: 8px; }
+/* What a plugin says is wrong with it: the words, the command that fixes it, "Check again". */
+#plugins .pwarn { margin: 0 0 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--warn) 9%, transparent); display: grid; gap: 10px; }
+#plugins .pwarn .wh { display: flex; gap: 10px; align-items: flex-start; }
+#plugins .pwarn .wh > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--warn); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#plugins .pwarn .wh b { display: block; font-size: 13.5px; font-weight: 650; color: var(--fg); }
+#plugins .pwarn .wh span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--fg-2); }
+#plugins .pwarn .cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); font: 12.5px var(--mono); min-width: 0; }
+#plugins .pwarn .cmd .p { color: var(--fg-3); }
+#plugins .pwarn .cmd code { flex: 1; min-width: 0; color: var(--fg); overflow-wrap: anywhere; font: inherit; }
+#plugins .pwarn .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+#plugins .pwarn .btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+#plugins .pwarn .btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#plugins .pwarn .btn.pri { background: var(--acc); border-color: transparent; color: var(--acc-fg, #fff); }
+#plugins .pset .tog:disabled { opacity: .55; cursor: default; }
 #plugins .pver { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); white-space: nowrap; }
 #plugins .pstat { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--surface-2); color: var(--fg-3); white-space: nowrap; }
 #plugins .pstat.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }

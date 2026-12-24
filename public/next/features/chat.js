@@ -7,6 +7,7 @@ import { initVoice, voiceFor, spaceQuery, speech } from './voice.js';
 // AM.terminals, socket messages come in on AM.on('live'), and `watch` goes out through AM.send.
 import { SPRITE, HEAD, BODY, OVER } from '/assets/features/chat/dom.js';
 import { termTheme } from '/assets/themes.js';
+import { urlsIn } from '/assets/links.js';
 
 export function mount(AM) {
   const $ = (s) => document.querySelector(s);
@@ -761,6 +762,25 @@ export function mount(AM) {
     term.loadAddon(fit);
     term.open($('#xterm'));
     fit.fit();
+    // An address on the screen is a link. A click opens it: as a plugin's view in a pane when a plugin that is
+    // on takes it, else in the browser; Cmd or Ctrl+click always in the browser.
+    const openAddress = (e, url) => { if ((e && (e.metaKey || e.ctrlKey)) || !AM.plugins.linkFor(url)) window.open(url, '_blank', 'noopener'); else AM.plugins.openLink(url); };
+    term.options.linkHandler = { activate: openAddress }; // the ones a program marks itself (OSC 8)
+    const screen = term;
+    term.registerLinkProvider({
+      provideLinks(y, done) {
+        // The row with the rows it wrapped from and into: an address may run over the edge.
+        const buf = screen.buffer.active, cols = screen.cols;
+        let a = y - 1, b = y - 1;
+        while (a > 0 && buf.getLine(a) && buf.getLine(a).isWrapped) a--;
+        while (buf.getLine(b + 1) && buf.getLine(b + 1).isWrapped) b++;
+        let text = '';
+        for (let r = a; r <= b; r++) { const l = buf.getLine(r); text += l ? l.translateToString(r === b) : ''; }
+        const at = (i) => ({ x: (i % cols) + 1, y: a + Math.floor(i / cols) + 1 });
+        const found = urlsIn(text).map((u) => ({ range: { start: at(u.start), end: at(u.end - 1) }, text: u.url, activate: openAddress })).filter((l) => l.range.start.y <= y && l.range.end.y >= y);
+        done(found.length ? found : undefined);
+      },
+    });
     pws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/pty?t=${encodeURIComponent(t)}&cols=${term.cols}&rows=${term.rows}`);
     pws.onmessage = (e) => term.write(e.data);
     // Keys typed while it connects (right after a shortcut brought the terminal up) wait for it, in order.

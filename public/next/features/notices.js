@@ -3,6 +3,8 @@
 // conversation being watched, one per event type every few seconds. Bottom right on the desk, just above the
 // composer on the phone (the header and the tabs stay free). A card lasts LIFE ms, they stack, ✕ dismisses, a click opens
 // the conversation. Each is drawn in its space's theme, like the space's row in the sidebar.
+import { urlsIn } from '../links.js';
+
 const LIFE = 6000;
 const MAX = 4;
 // The status dot and the words, by sound event.
@@ -59,7 +61,14 @@ export function mount(AM) {
       + `<div class="nb"><div class="n1">${sp ? `<span class="ns">${esc(label(sp.name) || 'Untitled')}</span><span class="na">›</span>` : ''}<span class="nc">${esc(name)}</span></div><div class="n2"></div></div>`
       + `<button class="nx" aria-label="Dismiss">${icon('x')}</button>`;
     const line = el.querySelector('.n2');
-    const say = (more) => { line.textContent = [WORDS[event], more].filter(Boolean).join(' · '); };
+    // An address in the words is a link: one a plugin takes opens as its view, in the space the notice is from.
+    const say = (more) => {
+      const text = [WORDS[event], more].filter(Boolean).join(' · ');
+      let h = '', at = 0;
+      for (const u of urlsIn(text)) { h += `${esc(text.slice(at, u.start))}<a href="${esc(u.url)}" target="_blank" rel="noopener">${esc(u.url)}</a>`; at = u.end; }
+      line.innerHTML = h + esc(text.slice(at));
+    };
+    if (sp) el.dataset.linkSpace = sp.id;
     say(text);
     // What it said: the start of the reply, once the server has read it.
     if (event === 'reply' && c) AM.get(`/api/reply?t=${encodeURIComponent(c.address)}`).then((r) => { if (r && r.text) say(r.text); }).catch(() => {});
@@ -71,7 +80,7 @@ export function mount(AM) {
     el.onmouseleave = arm;
     el.onclick = (e) => {
       close();
-      if (e.target.closest('.nx')) return;
+      if (e.target.closest('.nx, a[href]')) return;
       AM.ui.closeOverlays();
       document.body.classList.remove('drawer');
       if (c && convOf(c.address)) { AM.select({ conv: c.address }); if (AM.ui.isPhone()) AM.phone('chat'); }

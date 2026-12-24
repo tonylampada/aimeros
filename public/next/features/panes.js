@@ -130,7 +130,7 @@ export function mount(AM) {
   function card(p) {
     const d = domainOf(p.url) || bare(p.url), canUnlock = ext.on && refused(p) && !mixed(p);
     const why = mixed(p) ? 'An http:// page cannot show inside https:// AimerOS' : `${d} won't open here`;
-    const tab = (cls) => `<a${cls ? ` class="${cls}"` : ''} href="${esc(p.url)}" target="_blank" rel="noopener">Open in a tab${icon('ext')}</a>`;
+    const tab = (cls) => `<a${cls ? ` class="${cls}"` : ''} href="${esc(p.url)}" target="_blank" rel="noopener" data-outside>Open in a tab${icon('ext')}</a>`;
     return `<div class="bcard"><div class="fav">${fav(p) || esc(letter(p))}</div><h3>${esc(p.title)}</h3><div class="burl">${esc(bare(p.url))}</div>
       <div class="why" title="${esc(p.reason || '')}">${icon('shield')}<span>${esc(why)}</span></div>${p.frameable === false && p.reason ? `<div class="reason">${esc(p.reason)}</div>` : ''}
       <div class="acts">${canUnlock ? `<button class="primary" data-unlock="${esc(d)}">Unlock ${esc(d)}</button>${tab('')}` : `${tab('primary')}<button data-copyurl="${esc(p.url)}">${icon('copy')}Copy link</button>`}</div></div>`;

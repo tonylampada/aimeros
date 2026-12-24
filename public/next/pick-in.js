@@ -2,7 +2,8 @@
 // One classic script, two homes. aimeros loads it to describe what it draws itself (markdown, code, tables).
 // The server also adds it to every html page it serves in a pane: that page is sandboxed and aimeros cannot
 // see into it, so here the page does its own highlighting and posts the reference up. Nothing comes in but
-// "pick on/off" from the parent window, and nothing goes out but the description of what was clicked.
+// "pick on/off" and the addresses plugins take from the parent window, and nothing goes out but the
+// description of what was clicked, or the address of a link a plugin takes.
 (() => {
   const KIND = { P: 'paragraph', LI: 'list item', PRE: 'code block', TABLE: 'table', TR: 'table row', TD: 'cell', TH: 'cell', IMG: 'image', SVG: 'figure', CANVAS: 'figure', BLOCKQUOTE: 'quote', A: 'link', BUTTON: 'button', DT: 'field', DD: 'value', DL: 'fields', FIGURE: 'figure', VIDEO: 'video', AUDIO: 'audio', INPUT: 'field', TEXTAREA: 'field', SELECT: 'field' };
   const squash = (s, n = 280) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -78,6 +79,24 @@
     if (!v) box.hide();
   }
   addEventListener('message', (e) => { if (e.source === parent && e.data && e.data.aimeros === 'pick') set(!!e.data.on); });
+
+  // ---------- links a plugin takes ----------
+  // The app says which addresses open as a plugin's view (regular expressions, nothing else). A plain click on
+  // such a link stays here and the address goes up; Cmd or Ctrl+click, and every other link, go where they go.
+  let taken = [];
+  addEventListener('message', (e) => {
+    if (e.source !== parent || !e.data || e.data.aimeros !== 'links' || !Array.isArray(e.data.links)) return;
+    taken = [];
+    for (const re of e.data.links.slice(0, 200)) { try { taken.push(new RegExp(String(re), 'i')); } catch {} }
+  });
+  addEventListener('click', (e) => {
+    if (on || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !taken.length) return;
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || !/^https?:\/\//i.test(a.href) || !taken.some((re) => re.test(a.href))) return;
+    e.preventDefault();
+    parent.postMessage({ aimeros: 'link', url: a.href }, '*');
+  });
+  parent.postMessage({ aimeros: 'links?' }, '*');
   addEventListener('pointerover', over, true);
   addEventListener('click', click, true);
   for (const t of ['pointerdown', 'mousedown', 'mouseup', 'pointerup']) addEventListener(t, swallow, true);

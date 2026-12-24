@@ -26,7 +26,8 @@
   const waiting = new Map();
   const handlers = {};
   let seq = 0;
-  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true };
+  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null };
+  let taken = []; // the addresses the plugins that are on take, as regular expressions
 
   function paint(theme) {
     if (!theme || !theme.vars) return;
@@ -36,9 +37,11 @@
     root.dataset.theme = theme.key || '';
   }
   function take(info) {
-    for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible']) if (k in info) A[k] = info[k];
+    for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible', 'link']) if (k in info) A[k] = info[k];
+    if (Array.isArray(info.links)) learn(info.links);
     paint(A.theme);
   }
+  const learn = (list) => { taken = []; for (const re of list) { try { taken.push(new RegExp(re, 'i')); } catch {} } };
   const emit = (name, data) => { for (const fn of handlers[name] || []) { try { fn(data); } catch (e) { console.error(e); } } };
 
   // One request, one answer. The app answers only for the plugin this pane belongs to.
@@ -64,6 +67,8 @@
     if (m.event === 'theme') { A.theme = m.data; paint(A.theme); }
     else if (m.event === 'settings') A.settings = m.data;
     else if (m.event === 'visible') A.visible = !!m.data;
+    else if (m.event === 'links') learn(Array.isArray(m.data) ? m.data : []);
+    else if (m.event === 'link') A.link = m.data && m.data.url;
     emit(m.event, m.data);
   });
 
@@ -77,11 +82,23 @@
     post: (path, body) => call('fetch', { path, method: 'POST', body: body || {} }).then(asked),
     openPane: (view, params, opts) => call('openPane', { view, params: params || {}, ...(opts || {}) }),
     setPane: (to) => call('setPane', to || {}),
+    // An address, opened the way the app opens one: as a view in a pane when a plugin that is on takes it
+    // (→ true). When none does (→ false) nothing happened, and the view opens it itself.
+    openLink: (url) => call('openLink', { url: String(url) }),
     toast: (text) => call('toast', { text: String(text) }),
     store: { get: (key) => call('store.get', { key }), set: (key, value) => call('store.set', { key, value }) },
     file: { read: () => call('file.read', {}), write: (text, version, force) => call('file.write', { text, version, force: !!force }) },
     sendToConversation: (text) => call('sendToConversation', { text: String(text) }),
     notifyAgent: (text) => call('notifyAgent', { text: String(text) }),
+  });
+  // A link in the view to an address a plugin takes opens as that plugin's view. Cmd or Ctrl+click, a link
+  // inside [data-outside] and a click the view already dealt with are left alone.
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !taken.length) return;
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || a.closest('[data-outside]') || !/^https?:\/\//i.test(a.href) || !taken.some((re) => re.test(a.href))) return;
+    e.preventDefault();
+    call('openLink', { url: a.href }).catch(() => {});
   });
   A.ready = call('hello', {}).then((info) => { take(info); return info; });
   A.ready.catch(() => {});
