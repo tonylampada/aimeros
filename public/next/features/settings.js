@@ -9,7 +9,7 @@ import { mountNotifySettings, registerPush, trackPush, globalPush } from './noti
 import { mountSoundSettings } from './sound-settings.js';
 import { mountKeySettings, stopKeyCapture } from './keys-settings.js';
 import { row, group, source, note } from './settings-kit.js';
-import { mountPluginSettings, pluginsRev } from './plugins.js';
+import { mountPluginSettings } from './plugins.js';
 
 const NARROW = '(max-width: 639px)';
 
@@ -38,7 +38,7 @@ export function mount(AM) {
     { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', scoped: false, over: () => false, sig: () => [AM.keys.rev(), !!voiceFor(AM.space()).stt.url],
       mount: (box) => mountKeySettings(AM, box) },
     // Global only: the plugins found on the server, their switches and settings (features/plugins.js).
-    { id: 'plugins', label: 'Plugins', icon: 'plug', scoped: false, over: () => false, sig: () => [pluginsRev(), AM.state.plugins],
+    { id: 'plugins', label: 'Plugins', icon: 'plug', scoped: false, over: () => false, sig: () => 0, // it redraws itself, in place
       mount: (box) => mountPluginSettings(AM, box) },
     // Global only: the extension's settings kept on the server, and what its content script says about itself on this page.
     { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext, shared],
@@ -340,7 +340,6 @@ export function mount(AM) {
     if (SECTIONS.some((s) => s.id === linked)) setTimeout(() => { open(); go(linked); });
   }
   AM.on('voice', () => draw());
-  AM.on('plugins', () => draw());
   AM.keys.on(() => draw());
   AM.on('live', (m) => { if (m.type === 'settings') setTimeout(() => draw()); }); // after sounds.js took it
   AM.on('state', () => { if (isOpen() && !(picker && picker.shown())) restore(); draw(); });

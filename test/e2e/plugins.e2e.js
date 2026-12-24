@@ -90,9 +90,15 @@ test('the settings form is the manifest\'s: a change is saved, and the open view
   assert.equal(await page.locator(`${PANE} iframe`).getAttribute('sandbox'), 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads');
 
   await settings();
-  await page.fill(`${card('hello')} [data-plugin-set][data-key="greeting"]`, 'Olá');
-  await page.locator(`${card('hello')} [data-plugin-set][data-key="greeting"]`).blur();
-  await page.click(`${card('hello')} [data-plugin-set][data-key="shout"]`);
+  const greeting = `${card('hello')} [data-plugin-set][data-key="greeting"]`, shout = `${card('hello')} [data-plugin-set][data-key="shout"]`;
+  await page.waitForSelector(greeting);
+  await page.fill(greeting, 'Olá');
+  // The list is drawn again under the user's hands (another device flips a switch): what they typed stays.
+  await fetch(`${t.url}/api/plugin/settings`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'hello', settings: { shout: true } }) });
+  await until(() => page.isChecked(shout), 'the section took the change from elsewhere');
+  assert.deepEqual(await page.evaluate((sel) => { const i = document.querySelector(sel); return [i.value, document.activeElement === i]; }, greeting), ['Olá', true], 'the field kept its text and the caret');
+  assert.equal((await t.get('/api/state')).plugins[0].settings.greeting, 'Hello', 'not saved before the user leaves the field');
+  await page.locator(greeting).blur();
   await until(async () => { const s = (await t.get('/api/state')).plugins[0].settings; return s.greeting === 'Olá' && s.shout === true; }, 'the settings are saved');
   await page.click('#settings [data-dismiss]');
   await until(async () => (await frame().locator('#line').textContent()) === 'OLÁ, WORLD!', 'the open view takes the new settings');

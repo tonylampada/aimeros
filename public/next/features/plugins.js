@@ -191,15 +191,17 @@ export function mount(AM) {
 }
 
 // ---------- Settings → Plugins ----------
-let data = null, asking = false, rev = 0;
-export const pluginsRev = () => rev;
+// The section draws itself: Settings mounts it once, and it redraws in place when the list changes, so a field
+// the user is typing in keeps its text and the caret.
+let data = null, asking = false, again = false, live = null, wired = false, lastOn = '';
+const redraw = () => { if (live && live.box.isConnected) live.draw(); };
 async function refresh(AM) {
-  if (asking) return;
+  if (asking) { again = true; return; }
   asking = true;
   try {
     const r = await send('GET', '/api/plugins?health=1');
-    if (JSON.stringify(r) !== JSON.stringify(data)) { data = r; rev++; AM.emit('plugins'); }
-  } catch {} finally { asking = false; }
+    if (JSON.stringify(r) !== JSON.stringify(data)) { data = r; redraw(); AM.emit('plugins'); }
+  } catch {} finally { asking = false; if (again) { again = false; refresh(AM); } }
 }
 const SOURCE = { builtin: 'Built in', example: 'Example', user: 'Yours' };
 
@@ -230,10 +232,18 @@ export function mountPluginSettings(AM, box) {
     rows += row('Folder', p.enabled ? `<button type="button" class="btn" data-plugin-reload="${esc(p.id)}" title="Read the plugin's files again">Reload</button>` : '', { sub: `<small><code>${esc(p.dir)}</code></small>` });
     return `<div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}">${group(rows)}</div>`;
   }
+  const TYPED = /^(text|password|number)$/;
   function draw() {
     if (!data) { box.innerHTML = '<div id="plugins"><p class="sintro">Looking for plugins…</p></div>'; return; }
+    const a = document.activeElement;
+    const keep = a && box.contains(a) && a.dataset.pluginSet && TYPED.test(a.type)
+      ? { sel: `[data-plugin-set="${CSS.escape(a.dataset.pluginSet)}"][data-key="${CSS.escape(a.dataset.key)}"]`, value: a.value, from: a.selectionStart, to: a.selectionEnd } : null;
+    drawing = true; // taking the focused field away can fire focusout: that is not the user leaving it
     box.innerHTML = `<div id="plugins"><p class="sintro">Plugins add views, commands and server routes. They are folders on the machine that runs AimerOS: the built-in ones ship with it, yours live in <code>${esc(data.dir)}</code>, and nothing is downloaded. <b>An enabled plugin's backend runs on that machine as you</b>, so turn on only what you trust. To make one, ask an agent: the guide is <code>docs/plugins.md</code>.</p>
       ${data.plugins.map(card).join('') || '<p class="enote">No plugin found.</p>'}</div>`;
+    drawing = false;
+    const n = keep && box.querySelector(keep.sel);
+    if (n) { n.value = keep.value; n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.from, keep.to); } catch {} }
   }
   const act = (p) => p.then(() => refresh(AM), (e) => { toast(e.message || 'Could not save'); draw(); });
   box.onchange = (e) => {
@@ -243,18 +253,32 @@ export function mountPluginSettings(AM, box) {
       if (t.checked && t.dataset.source === 'user' && t.dataset.backend && !confirm(`Enable ${t.dataset.pluginOn}?\n\nIts backend is code that will run on the machine that runs AimerOS, as you. Enable it only if you trust where it came from.`)) { t.checked = false; return; }
       return act(send('POST', '/api/plugin/enable', { id: t.dataset.pluginOn, on: t.checked }));
     }
-    if (t.dataset.pluginSet) {
-      if (t.type === 'password' && !t.value) return;
-      const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value;
-      act(send('PATCH', '/api/plugin/settings', { id: t.dataset.pluginSet, settings: { [t.dataset.key]: value } }).then(() => toast('Saved')));
-    }
+    if (t.dataset.pluginSet && !TYPED.test(t.type)) save(t, t.type === 'checkbox' ? t.checked : t.value);
   };
+  const save = (t, value) => act(send('PATCH', '/api/plugin/settings', { id: t.dataset.pluginSet, settings: { [t.dataset.key]: value } }).then(() => toast('Saved')));
+  // A typed field is saved when the user leaves it or presses Enter, if it differs from what the server has
+  // (its `value` attribute). Not on `change`: a field put back after a redraw would not fire it.
+  let drawing = false;
+  const typed = (t) => {
+    if (drawing || !t || !t.dataset || !t.dataset.pluginSet || !TYPED.test(t.type) || t.value === t.defaultValue) return;
+    if (t.type === 'password' && !t.value) return;
+    t.defaultValue = t.value;
+    save(t, t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value);
+  };
+  box.addEventListener('focusout', (e) => typed(e.target));
+  box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) typed(e.target); };
   box.onclick = (e) => {
     const r = e.target.closest('[data-plugin-reload]');
     if (r) return act(send('POST', '/api/plugin/reload', { id: r.dataset.pluginReload }).then(() => { AM.plugins.reload(r.dataset.pluginReload); toast('Reloaded'); }));
     const c = e.target.closest('[data-plugin-clear]');
     if (c) act(send('PATCH', '/api/plugin/settings', { id: c.dataset.pluginClear, settings: { [c.dataset.key]: null } }));
   };
+  live = { box, draw };
+  if (!wired) {
+    wired = true;
+    // Turned on or set from another device, or by this one: the state says so, and the list is asked again.
+    AM.on('state', () => { const on = JSON.stringify(AM.state.plugins || []); if (on !== lastOn) { lastOn = on; if (live && live.box.isConnected) refresh(AM); } });
+  }
   draw();
   refresh(AM);
 }
