@@ -68,7 +68,7 @@ Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone 
 
 A plugin is a folder that adds panes, server routes and `aimeros` commands. Built-in ones ship in `plugins/`, yours live in `~/.aimeros/plugins/`, and each is off until you turn it on in **Settings → Plugins**. Nothing is downloaded. An enabled plugin's backend runs on your machine as you, so enable only what you trust.
 
-- **GitHub** (built in): `aimeros gh pr 123` opens a pull request beside the conversation, through the `gh` CLI you are already logged in to.
+- **GitHub** (built in): `aimeros gh pr 123` opens a pull request beside the conversation, through the `gh` CLI you are already logged in to: the diff, checks, review threads, comments and the review itself, on the desk and on the phone. A click on a github.com link to a pull request or an issue opens it there too (Cmd or Ctrl+click still goes to GitHub).
 - **Make your own**: ask an agent ("make me a chess plugin"). The guide it follows is [docs/plugins.md](docs/plugins.md), and `plugins/examples/hello` is a complete small one.
 
 ## Browser extension

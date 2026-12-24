@@ -56,6 +56,7 @@ Read this before enabling a plugin you did not write.
     "views": {
       "board": { "title": "Chess", "icon": "shapes", "file": true, "description": "A game kept in a file" }
     },
+    "links": [{ "match": "https://chess.example/game/:id/*", "view": "game", "params": { "id": ":id" } }],
     "backend": "backend.js",
     "cli": { "verbs": { "play": { "view": "board", "args": ["file"], "description": "Open a game file as a board" } } },
     "skill": "SKILL.md"
@@ -67,8 +68,10 @@ Read this before enabling a plugin you did not write.
 |---|---|
 | `id` | Required. 2 to 32 of `a-z 0-9 -`, starting with a letter. **The folder has the same name.** |
 | `name`, `version`, `description` | Shown in Settings → Plugins and in `aimeros plugins`. |
-| `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser. |
+| `icon` | One of the app's icons (the list under `contributes.views`), beside the name in Settings → Plugins. |
+| `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser; `readonly: true` on a setting that is shown and cannot be changed. |
 | `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"). |
+| `contributes.links` | Web addresses that are one of the plugin's views: a click on one opens the view in a pane. See "Links". |
 | `contributes.backend` | A Node module inside the folder. See "The backend". |
 | `contributes.cli` | `command`: the word after `aimeros` (default: the id; not one of aimeros's own commands). `verbs`: each has `description`, and either `view` (+ `args`: the names its words take as the view's params) or is answered by the backend's `cli()`. `usage` overrides the line shown in help. |
 | `contributes.skill` | A Markdown file for agents: when to use the plugin and its commands. `aimeros plugins skill <id>` prints it. |
@@ -106,17 +109,19 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 
 | Call | What it does |
 |---|---|
-| `await A.ready` | Resolves once the app answered, with `{ plugin, view, params, settings, theme, space, pane, phone, visible }`. The same values stay current on `A.params`, `A.settings`, … |
+| `await A.ready` | Resolves once the app answered, with `{ plugin, view, params, settings, theme, space, pane, phone, visible, link }`. The same values stay current on `A.params`, `A.settings`, … |
 | `A.params` | The pane target's query, as strings: `plugin:chess/board?game=7` → `{ game: "7" }`. |
 | `A.settings` | The plugin's settings, without the secret ones. |
-| `A.theme` | `{ key, name, light, vars }`. The bridge already sets `vars` on `:root`. |
+| `A.theme` | `{ key, name, light, vars, ansi }`. The bridge already sets `vars` on `:root`; `ansi` is the theme's 16 terminal colours, for a view that colours code. The theme is the space's, and light or dark is the app's: a view has no theme switch of its own. |
+| `A.link` | The web address that opened this pane, when a link did (see "Links"), else `null`. |
 | `A.space`, `A.pane` | `{ id, name, folder }` and `{ id, title, file }`. |
 | `A.phone`, `A.visible` | Whether the app is in its phone layout; whether this pane is the one showing. |
-| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk). Returns a function that removes the listener. |
+| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk), `link` (`{ url }`: a link to this pane was clicked while it was open). Returns a function that removes the listener. |
 | `await A.get(path, query)` | `GET /api/plugins/<id><path>` on the plugin's own backend → the JSON. Throws an `Error` with `.status` on a refusal. |
 | `await A.post(path, body)` | The same with `POST`. |
 | `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
 | `await A.openPane(view, params, { title, background })` | Opens another view of this plugin as a pane, or a web page when `view` is an `http(s)` address. |
+| `await A.openLink(url)` | Opens a web address the way the app does: as a pane when a plugin that is on takes it → `true`; else nothing happened → `false`, and the view opens it itself (`window.open`). |
 | `A.setPane({ title, link })` | Names this pane's handle; `link` is where "open in the browser" leads. |
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
@@ -191,7 +196,8 @@ exports.cli = (verb, { args }) => {
   if (verb === 'play') return { open: { view: 'board', params: { file: args[0] }, title: 'Chess' }, out: 'your move' };
 };
 
-// status(ctx): one line for Settings → Plugins. `hint` is shown as a command to run.
+// status(ctx): one line for Settings → Plugins: { ok, text, detail? }. When not ok, `title` and `detail` say what
+// is wrong and `hint` is the command that fixes it (shown with Copy and "Open a terminal"), or a web address.
 exports.status = async (ctx) => ({ ok: true, text: 'Ready' });
 
 // dispose(ctx): the plugin was turned off or reloaded. Stop timers, close what you opened.
@@ -238,6 +244,34 @@ aimeros plugins reload chess            # read its backend again
 - A verb prints what `cli()` said, then the pane's id. `--space <s>`, `--background` and `--title <t>` work as for `aimeros pane open`.
 - When the plugin is turned off, its panes stay and say so, with a way to Settings → Plugins.
 
+## Links
+
+A plugin can say that some web addresses are its views. While it is on, a plain click on such an address opens the view in a pane of the space, instead of leaving for the browser.
+
+```json
+"settings": { "here": { "type": "boolean", "label": "Open chess.example links here", "default": true } },
+"contributes": {
+  "views": { "game": { "title": "Game" } },
+  "links": [
+    { "match": "https://chess.example/game/:id/*", "view": "game", "params": { "id": ":id" }, "when": "here" },
+    { "match": "https://{settings.host}/u/:name", "view": "player" }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `match` | An address, `https://host/path`. A path part `:name` takes one segment; `:n(\\d+)` takes one that fits the expression (no brackets inside); a closing `/*` takes whatever follows, or nothing. `{settings.key}` is that setting's value (a host or a name: letters, digits, `.`, `-`, `_`, `~`, and a `:port`). The host matches with or without `www.`, in any case; the query and the fragment never count. |
+| `view` | The view to open. Not a view of a file. |
+| `params` | The pane's params, as text with `:name` filled in: `{ "repo": ":owner/:repo" }`. Left out, every name is a param. |
+| `when` | A boolean setting: the link is taken only while it is on. Give the user this switch. |
+
+- **The pane is named by its params, not by the address.** `…/game/7` and `…/game/7/moves#m12` are the same pane. The view gets the whole address as `A.link` when the click opened it, and as a `link` event (`{ url }`) when the pane was already open: read the rest of the path and the fragment there to land on the right place.
+- **Where a click is caught:** the chat, a markdown pane, an html pane (the page in the sandbox tells the app only the address), a plugin's view (the bridge does it: a plain `<a href>` is enough), the terminal (an address on the screen is a link) and a notice.
+- **What is left to the browser:** Cmd or Ctrl+click (also Shift, Alt, the middle button); an address no pattern matches; a link inside an element with `data-outside`; everything while the plugin is off or its `when` setting is. A site shown in a browser pane is not AimerOS's page, so its links are its own.
+- The first pattern that matches wins, plugins in the order they were found. A pattern that cannot be read is an error in Settings → Plugins.
+- **Give every view a way out**: a button that opens the address on its own site (`window.open(url, '_blank', 'noopener')`), and `A.setPane({ link })` so the pane's "open in the browser" leads there.
+
 ## Build one
 
 1. Make the folder `~/.aimeros/plugins/<id>/` and write `plugin.json`. Start by copying `plugins/examples/hello`.
@@ -281,4 +315,16 @@ aimeros gh issue 45
 aimeros gh prs                          # yours, the ones waiting for your review, the repository's open ones
 ```
 
-Its setting `host` names a GitHub Enterprise host. Its backend caches a pull request for 20 seconds and a diff for as long as the head commit stays; a review is posted only after the user confirmed it in the view.
+The views (`plugins/github/views`, one page for the three):
+
+- **A pull request**: the header (state, branches, `+` and `−` counting only the files written by hand; lock files, generated files and large ones are counted apart), checks and reviewers at a glance, then three tabs. *Conversation*: commits, comments, reviews with their threads, a box to comment. *Files*: the list as a tree or flat, with what is left to view; the diff, unified or split, folded lines that open, lock, generated and large files that load when asked; a comment on a line or a dragged range, kept pending for the review or posted now; replies; resolve; "Mark viewed". *Checks*: the failing ones open on the step that broke, with the end of its log.
+- **Send to chat** on a thread or a failing check puts it, with its code or its log, in the composer of the conversation: the user sends it to the agent.
+- **The review** asks before it is sent: it says who it posts as, how many comments go with it, and that it cannot be unsent.
+- **On a phone** the diff is one file at a time: swipe or the arrows for the next, tap a line (and another for a range) to comment, and "Mark viewed" moves on to the next file not viewed.
+- **Keys** in the diff: `j` `k` file, `n` `p` comment, `v` viewed, `u` `s` unified or split, `r` review, `Esc` closes.
+- **An issue** and **the list** (review requests, yours, the repository's open ones).
+- Every view has "Open on GitHub".
+
+**Links.** With the plugin on, a click on a `github.com` address of a pull request, an issue or a list of pull requests opens the view here: `…/pull/7/files#diff-…R12` lands on that file and line, `#discussion_r…` on that thread, `#issuecomment-…` on that comment. A repository, code, a commit, Actions and the rest still go to GitHub, and so does Cmd or Ctrl+click. The setting "Open GitHub links here" turns it off.
+
+Its settings: the diff layout, whether generated and lock files are folded, more patterns to treat as generated, how many changed lines make a file large, "Open GitHub links here", and `host` for a GitHub Enterprise host. Its backend caches a pull request for 20 seconds and a diff for as long as the head commit stays. What was marked viewed and the comments that wait for a review are kept on the machine that runs AimerOS, so the phone and the desk see the same.
