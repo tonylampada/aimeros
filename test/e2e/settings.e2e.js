@@ -20,7 +20,7 @@ test('a full screen with a section nav; ×, Esc and back each close it', async (
   await page.click('#menu-btn'); await page.click('#settings-btn');
   const r = await page.evaluate(() => { const b = document.querySelector('#settings').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; });
   assert.deepEqual(r, [0, 0, 1440, 900], 'it covers the window');
-  assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds', 'Keyboard', 'Extension']);
+  assert.deepEqual(await page.locator('#settings .snav [data-section]').allTextContents(), ['Appearance', 'Voice', 'Notifications', 'Sounds', 'Keyboard', 'Plugins', 'Extension']);
   assert.equal(await page.getAttribute('#settings .snav [data-section].on', 'data-section'), 'appearance');
   await page.waitForSelector('#settings .tbtn');
   await page.click('#settings [data-section="sounds"]');
