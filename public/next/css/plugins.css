@@ -1,0 +1,29 @@
+/* Plugins (features/plugins.js): a plugin's view in a pane, and Settings → Plugins. Theme tokens only. */
+#view .pane.plugin { overflow: hidden; background: var(--bg); }
+#view .pane.plugin iframe.plframe { background: var(--bg); }
+#view .pane .ploff { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--fg-3); }
+#view .pane .ploff > svg { width: 28px; height: 28px; }
+#view .pane .ploff h3 { margin: 0; font-size: 16px; font-weight: 650; color: var(--fg-2); }
+#view .pane .ploff p { margin: 0; max-width: 380px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+#view .pane .ploff .plbtn { margin-top: 6px; height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); font: 600 13px var(--sans); }
+#view .pane .ploff .plbtn:hover { background: var(--surface-3); }
+
+#plugins .sintro code, #plugins .sl code { font: 12px var(--mono); color: var(--fg-2); overflow-wrap: anywhere; }
+#plugins .phead .sn { font-weight: 650; font-size: 15px; }
+#plugins .pver { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); white-space: nowrap; }
+#plugins .pstat { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--surface-2); color: var(--fg-3); white-space: nowrap; }
+#plugins .pstat.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+#plugins .pstat.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+#plugins .estat.pbad { color: var(--warn); font-weight: 600; }
+#plugins .perr { color: var(--bad); font-size: 12.5px; overflow-wrap: anywhere; }
+#plugins .pwide .sc:empty { display: none; }
+#plugins .pcmds { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+#plugins .pcmds li { font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere; }
+#plugins .pcmds code { color: var(--fg); }
+#plugins .pset .sc :is(input[type=text], input[type=password], input[type=number], select) { width: 220px; max-width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); color: var(--fg); font: 13px var(--sans); }
+#plugins .pset .sc input[type=number] { width: 110px; }
+#plugins .pcard[data-status=disabled] .phead .sn { color: var(--fg-2); }
+@media (max-width: 639px) {
+  #plugins .pset .sc :is(input[type=text], input[type=password], select) { width: 100%; font-size: 16px; height: 38px; }
+  #plugins .pset .sc input[type=number] { font-size: 16px; height: 38px; }
+}

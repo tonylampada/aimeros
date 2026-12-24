@@ -509,6 +509,15 @@ export function mount(AM) {
   // Two lines: what it says, then where it is (the last heading is enough on a chip; the title has it all).
   const refFace = (r) => `<span class="rf"><b>${esc(r.text || r.pane)}</b><small>${esc([r.pane, (r.at || '').split(' › ').pop(), `${r.kind}${r.line ? ' ' + r.line : ''}${r.page ? ' ' + r.page : ''}`].filter(Boolean).join(' › '))}</small></span>`;
   const refChip = (r, cls) => `<span class="${cls}" title="${esc(refTitle(r))}">${icon('target')}${refFace(r)}</span>`;
+  // Words for the composer from elsewhere (a plugin's view, features/plugins.js): added to the draft, never sent.
+  AM.on('chat.insert', (text) => {
+    if (!cur || !text) return;
+    input.value = input.value ? `${input.value.replace(/\s+$/, '')}\n${text}` : String(text);
+    drafts.set(cur.t, input.value);
+    autosize();
+    if (AM.state && cur.mode !== 'chat') AM.select({ mode: 'chat' });
+    input.focus();
+  });
   AM.on('pane.ref', (r) => {
     if (!cur || !r) return;
     const list = attsOf();

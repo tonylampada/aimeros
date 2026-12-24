@@ -1,0 +1,49 @@
+/* Base styles for a plugin's view (docs/plugins.md): <link rel="stylesheet" href="/assets/aimeros-plugin.css">.
+   The tokens are the app's own. The bridge (aimeros-plugin.js) rewrites them on :root with the theme of the
+   space the pane is in, so a view that colours itself only with them follows every theme, light ones included. */
+@font-face { font-family: "InterV"; src: url(/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --bg: #111216; --bg-2: #0c0d10; --surface: #1a1b21; --surface-2: #23252d; --surface-3: #2c2f39;
+  --line: rgba(255,255,255,.07); --line-2: rgba(255,255,255,.12);
+  --fg: #ececf1; --fg-2: #a6a9b6; --fg-3: #6e717d; --hi: #fff;
+  --acc: #8b9bff; --acc-soft: rgba(139,155,255,.14); --acc-line: rgba(139,155,255,.45); --acc-ink: #0d0f1a;
+  --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  --sans: "InterV", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); -webkit-text-size-adjust: 100%; }
+body { padding: 16px; overflow-wrap: anywhere; }
+h1, h2, h3 { margin: 0 0 8px; line-height: 1.25; }
+h1 { font-size: 20px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
+p { margin: 0 0 10px; }
+a { color: var(--acc); text-decoration: none; }
+a:hover { text-decoration: underline; }
+small, .dim { color: var(--fg-3); }
+code, pre, kbd { font: 12.5px/1.5 var(--mono); }
+code { background: var(--surface-2); border-radius: 5px; padding: 1px 5px; }
+pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, .btn { height: 34px; padding: 0 13px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface-2); color: var(--fg); font-weight: 600; font-size: 13.5px; cursor: pointer; touch-action: manipulation; }
+button:hover, .btn:hover { background: var(--surface-3); }
+button.pri, .btn.pri { background: var(--acc); color: var(--acc-ink); border-color: transparent; }
+button.bad, .btn.bad { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { min-height: 34px; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); color: var(--fg); max-width: 100%; }
+textarea { width: 100%; resize: vertical; line-height: 1.45; }
+:is(input, select, textarea, button):focus-visible { outline: 2px solid var(--acc-line); outline-offset: 1px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--fg-2); }
+.pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.pill.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.pill.acc { color: var(--acc); background: var(--acc-soft); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+/* 16 px in fields on a phone, so iOS does not zoom into them */
+@media (max-width: 640px) { body { padding: 12px; } input, select, textarea { font-size: 16px; } button, .btn { height: 38px; } }

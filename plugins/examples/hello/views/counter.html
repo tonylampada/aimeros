@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Counter</title>
+<link rel="stylesheet" href="/assets/aimeros-plugin.css">
+<style>
+  #count { font: 700 64px/1 var(--mono); margin: 18px 0; }
+</style>
+</head>
+<!-- "The pane shows a file and the agent edits the file": the route for games and tools (docs/plugins.md).
+     The view is declared with "file": true, so its pane is bound to ?file=<path>. The file is the state:
+     the user changes it here, an agent changes it on disk, and each sees the other's change. -->
+<body>
+<p class="dim" id="path"></p>
+<div id="count">0</div>
+<div class="row">
+  <button id="minus" aria-label="One less">−1</button>
+  <button class="pri" id="plus" aria-label="One more">+1</button>
+  <button id="tell">Tell the agent</button>
+</div>
+<script src="/assets/aimeros-plugin.js"></script>
+<script>
+(async () => {
+  const A = window.aimeros;
+  const { pane } = await A.ready;
+  const $ = (id) => document.getElementById(id);
+  let count = 0, version = null;
+  $('path').textContent = pane.file;
+
+  async function load() {
+    const f = await A.file.read();                 // { text, version }: the version is a hash of the bytes
+    version = f.version;
+    try { count = Number(JSON.parse(f.text || '{}').count) || 0; } catch { count = 0; }
+    $('count').textContent = count;
+  }
+  async function bump(by) {
+    try {
+      ({ version } = await A.file.write(JSON.stringify({ count: count + by }, null, 2) + '\n', version));
+      count += by;
+      $('count').textContent = count;
+    } catch (e) {
+      if (e.status !== 409) return A.toast(e.message);
+      await load();                                // the file changed under us (the agent wrote it): read, then again
+      return bump(by);
+    }
+  }
+  $('plus').onclick = () => bump(1);
+  $('minus').onclick = () => bump(-1);
+  $('tell').onclick = () => A.sendToConversation(`The counter in ${pane.file} is at ${count}.`);
+  A.on('file', load);                              // changed on disk
+  load();
+})();
+</script>
+</body>
+</html>

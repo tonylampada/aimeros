@@ -74,9 +74,12 @@ test('no space: every space-scoped line is a usage error outside herdr', () => {
 
 test('anything outside the grammar is a usage error', () => {
   for (const argv of [['pane'], ['pane', 'open'], ['pane', 'open', 'a', 'b'], ['pane', 'list', 'x'], ['space', 'aim'], ['space', 'aim', 'set', 'x'],
-    ['space', 'frob'], ['frob'], ['pane', 'list', '--frob'], ['pane', 'open', 'a.md', '--title']]) {
+    ['space', 'frob'], ['Frob'], ['--frob'], ['pane', 'list', '--frob'], ['pane', 'open', 'a.md', '--title']]) {
     assert.match(parse(argv, T, '/w').usage || '', /usage:/, argv.join(' '));
   }
+  // A first word that is no command of aimeros may be a plugin's: the server says (test/plugins.test.js), and
+  // when no plugin owns it the command ends as a usage error all the same.
+  assert.strictEqual(parse(['frob'], T, '/w').verb, 'plugin.cli');
 });
 
 test('format: pane list marks the active pane, space show reads top down', () => {

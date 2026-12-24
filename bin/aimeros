@@ -3,7 +3,7 @@
 // this file fetches, prints and picks the exit code: 0 done, 1 the server refused, 2 a usage error.
 const fs = require('fs');
 const path = require('path');
-const { parse, format } = require('../lib/cli');
+const { parse, format, USAGE } = require('../lib/cli');
 
 const ROOT = path.join(__dirname, '..');
 const die = (code, message) => { console.error(message); process.exit(code); };
@@ -35,6 +35,9 @@ async function main() {
     const text = await res.text();
     let error;
     try { error = JSON.parse(text)?.error; } catch {}
+    // A word no enabled plugin answers to is an unknown command, as before there were plugins.
+    if (cmd.verb === 'plugin.cli' && ((res.status === 404 && (!error || error === 'not found')) || /^unknown command /.test(error || ''))) die(2, `aimeros: unknown command ${cmd.body.command}\n${USAGE}`);
+    if (/^plugins?\./.test(cmd.verb) && res.status === 404 && (!error || error === 'not found')) die(1, `aimeros: this server does not know plugins yet (${base})`);
     if (res.status === 404 && /^(pane|space|schedule|run)\./.test(cmd.verb) && (!error || error === 'not found')) die(1, `aimeros: this server does not know ${/^(schedule|run)\./.test(cmd.verb) ? 'schedules' : 'panes'} yet (${base})`);
     die(1, `aimeros: ${error || text.trim() || res.status}`);
   }
@@ -60,7 +63,7 @@ async function main() {
   if (cmd.json) return console.log(text.trim());
   const { out, note } = format(cmd.verb, reply, cmd);
   if (out.length) console.log(out.join('\n'));
-  else if (note) console.error(note);
+  if (note) console.error(note);
 }
 
 main().catch((e) => die(1, `aimeros: ${e.message}`));

@@ -99,6 +99,7 @@ function stateSoon() {
 herdr.on('change', stateSoon);
 store.on('change', stateSoon);
 routes.ctx.runner.on('change', stateSoon);
+routes.ctx.plugins.on('change', stateSoon);
 
 const transcripts = new Map(); // path -> Transcript
 const switching = new Set();
@@ -229,7 +230,9 @@ const server = http.createServer(async (req, res) => {
   try {
     if (STATIC[url.pathname] && req.method === 'GET') {
       const [f, type] = STATIC[url.pathname];
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
+      // A plugin's view is a sandboxed page (lib/routes/plugins.js): the fonts and modules it takes from here are
+      // cross-origin to it, and these files are the app's own public ones.
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', ...(req.headers.origin === 'null' ? { 'access-control-allow-origin': 'null', vary: 'Origin' } : {}) });
       return fs.createReadStream(path.join(__dirname, f)).pipe(res);
     }
     if (url.pathname === '/api/terminals') return json(res, 200, terminals.map(view));

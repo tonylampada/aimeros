@@ -88,6 +88,8 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
   const folder = path.join(c.dir, 'work');
   const stateDir = path.join(c.dir, 'aimeros');
   fs.mkdirSync(folder);
+  const pluginsDir = path.join(c.dir, 'plugins');
+  fs.mkdirSync(pluginsDir);
   let server;
   let log = '';
   async function stop() {
@@ -128,6 +130,9 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       AIMEROS_CODEX_HOME: path.join(c.dir, 'codex'), AIMEROS_CLAUDE_HOME: path.join(c.dir, 'claude'),
       // Antigravity: a home of the test's own, and no `agy models` unless the test names a stand-in (lib/models.js).
       AIMEROS_AGY_HOME: path.join(c.dir, 'agy'), AIMEROS_AGY: process.env.AIMEROS_AGY || path.join(c.dir, 'no-agy'),
+      // Plugins (lib/plugins.js): a folder of the test's own in place of ~/.aimeros/plugins, and no real `gh`
+      // unless the test names a stand-in (plugins/github).
+      AIMEROS_PLUGINS: pluginsDir, AIMEROS_GH: process.env.AIMEROS_GH || path.join(c.dir, 'no-gh'),
     };
     const start = () => {
       server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
@@ -168,7 +173,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       start();
       await up();
     };
-    return { url, spaces, hc, api, get, env, stateDir, folder, stop, restart, log: () => log };
+    return { url, spaces, hc, api, get, env, stateDir, folder, pluginsDir, stop, restart, log: () => log };
   } catch (e) {
     await stop();
     throw e;

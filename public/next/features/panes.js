@@ -18,6 +18,8 @@ export function mount(AM) {
   // Until its feature registers, a built-in pane draws blank.
   const PENDING = { icon: 'file', draw: () => {} };
   const builtin = (p) => (p.kind !== 'url' && !p.path && !p.url ? kinds[p.kind] || PENDING : null);
+  // A view of a plugin (features/plugins.js): `kind: "plugin"`, its address `plugin:<id>/<view>?…` in `url`.
+  const plugin = (p) => p.kind === 'plugin';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const strip = $('#panestrip'), addr = $('#addr'), view = $('#view');
@@ -42,6 +44,7 @@ export function mount(AM) {
     const k = builtin(p);
     if (k) { const f = k.source ? k.source(p, sp) : base(sp && sp.folder); return { text: f, html: esc(f) }; }
     if (p.kind === 'url') return { text: bare(p.url), html: esc(bare(p.url)) };
+    if (plugin(p)) return { text: p.url, html: esc(p.url) };
     const folder = String((sp && sp.folder) || '').replace(/\/+$/, '');
     if (folder && p.path.startsWith(folder + '/')) {
       const rel = p.path.slice(folder.length + 1);
@@ -56,7 +59,7 @@ export function mount(AM) {
   // A site's own favicon. One that failed once is not asked for again.
   const noFav = new Set();
   const fav = (p) => { const u = urlOf(p); return u && !noFav.has(u.origin) ? `<img class="fav-img" src="${esc(u.origin)}/favicon.ico" data-origin="${esc(u.origin)}" alt="" referrerpolicy="no-referrer">` : ''; };
-  const paneIcon = (p) => (builtin(p) ? icon(builtin(p).icon || 'file') : p.kind === 'url' ? fav(p) || icon('globe') : icon(p.kind === 'html' ? 'code' : p.kind === 'image' ? 'image' : p.kind === 'drawing' ? 'shapes' : 'file'));
+  const paneIcon = (p) => (plugin(p) ? AM.plugins.icon(p) : builtin(p) ? icon(builtin(p).icon || 'file') : p.kind === 'url' ? fav(p) || icon('globe') : icon(p.kind === 'html' ? 'code' : p.kind === 'image' ? 'image' : p.kind === 'drawing' ? 'shapes' : 'file'));
   const letter = (p) => { const u = urlOf(p); return ((u && u.host.replace(/^www\./, '')) || p.title || '?')[0].toUpperCase(); };
   // An <img> error does not bubble, so both listeners capture.
   function favFailed(e) {
@@ -122,7 +125,7 @@ export function mount(AM) {
   const refused = (p) => (p.frameable === false || ext.refused.has(domainOf(p.url))) && !unlocked(p.url);
   const mixed = (p) => /^http:/i.test(p.url || '') && location.protocol === 'https:';
   const blocked = (p) => refused(p) || mixed(p);
-  const shapeOf = (p) => (p.kind === 'url' ? (blocked(p) ? (ext.on && refused(p) && !mixed(p) ? 'card unlockable' : 'card') : 'frame') : builtin(p) ? `builtin ${p.kind}` : p.kind);
+  const shapeOf = (p) => (plugin(p) ? AM.plugins.shape(p) : p.kind === 'url' ? (blocked(p) ? (ext.on && refused(p) && !mixed(p) ? 'card unlockable' : 'card') : 'frame') : builtin(p) ? `builtin ${p.kind}` : p.kind);
 
   function card(p) {
     const d = domainOf(p.url) || bare(p.url), canUnlock = ext.on && refused(p) && !mixed(p);
@@ -141,6 +144,7 @@ export function mount(AM) {
     const title = esc(p.title);
     if (shape === 'frame') n.innerHTML = `<iframe src="${esc(p.url)}" title="${title}" referrerpolicy="no-referrer"></iframe>`;
     else if (shape.startsWith('card')) n.innerHTML = card(p);
+    else if (plugin(p)) AM.plugins.fill(n, p);
     else if (builtin(p)) { n.innerHTML = ''; builtin(p).draw(n, p, spaceOfPane(p.id)); }
     else showFile(n, p);
   }
@@ -156,10 +160,11 @@ export function mount(AM) {
     const n = nodes.get(id), p = AM.state && findPane(id);
     if (!n || !p) return;
     const shape = n.dataset.shape;
-    if (shape === 'frame') {
+    if (shape === 'frame' || shape === 'plugin') {
       const f = $('iframe', n);
       f.src = f.getAttribute('src');
-    } else if (builtin(p)) (builtin(p).reload || builtin(p).draw)(n, p, spaceOfPane(p.id));
+    } else if (plugin(p)) fill(n, p);
+    else if (builtin(p)) (builtin(p).reload || builtin(p).draw)(n, p, spaceOfPane(p.id));
     else if (!shape.startsWith('card')) showFile(n, p);
   }
 
@@ -170,11 +175,12 @@ export function mount(AM) {
   // One tile per built-in kind: what can open here. And one that makes a file: a new diagram in the space's folder.
   const tiles = (sp) => `<div class="ptiles">${Object.values(kinds).sort((a, b) => (a.order || 99) - (b.order || 99)).map((k) =>
     `<button class="ptile" data-kind="${esc(k.kind)}"><span class="pti">${icon(k.icon || 'file')}</span><span class="ptx"><b>${esc(k.title)}</b><small>${esc(k.blurb || '')}</small></span>${sp && sp.panes.some((p) => p.kind === k.kind) ? '<em>open</em>' : ''}</button>`).join('')}${
+    AM.plugins.launchers().map((l) => `<button class="ptile" data-open="${esc(l.target)}"><span class="pti">${icon(l.icon)}</span><span class="ptx"><b>${esc(l.title)}</b><small>${esc(l.blurb)}</small></span>${sp && sp.panes.some((p) => p.url === l.target) ? '<em>open</em>' : ''}</button>`).join('')}${
     sp && sp.folder ? `<button class="ptile" data-new="drawing"><span class="pti">${icon('shapes')}</span><span class="ptx"><b>New diagram</b><small>Draw on a blank canvas, kept as a file</small></span></button>` : ''}</div>`;
   function drawEmpty(c) {
     const key = !c ? 'nospace' : !c.panes.length ? 'none' : !c.panes.some((p) => p.id === c.active) ? 'pick' : '';
     empty.hidden = !key;
-    const sig = Object.keys(kinds).join() + (c && c.sp.folder ? ' +' : '');
+    const sig = Object.keys(kinds).join() + (c && c.sp.folder ? ' +' : '') + AM.plugins.launchers().map((l) => l.target).join();
     if (key === emptyKey && (key !== 'none' || tilesSig === sig)) return;
     tilesSig = sig;
     emptyKey = key;
@@ -210,7 +216,7 @@ export function mount(AM) {
   function drawAddr(c) {
     const p = c && c.panes.find((x) => x.id === c.active);
     const k = p && builtin(p);
-    const html = k && k.addr ? k.addr(p, c.sp)
+    const html = p && plugin(p) ? AM.plugins.addr(p) : k && k.addr ? k.addr(p, c.sp)
       : k ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon('folder')}<span><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span></div><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>`
       : p ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon(p.kind === 'url' ? 'globe' : 'folder')}${p.kind === 'url' ? `<input data-nav="${esc(p.id)}" value="${esc(p.url)}" aria-label="Address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">` /* features/browser.js */ : `<span dir="${p.path ? 'rtl' : 'ltr'}"><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span>`}</div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button><a class="ib sm" data-popout href="${esc(outside(p))}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : '';
     if (html !== addrHtml) addr.innerHTML = addrHtml = html;
@@ -337,7 +343,7 @@ export function mount(AM) {
       veil.onclick = () => done(sel.count ? { kind: 'shape', text: sel.text, id: sel.id } : { kind: 'diagram' });
       n.appendChild(veil);
       stop = () => veil.remove();
-    } else if (n.dataset.shape === 'frame' || n.dataset.shape.startsWith('card')) {
+    } else if (n.dataset.shape === 'frame' || n.dataset.shape.startsWith('card') || plugin(p)) {
       const veil = document.createElement('button');
       veil.className = 'pickveil';
       veil.innerHTML = `<span>${icon('target')}Reference this page</span>`;
@@ -367,6 +373,8 @@ export function mount(AM) {
     if (e.target.closest('[data-add]')) return openAdder();
     const tile = e.target.closest('.pempty [data-kind]');
     if (tile) return openTarget(AM.space().id, tile.dataset.kind);
+    const launch = e.target.closest('.pempty [data-open]');
+    if (launch) return openTarget(AM.space().id, launch.dataset.open);
     if (e.target.closest('.pempty [data-new]')) return newDiagram(AM.space());
     const link = e.target.closest('.doc a[data-markdown]');
     if (link) {
@@ -421,7 +429,9 @@ export function mount(AM) {
     $('#addgo', d).onclick = go;
     $('.ptiles', d).onclick = (e) => {
       const t = e.target.closest('[data-kind]');
+      const l = e.target.closest('[data-open]');
       if (t) openTarget(sp.id, t.dataset.kind);
+      else if (l) openTarget(sp.id, l.dataset.open);
       else if (e.target.closest('[data-new]')) newDiagram(sp);
     };
     urlIn.onkeydown = (e) => { if (e.key === 'Enter') go(); };
@@ -447,7 +457,9 @@ export function mount(AM) {
     if (verb) toast(`${convTitle(a.by)} ${verb} ${a.title}`);
   });
 
-  AM.on('pane.changed', (m) => reload(m.id));
+  // A plugin's view of a file is told and reads it again itself; anything else is drawn again.
+  AM.on('pane.changed', (m) => { const p = findPane(m.id); if (p && plugin(p)) AM.plugins.fileChanged(nodes.get(m.id)); else reload(m.id); });
+  AM.on('plugins', render); // a view named the page it stands for (the address line's link)
   AM.on('panes.add', openAdder); // for another feature that wants to offer the picker
   AM.on('panes.new', (sp) => newDiagram(sp)); // the Files pane's own button
   AM.on('state', render);

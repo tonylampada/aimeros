@@ -1,0 +1,89 @@
+// The bridge of a plugin's view (docs/plugins.md): the one way a view talks to AimerOS. A view is a sandboxed
+// page in a pane's iframe: it cannot reach the app's DOM, its storage or /api. It includes this script
+// (<script src="/assets/aimeros-plugin.js"></script>) and uses window.aimeros:
+//
+//   const A = window.aimeros;
+//   await A.ready;                         // → { plugin, view, params, settings, theme, space, pane, phone, visible }
+//   A.params, A.settings, A.theme, A.space, A.pane, A.plugin, A.phone, A.visible     // the same, kept current
+//   A.on('theme' | 'settings' | 'visible' | 'file', fn)
+//   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
+//   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
+//   await A.openPane('view', { id: 7 }, { title, background })    // another view of this plugin, as a pane
+//   await A.openPane('https://example.com')                       // or a web page
+//   A.setPane({ title, link })             // this pane's handle; `link` is the "open in browser" address
+//   A.toast('Saved')
+//   await A.store.get('key'), A.store.set('key', value)           // small values kept in this browser, per plugin
+//   await A.file.read()                    // a view bound to a file (`file: true`): → { text, version, editable }
+//   await A.file.write(text, version)      // → { version }; throws with .status 409 when the file changed meanwhile
+//   A.sendToConversation('text')           // puts the text in the composer of the open conversation, unsent
+//   await A.notifyAgent('text')            // sends it to the agent, after the user confirmed → true or false
+//
+// The theme's colours are set on :root as the same CSS variables the app uses (--bg, --fg, --acc, …), and
+// /assets/aimeros-plugin.css has the base styles to go with them.
+(() => {
+  if (window.aimeros) return;
+  const host = window.parent;
+  const waiting = new Map();
+  const handlers = {};
+  let seq = 0;
+  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true };
+
+  function paint(theme) {
+    if (!theme || !theme.vars) return;
+    const root = document.documentElement;
+    for (const [k, v] of Object.entries(theme.vars)) root.style.setProperty(k, v);
+    root.style.colorScheme = theme.light ? 'light' : 'dark';
+    root.dataset.theme = theme.key || '';
+  }
+  function take(info) {
+    for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible']) if (k in info) A[k] = info[k];
+    paint(A.theme);
+  }
+  const emit = (name, data) => { for (const fn of handlers[name] || []) { try { fn(data); } catch (e) { console.error(e); } } };
+
+  // One request, one answer. The app answers only for the plugin this pane belongs to.
+  function call(type, data) {
+    if (host === window) return Promise.reject(new Error('This page is a view of an AimerOS plugin: open it in a pane.'));
+    return new Promise((ok, no) => {
+      const id = ++seq;
+      waiting.set(id, { ok, no });
+      host.postMessage({ aimerosPlugin: 1, id, type, ...data }, '*');
+    });
+  }
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (e.source !== host || !m || m.aimerosPlugin !== 1) return;
+    if (m.re != null) {
+      const w = waiting.get(m.re);
+      if (!w) return;
+      waiting.delete(m.re);
+      if (m.ok) w.ok(m.result);
+      else w.no(Object.assign(new Error(m.error || 'refused'), { status: m.status || 0 }));
+      return;
+    }
+    if (m.event === 'theme') { A.theme = m.data; paint(A.theme); }
+    else if (m.event === 'settings') A.settings = m.data;
+    else if (m.event === 'visible') A.visible = !!m.data;
+    emit(m.event, m.data);
+  });
+
+  const asked = (r) => { if (r.ok) return r.data; throw Object.assign(new Error((r.data && r.data.error) || `${r.status}`), { status: r.status, body: r.data }); };
+  const query = (q) => { const s = new URLSearchParams(Object.entries(q || {}).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])).toString(); return s ? '?' + s : ''; };
+  Object.assign(A, {
+    on(name, fn) { (handlers[name] = handlers[name] || []).push(fn); return () => A.off(name, fn); },
+    off(name, fn) { handlers[name] = (handlers[name] || []).filter((f) => f !== fn); },
+    fetch: (path, { method = 'GET', body } = {}) => call('fetch', { path, method, body }),
+    get: (path, q) => call('fetch', { path: path + query(q), method: 'GET' }).then(asked),
+    post: (path, body) => call('fetch', { path, method: 'POST', body: body || {} }).then(asked),
+    openPane: (view, params, opts) => call('openPane', { view, params: params || {}, ...(opts || {}) }),
+    setPane: (to) => call('setPane', to || {}),
+    toast: (text) => call('toast', { text: String(text) }),
+    store: { get: (key) => call('store.get', { key }), set: (key, value) => call('store.set', { key, value }) },
+    file: { read: () => call('file.read', {}), write: (text, version, force) => call('file.write', { text, version, force: !!force }) },
+    sendToConversation: (text) => call('sendToConversation', { text: String(text) }),
+    notifyAgent: (text) => call('notifyAgent', { text: String(text) }),
+  });
+  A.ready = call('hello', {}).then((info) => { take(info); return info; });
+  A.ready.catch(() => {});
+  window.aimeros = A;
+})();

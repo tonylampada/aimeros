@@ -1,0 +1,24 @@
+{
+  "id": "hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "description": "The example plugin of docs/plugins.md: a view, a setting, a backend route, a CLI verb and a file the pane and an agent both edit.",
+  "settings": {
+    "greeting": { "type": "string", "label": "Greeting", "description": "What the view says before the name.", "default": "Hello" },
+    "shout": { "type": "boolean", "label": "Shout", "description": "In capitals, with an exclamation mark.", "default": false }
+  },
+  "contributes": {
+    "views": {
+      "hello": { "title": "Hello", "icon": "chat", "description": "A greeting from the plugin's backend", "launcher": true },
+      "counter": { "title": "Counter", "icon": "file", "description": "A JSON file with a count, shown and changed in a pane", "file": true }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "verbs": {
+        "greet": { "view": "hello", "args": ["name"], "description": "Open the greeting for a name" },
+        "counter": { "view": "counter", "args": ["file"], "description": "Open a counter file (made if it is not there)" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}
