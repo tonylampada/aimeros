@@ -1,0 +1,365 @@
+// The GitHub plugin's views in a real browser (plugins/github/views): a pull request's overview, files, diff,
+// threads, review, checks; an issue; the list; on a desk and on a phone. GitHub is a stand-in for gh
+// (test/fixtures/github/fake-gh.js) telling a made-up story, kestrel-labs/courier#482; what the views post is
+// kept by the stand-in and read back, so nothing here reaches the network.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+
+const FIX = path.join(__dirname, '..', 'fixtures', 'github');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-ghv-'));
+const STATE = path.join(tmp, 'state.json'), MODE = path.join(tmp, 'mode');
+Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_STORY: 'courier', FAKE_GH_STATE: STATE, FAKE_GH_OUT: MODE }); // read by the server the harness starts
+const { open, PHONE } = require('./harness');
+
+const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
+const G = '/api/plugins/github', Q = 'repo=kestrel-labs/courier&n=482';
+let t, page, S, A;
+const cli = (...args) => new Promise((ok, no) => {
+  execFile(process.execPath, [BIN, ...args], { env: { ...t.env, HC_TERMINAL_ID: A }, cwd: t.folder }, (err, stdout, stderr) => (err ? no(new Error(stderr || err.message)) : ok(stdout.trim())));
+});
+const until = async (f, what, ms = 8000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) { try { if (await f()) return; } catch {} await new Promise((r) => setTimeout(r, 60)); }
+  assert.fail(`never: ${what}`);
+};
+const frame = (p = page) => p.frameLocator('#view .pane.on.plugin iframe');
+const text = (sel, p = page) => frame(p).locator(sel).first().innerText();
+const count = (sel, p = page) => frame(p).locator(sel).count();
+const posted = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return {}; } };
+const local = () => t.get(`${G}/pr/local?${Q}`);
+const toast = (re, p = page) => until(async () => re.test(await text('.toast', p)), `the toast says ${re}`);
+const clean = () => assert.deepStrictEqual(t.errors.filter((e) => !/sandbox|Blocked a frame|Failed to load resource|net::ERR/i.test(e)), [], 'the console stayed clean');
+
+test.before(async () => {
+  t = await open({ spaces: [{ name: '📦 Courier', tabs: 1 }] });
+  page = t.page; S = t.spaces[0].id; A = t.spaces[0].tabs[0].terminal;
+  await t.api('/api/plugin/enable', { id: 'github', on: true });
+  await page.evaluate((x) => AM.select(x), { conv: A, mode: 'chat' });
+});
+test.after(async () => { if (t) await t.stop(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+test('a pull request: the header counts what was written by hand; checks and reviews at a glance', async () => {
+  await cli('gh', 'pr', 'kestrel-labs/courier#482');
+  await frame().locator('.ph h1').waitFor();
+  assert.match(await text('.ph h1'), /^Retry with jittered backoff, and stop retrying poison jobs\s*#482$/);
+  const head = await text('.ph');
+  assert.match(head, /Open/);
+  assert.match(head, /maya-okafor/);
+  assert.match(head, /retry-jitter[\s\S]*main/);
+  await until(async () => /\+172\s*−25/.test(await text('.ph')), 'the diff is in: +172 −25 by hand');
+  assert.match(await text('.ph'), /in 9 files, plus 3 generated or large/, 'the lock file, the generated schema and the 1,840-line fixture stand apart');
+  assert.match(await text('.ph'), /1 failing[\s\S]*1 running[\s\S]*10 passed/);
+  assert.match(await text('.ph'), /1 approved · 1 requested changes[\s\S]*Your review is requested/);
+  assert.match(await text('.tab[data-t=files]'), /Files\s*12/);
+  assert.strictEqual(await count('.ph [data-a=ext]'), 1, 'Open on GitHub');
+  await until(() => page.evaluate(() => AM.space().panes.some((p) => p.title === 'PR #482')), 'the pane is named after the pull request');
+  assert.strictEqual(await count('select, .themes, [data-a*=theme], [data-a=mode]'), 0, 'no theme picker of its own');
+});
+
+test('the conversation: commits, a bot folded to a line, a review with its threads, and a comment that is posted', async () => {
+  const conv = await text('.scr');
+  assert.match(conv, /tomas-lind[\s\S]*requested changes/i);
+  assert.match(conv, /bundle-bot/);
+  const bot = frame().locator('[data-a=bot]').first();
+  const before = (await text('.scr')).length;
+  await bot.click();
+  await until(async () => (await text('.scr')).length > before, 'the bot\'s comment unfolds');
+  // A thread named under a review jumps to its line in the diff.
+  await frame().locator('[data-a=jump-thread][data-t="T_exhausted"]').first().click();
+  await frame().locator('.th.focus[data-thread="T_exhausted"]').waitFor();
+  assert.strictEqual(await frame().locator('.tab.on').getAttribute('data-t'), 'files');
+  await frame().locator('.tab[data-t=conv]').click();
+  await frame().locator('textarea[data-a=cdraft]').fill('Looks close. One question on the cap.');
+  await frame().locator('[data-a=post-comment]').click();
+  await until(() => (posted().said || []).some((c) => c.n === 482 && c.body === 'Looks close. One question on the cap.'), 'the comment reached GitHub');
+  await until(async () => /You[\s\S]*Looks close\. One question on the cap\./.test(await text('.scr')), 'and shows in the conversation');
+  assert.strictEqual(await frame().locator('textarea[data-a=cdraft]').inputValue(), '');
+});
+
+test('files: the tree with what was written by hand first, a filter, and a file opened', async () => {
+  await frame().locator('.tab[data-t=files]').click();
+  await frame().locator('.fr').first().waitFor();
+  assert.strictEqual(await count('.fr'), 12);
+  const rows = await frame().locator('.fr').evaluateAll((l) => l.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
+  assert.match(rows[0], /retry\.ts/);
+  assert.match(rows.slice(-3).join(' | '), /replay-2031-03\.json[\s\S]*pnpm-lock\.yaml[\s\S]*config\.schema\.json|pnpm-lock\.yaml|config\.schema\.json/);
+  await frame().locator('[data-a=ffilter][data-v=cm]').click();
+  assert.strictEqual(await count('.fr'), 2, 'two files have comments');
+  await frame().locator('[data-a=ffilter][data-v=all]').click();
+  await frame().locator('[data-a=fview][data-v=flat]').click();
+  assert.strictEqual(await count('.fr'), 12);
+  await frame().locator('[data-a=fview][data-v=tree]').click();
+  await frame().locator('.fr[data-f="0"]').click();
+  await frame().locator('.df[data-file="0"] .ln').first().waitFor();
+});
+
+test('the diff: unified and split, folded lines that open, a lock file and a large one that wait to be asked', async () => {
+  const card = '.df[data-file="0"]';
+  assert.ok(await count(`${card} .ln.add`) >= 30 && await count(`${card} .ln.del`) >= 9);
+  assert.ok(await count(`${card} .ln .cd [class^="y-"]`) > 20, 'coloured as code');
+  await frame().locator('[data-a=dview][data-v=split]').click();
+  await frame().locator(`${card} .ln2`).first().waitFor();
+  assert.strictEqual(await count(`${card} .ln`), 0);
+  await page.locator('#view .pane.on.plugin iframe').focus();
+  await frame().locator('body').press('u');
+  await frame().locator(`${card} .ln`).first().waitFor();
+  await frame().locator('body').press('s');
+  await frame().locator(`${card} .ln2`).first().waitFor();
+  await frame().locator('body').press('u');
+  await frame().locator(`${card} .ln`).first().waitFor();
+
+  const lines = await count(`${card} .ln`);
+  const gap = frame().locator(`${card} [data-a=expand]`).first();
+  assert.match(await gap.innerText(), /Expand 10 unchanged lines[\s\S]*class RetryScheduler/);
+  await gap.click();
+  await until(async () => (await count(`${card} .ln`)) === lines + 10, 'the ten lines between the hunks are there');
+  assert.strictEqual(await count(`${card} .ln.ex`), 10);
+
+  const lock = '.df[data-file="10"]', big = '.df[data-file="9"]';
+  for (const [sel, name] of [[lock, 'pnpm-lock.yaml'], [big, 'replay-2031-03.json']]) assert.match(await text(`${sel} .dfh`), new RegExp(name.replace(/\./g, '\\.')));
+  assert.match(await text(`${lock} .hold`), /Lock file/);
+  await frame().locator(`${lock} [data-a=load]`).click();
+  await frame().locator(`${lock} .ln`).first().waitFor();
+  assert.match(await text(`${big} .hold`), /Large diff[\s\S]*1,840 changed lines/);
+  await frame().locator(`${big} [data-a=load]`).click();
+  await frame().locator(`${big} .ln`).first().waitFor();
+  assert.match(await text(`${big} [data-a=more]`), /Showing 200 of 1,84\d lines · Load 200 more/);
+  await frame().locator(`${big} [data-a=more]`).click();
+  await until(async () => /Showing 400 of/.test(await text(`${big} [data-a=more]`)), 'the next page of the large file');
+});
+
+test('viewed: a file is marked, folds, counts, and is remembered; j, k and v from the keyboard', async () => {
+  await frame().locator('.df[data-file="0"] [data-a=viewed]').first().click();
+  await frame().locator('.df.shut[data-file="0"]').waitFor();
+  assert.match(await text('.dbar'), /1\s*of 12 viewed/);
+  await until(async () => Object.keys((await local()).viewed).includes('src/queue/retry.ts'), 'the mark is kept on this machine');
+  const cur = async () => Number(await frame().locator('.df.cur').getAttribute('data-file'));
+  const at = await cur();
+  await frame().locator('body').press('j');
+  await until(async () => (await cur()) === at + 1, 'j moves to the next file');
+  await frame().locator('body').press('j');
+  await until(async () => (await cur()) === at + 2, 'and on');
+  await frame().locator('body').press('k');
+  await until(async () => (await cur()) === at + 1, 'k moves back');
+  const f = at + 1;
+  await frame().locator('body').press('v');
+  await frame().locator(`.df.shut[data-file="${f}"]`).waitFor();
+  await frame().locator('body').press('v');
+  await frame().locator(`.df[data-file="${f}"]:not(.shut)`).waitFor();
+  await frame().locator('.df[data-file="0"] [data-a=viewed]').first().click();
+  await frame().locator('.df[data-file="0"]:not(.shut)').waitFor();
+  await until(async () => Object.keys((await local()).viewed).length === 0, 'unmarked again');
+});
+
+test('comments: a line, a dragged range, a reply; pending until the review, or posted now', async () => {
+  const card = '.df[data-file="1"]'; // src/queue/backoff.ts, a new file
+  await frame().locator(`${card} .ln[data-n="12"]`).hover();
+  await frame().locator(`${card} .ln[data-n="12"] .addc`).click();
+  assert.match(await text(`${card} .comp .cl`), /Comment on\s+line 12/);
+  await frame().locator(`${card} .comp textarea`).fill('Cap this at `maxDelayMs`?');
+  await frame().locator(`${card} [data-a=comp-add]`).click();
+  await frame().locator(`${card} .th.pending`).waitFor();
+  assert.match(await text(`${card} .th.pending`), /Pending[\s\S]*Cap this at maxDelayMs\?/);
+  assert.match(await text('[data-a=review]'), /review\s*1/i);
+  await until(async () => (await local()).drafts.length === 1, 'the draft is kept on this machine');
+  assert.deepStrictEqual((({ path: p, line, side, body }) => ({ p, line, side, body }))((await local()).drafts[0]), { p: 'src/queue/backoff.ts', line: 12, side: 'RIGHT', body: 'Cap this at `maxDelayMs`?' });
+
+  // Drag down the line numbers for a range.
+  const a = await frame().locator(`${card} .ln[data-n="20"] .no`).last().boundingBox(), b = await frame().locator(`${card} .ln[data-n="22"] .no`).last().boundingBox();
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 }); await page.mouse.up();
+  await until(async () => /Comment on\s+lines 20–22/.test(await text(`${card} .comp .cl`)), 'the composer is on lines 20–22');
+  await frame().locator(`${card} .comp textarea`).fill('This reads well.');
+  await frame().locator(`${card} [data-a=comp-now]`).click();
+  await until(() => (posted().comments || []).some((c) => c.path === 'src/queue/backoff.ts' && c.line === 22 && c.start_line === 20 && c.body === 'This reads well.'), 'the comment reached GitHub with its range');
+  await until(async () => (await count(`${card} .th.open:not(.pending)`)) === 1, 'and is a thread of its own');
+  assert.strictEqual((await local()).drafts.length, 1, 'the pending one still waits');
+
+  // A reply in a thread somebody else started, kept for the review.
+  const th = '.th[data-thread="T_exhausted"]';
+  await frame().locator(`${th} [data-a=reply]`).click();
+  await frame().locator(`${th} textarea`).fill('Agree with naming it.');
+  await frame().locator(`${th} [data-a=reply-add]`).click();
+  await until(async () => /Pending[\s\S]*Agree with naming it\./.test(await text(th)), 'the reply waits in the thread');
+  assert.match(await text('[data-a=review]'), /review\s*2/i);
+});
+
+test('a thread: resolved and opened again, and handed to the chat', async () => {
+  const th = '.th[data-thread="T_exhausted"]';
+  assert.match(await text(th), /Lines? 32[\s\S]*3 comments|comments/);
+  assert.ok(await count(`${th} .js-suggested-changes-blob`), 'the suggested change is drawn');
+  await frame().locator(`${th} [data-a=send-thread]`).click();
+  await until(async () => /Review thread on kestrel-labs\/courier#482, src\/queue\/retry\.ts, line 32/.test(await page.locator('#input').inputValue()), 'the thread is in the chat\'s box, not sent');
+  assert.match(await page.locator('#input').inputValue(), /tomas-lind: Off by one\?[\s\S]*maya-okafor: [\s\S]*https:\/\/github\.com\/kestrel-labs\/courier\/pull\/482\S*$/);
+  await page.locator('#input').fill('');
+  await frame().locator(`${th} [data-a=resolve]`).click();
+  await frame().locator(`${th}.resolved`).waitFor();
+  assert.strictEqual(posted().resolved.T_exhausted, true);
+  await frame().locator(`${th} .thh`).click();
+  await frame().locator(`${th} [data-a=resolve]`).click();
+  await frame().locator(`${th}.open`).waitFor();
+  assert.strictEqual(posted().resolved.T_exhausted, false);
+});
+
+test('the review: it asks before it is sent, then goes out with its comments and replies', async () => {
+  await frame().locator('body').press('r');
+  await frame().locator('.sheet').waitFor();
+  assert.match(await text('.sheet'), /Finish your review[\s\S]*Pending comments · 2/i);
+  await frame().locator('[data-a=rv-kind][data-v=changes]').click();
+  await frame().locator('[data-a=rv-next]').click();
+  await toast(/what (should|has to) change/i);
+  assert.strictEqual(await count('[data-a=rv-submit]'), 0, 'request changes needs words');
+  await frame().locator('[data-a=rv-kind][data-v=approve]').click();
+  await frame().locator('textarea[data-a=rv-body]').fill('Ship it once the cap is in.');
+  await frame().locator('[data-a=rv-next]').click();
+  assert.match(await text('.sheet'), /Confirm your review[\s\S]*Approve: courier #482[\s\S]*Posts as octo-tester[\s\S]*2 inline comments go out with it[\s\S]*cannot be unsent[\s\S]*Ship it once the cap is in\./);
+  assert.ok(!(posted().reviews || []).length, 'nothing was sent before the yes');
+  await frame().locator('[data-a=rv-submit]').click();
+  await until(() => (posted().reviews || []).length === 1, 'the review reached GitHub');
+  const r = posted().reviews[0];
+  assert.deepStrictEqual([r.event, r.body, r.comments.map((c) => [c.path, c.line, c.body])], ['APPROVE', 'Ship it once the cap is in.', [['src/queue/backoff.ts', 12, 'Cap this at `maxDelayMs`?']]]);
+  assert.ok(posted().replies.some((x) => x.to === 9101 && x.body === 'Agree with naming it.'), 'the reply went after it');
+  await frame().locator('.sheet').waitFor({ state: 'detached' });
+  await until(async () => (await local()).drafts.length === 0, 'nothing waits any more');
+  await until(async () => (await count('.th.pending')) === 0 && !/review\s*\d/i.test(await text('[data-a=review]')), 'no pending comment is left on screen');
+  await until(async () => /2 approved/.test(await text('.ph')), 'the header counts the approval');
+});
+
+test('checks: the failing one is open on the step that broke; its log names files of this pull request', async () => {
+  await frame().locator('.tab[data-t=checks]').click();
+  await frame().locator('.ckd pre.log').waitFor();
+  const all = await text('.scr');
+  assert.match(all, /1 failing, 1 running, 10 passed/);
+  assert.match(all, /CI \/ unit[\s\S]*sqlite store[\s\S]*Step 4 of 6 failed:[\s\S]*pnpm test --store sqlite[\s\S]*exit code 1/);
+  assert.match(await text('.ckd pre.log'), /SqliteError: table dead_jobs has no column named reason/);
+  await frame().locator('[data-a=ck-chat]').first().click();
+  await until(async () => /The check "CI \/ unit \(sqlite store\)" is failing on kestrel-labs\/courier#482/.test(await page.locator('#input').inputValue()), 'the failure is in the chat\'s box');
+  assert.match(await page.locator('#input').inputValue(), /Step 4 of 6 failed: pnpm test --store sqlite \(exit code 1\)[\s\S]*SqliteError/);
+  await page.locator('#input').fill('');
+  await frame().locator('.ckd pre.log [data-a=jump-line]').first().click();
+  await frame().locator('.tab.on[data-t=files]').waitFor();
+  await until(() => frame().locator('.df[data-file="3"] .ln[data-n="15"]').first().isVisible(), 'dead-letter.ts, line 15');
+});
+
+test('an issue and the list: the pull request that closes it, a comment, and the rows that open', async () => {
+  await cli('gh', 'issue', 'kestrel-labs/courier#467');
+  await until(async () => /#467/.test(await text('.ph h1')), 'the issue is shown');
+  assert.match(await text('.card.linked'), /Retry with jittered backoff[\s\S]*#482/);
+  assert.strictEqual(await count('.ph [data-a=ext]'), 1);
+  await frame().locator('textarea[data-a=cdraft]').fill('Fixed by the retry work.');
+  await frame().locator('[data-a=post-comment]').click();
+  await until(() => (posted().said || []).some((c) => c.n === 467 && c.body === 'Fixed by the retry work.'), 'the comment reached GitHub');
+  await until(async () => /Fixed by the retry work\./.test(await text('.scr')), 'and shows');
+
+  await cli('gh', 'prs', 'kestrel-labs/courier');
+  await frame().locator('[data-a=lseg]').first().waitFor();
+  assert.match(await text('body'), /Pull requests[\s\S]*Review requests[\s\S]*Yours[\s\S]*Open/);
+  assert.strictEqual(await count('[data-a=ext]'), 1);
+  await frame().locator('[data-a=lseg][data-v=mine]').click();
+  assert.ok(await count('[data-a=open-pr]') >= 1);
+  await frame().locator('[data-a=lseg][data-v=here]').click();
+  await until(async () => (await count('[data-a=open-pr]')) === 5, 'the five open pull requests of the repository');
+  await frame().locator('[data-a=open-pr][data-n="482"]').first().click();
+  await until(async () => /#482/.test(await text('.ph h1')), 'the row opens the pull request\'s pane');
+  assert.strictEqual(await page.evaluate((id) => AM.state.spaces.find((s) => s.id === id).panes.filter((p) => /github\/pr\?/.test(p.url)).length, S), 1, 'the pane that was already there');
+});
+
+test('the theme is the app\'s: the space\'s colours and light or dark arrive over the bridge, live', async () => {
+  const bg = () => frame().locator('body').evaluate((b) => getComputedStyle(b).backgroundColor);
+  const kw = () => frame().locator('body').evaluate((b) => getComputedStyle(b).getPropertyValue('--syn-kw').trim());
+  const was = [await bg(), await kw()];
+  await t.api('/api/space/theme', { space: S, theme: 'solarized-light' });
+  await until(async () => (await bg()) !== was[0], 'the view took the space\'s theme');
+  const light = await bg(), [r, g, b] = light.match(/\d+/g).map(Number);
+  assert.ok(r + g + b > 600, `a light background: ${light}`);
+  assert.notStrictEqual(await kw(), was[1], 'the code colours follow the theme\'s own');
+  await t.api('/api/space/theme', { space: S, theme: null });
+  await until(async () => (await bg()) === was[0], 'and went back with it');
+});
+
+test('gh not logged in: the view says so, with the command, and loads once it is', async () => {
+  fs.writeFileSync(MODE, 'logged-out');
+  // What is on screen stays, with a word about why it could not be refreshed.
+  await t.api('/api/pane/open', { space: S, target: 'plugin:github/pr?n=12&repo=acme/rocket' });
+  await until(async () => /gh auth login/.test(await text('.oops')), 'the command to run is on screen');
+  assert.match(await text('.oops'), /gh is not logged in on this machine[\s\S]*Nothing is stored in AimerOS[\s\S]*\$\s*gh auth login[\s\S]*Copy[\s\S]*Check again/);
+  assert.strictEqual(await count('[data-a=copy][data-text="gh auth login"]'), 1);
+  fs.writeFileSync(MODE, '');
+  await frame().locator('[data-a=retry]').click();
+  await until(async () => /Double the thrust and document the nozzle/.test(await text('.ph h1')), 'Check again loads it');
+  clean();
+});
+
+test('a phone: the files, a diff a file at a time, a tap to comment, and Mark viewed moves on', async () => {
+  const phone = await t.newPage({ viewport: PHONE, hasTouch: true });
+  // Clicks, not taps, inside the view: headless Chrome places the click it makes from an emulated tap in a
+  // sandboxed frame off by the frame's own offset. The touches themselves (the swipe below) arrive where they should.
+  const F = frame(phone), tx = (sel) => text(sel, phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await cli('gh', 'pr', 'kestrel-labs/courier#482');
+  await F.locator('body.phone .ph h1').waitFor();
+  await until(async () => /Retry with jittered backoff/.test(await tx('.ph h1')), 'the pull request is the pane shown');
+  await until(async () => /\+172\s*−25/.test(await tx('.ph')), 'the diff is in');
+  assert.match(await tx('.ph'), /Retry with jittered backoff[\s\S]*\+172\s*−25/);
+  await F.locator('.tab[data-t=files]').click();
+  await F.locator('.fr[data-f="0"]').click();
+  await F.locator('.pfh').waitFor();
+  assert.match(await tx('.pfh'), /src\/queue\/[\s\S]*retry\.ts/);
+  assert.match(await tx('.pnav'), /Files\s*1 of 12[\s\S]*Mark viewed/);
+  assert.strictEqual(await count('.df', phone), 0, 'one file at a time');
+
+  // Tap a line, then another for a range, and comment from the sheet.
+  await F.locator('.ln[data-s="n"][data-n="6"]').click();
+  assert.match(await tx('.selbar'), /Line 6[\s\S]*Tap another line/);
+  await F.locator('.ln[data-s="n"][data-n="8"]').click();
+  assert.match(await tx('.selbar'), /Lines 6–8/);
+  await F.locator('[data-a=sel-comment]').click();
+  assert.match(await tx('.sheet'), /Comment on lines 6–8/);
+  await F.locator('.sheet textarea').fill('From the phone.');
+  await F.locator('.sheet [data-a=comp-add]').click();
+  await F.locator('.th.pending').waitFor();
+  assert.match(await tx('.pfh [data-a=review]'), /Review\s*1/);
+
+  // Mark viewed: this file is done, the next one that is not viewed takes its place.
+  await F.locator('.pnav [data-a=viewed]').click();
+  await until(async () => /backoff\.ts/.test(await tx('.pfh')), 'the next unviewed file is shown');
+  await toast(/Viewed\. Next: backoff\.ts/, phone);
+  assert.match(await tx('.pnav'), /Files\s*2 of 12/);
+  await F.locator('.pnav [data-a=next]').click();
+  await until(async () => /worker\.ts/.test(await tx('.pfh')), 'next');
+  await F.locator('.pnav [data-a=prev]').click();
+  await until(async () => /backoff\.ts/.test(await tx('.pfh')), 'previous');
+  // A swipe to the left is the next file.
+  // On the code, not on a thread: a thread's own text is read and selected, never swiped.
+  const line = await F.locator('.ln[data-n="3"]').boundingBox();
+  const cdp = await phone.context().newCDPSession(phone);
+  const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: line.y + line.height / 2 }] });
+  await touch('touchStart', 320); for (const x of [260, 180, 100, 60]) await touch('touchMove', x); await touch('touchEnd');
+  await until(async () => /worker\.ts/.test(await tx('.pfh')), 'the swipe moved to the next file');
+  await phone.waitForTimeout(120); // the click a swipe may end in is ignored for a moment
+
+  await F.locator('.pnav [data-a=sheet-files]').click();
+  assert.match(await tx('.sheet'), /Files[\s\S]*retry\.ts/);
+  assert.strictEqual(await F.locator('.sheet .fr .vw.on').count(), 1, 'the viewed one is ticked');
+  await F.locator('.sheet .fr[data-f="0"]').click();
+  await until(async () => /retry\.ts/.test(await tx('.pfh')), 'the sheet opens a file');
+
+  // The review, from the phone, with its pending comment; it asks first.
+  await F.locator('.pfh [data-a=review]').click();
+  await F.locator('.sheet [data-a=rv-next]').click();
+  assert.match(await tx('.sheet'), /Confirm your review[\s\S]*Comment: courier #482[\s\S]*1 inline comment goes out with it/);
+  const before = (posted().reviews || []).length;
+  await F.locator('.sheet [data-a=rv-submit]').click();
+  await until(() => (posted().reviews || []).length === before + 1, 'the review reached GitHub');
+  assert.deepStrictEqual(posted().reviews.at(-1).comments.map((c) => [c.path, c.start_line, c.line, c.body]), [['src/queue/retry.ts', 6, 8, 'From the phone.']]);
+
+  await F.locator('[data-a=tolist]').click();
+  await F.locator('.tab[data-t=checks]').click();
+  await F.locator('.ckd pre.log').waitFor();
+  assert.strictEqual(await count('.ph [data-a=ext]', phone), 1, 'Open on GitHub, on the phone too');
+  await phone.context().close();
+  clean();
+});

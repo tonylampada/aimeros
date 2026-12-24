@@ -1,14 +1,16 @@
 // GitHub's GraphQL answers → the plain objects the views draw. Pure, so it is tested on made-up answers.
+const crypto = require('crypto');
 const LOCKS = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'cargo.lock', 'go.sum', 'gemfile.lock',
   'poetry.lock', 'uv.lock', 'pipfile.lock', 'composer.lock', 'flake.lock', 'podfile.lock', 'packages.lock.json', 'mix.lock', 'pubspec.lock', 'deno.lock']);
 // A file nobody wrote by hand: a lock file, a build's output, a snapshot. The diff shows it last and folded.
 function isGenerated(file) {
   const p = String(file || '').toLowerCase(), base = p.split('/').pop();
   return LOCKS.has(base) || /\.(min\.(js|css)|map|snap|pb\.go|g\.dart|lock)$/.test(base) || /_pb2(_grpc)?\.pyi?$/.test(base) || /\.generated\./.test(base)
-    || /(^|\/)(dist|build|vendor|node_modules|__snapshots__|\.yarn)\//.test(p);
+    || /(^|\/)(dist|build|vendor|node_modules|__snapshots__|__generated__|generated|gen|\.yarn)\//.test(p);
 }
 
-const person = (a) => (a ? { login: a.login || a.name || 'ghost', avatar: a.avatarUrl || null } : { login: 'ghost', avatar: null });
+// `bot` only when it is one: an app's comment (a size report, a coverage table) is folded in the conversation.
+const person = (a) => (a ? { login: a.login || a.name || 'ghost', avatar: a.avatarUrl || null, ...(a.__typename === 'Bot' ? { bot: true } : {}) } : { login: 'ghost', avatar: null });
 const nodes = (x) => ((x && x.nodes) || []).filter(Boolean);
 const lower = (s) => String(s || '').toLowerCase();
 
@@ -19,11 +21,12 @@ function checks(rollup) {
       const done = c.status === 'COMPLETED';
       const state = !done ? 'pending' : ({ SUCCESS: 'pass', FAILURE: 'fail', TIMED_OUT: 'fail', CANCELLED: 'fail', ACTION_REQUIRED: 'fail', STARTUP_FAILURE: 'fail', SKIPPED: 'skipped' }[c.conclusion] || 'neutral');
       const took = c.startedAt && c.completedAt ? Math.max(0, Math.round((Date.parse(c.completedAt) - Date.parse(c.startedAt)) / 1000)) : null;
-      const wf = c.checkSuite && c.checkSuite.workflowRun && c.checkSuite.workflowRun.workflow;
-      return { name: c.name, workflow: (wf && wf.name) || null, state, detail: lower(done ? c.conclusion : c.status), url: c.detailsUrl || null, seconds: took };
+      const wf = c.checkSuite && c.checkSuite.workflowRun && c.checkSuite.workflowRun.workflow, app = c.checkSuite && c.checkSuite.app;
+      // `id` and `actions`: a job of GitHub Actions has steps and a log to ask for (GET /pr/check).
+      return { id: c.databaseId || null, actions: !!(app && app.slug === 'github-actions'), name: c.name, workflow: (wf && wf.name) || (app && app.name) || null, state, detail: lower(done ? c.conclusion : c.status), title: c.title || null, url: c.detailsUrl || null, seconds: took, startedAt: c.startedAt || null, completedAt: c.completedAt || null };
     }
     const state = { SUCCESS: 'pass', FAILURE: 'fail', ERROR: 'fail', PENDING: 'pending', EXPECTED: 'pending' }[c.state] || 'neutral';
-    return { name: c.context, workflow: null, state, detail: c.description || lower(c.state), url: c.targetUrl || null, seconds: null };
+    return { id: null, actions: false, name: c.context, workflow: null, state, detail: c.description || lower(c.state), title: null, url: c.targetUrl || null, seconds: null, startedAt: c.createdAt || null, completedAt: null };
   });
   const n = (s) => items.filter((i) => i.state === s).length;
   const order = { fail: 0, pending: 1, pass: 2, neutral: 3, skipped: 4 };
@@ -66,17 +69,21 @@ function pr(data) {
   if (!p) return null;
   const last = nodes(p.commits)[0];
   const threads = nodes(p.reviewThreads).map((t) => {
-    const comments = nodes(t.comments).map((c) => ({ id: c.id, dbId: c.databaseId, author: person(c.author), html: c.bodyHTML || '', at: c.createdAt, url: c.url }));
+    const comments = nodes(t.comments).map((c) => ({ id: c.id, dbId: c.databaseId, author: person(c.author), html: c.bodyHTML || '', text: c.body || '', at: c.createdAt, url: c.url, review: c.pullRequestReview ? c.pullRequestReview.id : null }));
     const first = nodes(t.comments)[0] || {};
     return {
       id: t.id, path: t.path, side: t.diffSide === 'LEFT' ? 'LEFT' : 'RIGHT',
       // `line` is null once the code under the thread changed: it is then shown as outdated, with its own hunk.
       line: t.line == null ? null : t.line, startLine: t.startLine == null ? null : t.startLine, originalLine: t.originalLine == null ? null : t.originalLine,
+      originalStartLine: t.originalStartLine == null ? null : t.originalStartLine,
       resolved: !!t.isResolved, outdated: !!t.isOutdated, resolvedBy: t.resolvedBy ? t.resolvedBy.login : null,
-      hunk: first.diffHunk || null, comments,
+      canResolve: !!t.viewerCanResolve, canUnresolve: !!t.viewerCanUnresolve, canReply: t.viewerCanReply !== false,
+      hunk: first.diffHunk || null, sha: first.originalCommit ? first.originalCommit.abbreviatedOid : null, comments,
     };
   });
-  const files = nodes(p.files).map((f) => ({ path: f.path, additions: f.additions || 0, deletions: f.deletions || 0, change: CHANGE[f.changeType] || 'modified', generated: isGenerated(f.path) }));
+  const files = nodes(p.files).map((f) => ({ path: f.path, additions: f.additions || 0, deletions: f.deletions || 0, change: CHANGE[f.changeType] || 'modified', generated: isGenerated(f.path),
+    // github.com names a file in a link by this: …/pull/7/files#diff-<anchor>R12
+    anchor: crypto.createHash('sha256').update(f.path).digest('hex') }));
   return {
     repo: repo.nameWithOwner, n: p.number, url: p.url, title: p.title,
     state: p.merged ? 'merged' : p.closed || p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open',
@@ -99,6 +106,10 @@ function pr(data) {
   };
 }
 
+// A pull request or an issue another one points at.
+const ref = (s) => ({ kind: s.__typename === 'Issue' ? 'issue' : 'pr', repo: s.repository && s.repository.nameWithOwner, n: s.number, title: s.title, url: s.url,
+  state: s.__typename === 'Issue' ? (s.state === 'CLOSED' ? 'closed' : 'open') : s.state === 'MERGED' ? 'merged' : s.state === 'CLOSED' ? 'closed' : s.isDraft ? 'draft' : 'open' });
+
 // data: the answer to the issue query. → the issue, { pull: true, … } when the number is a pull request, or null.
 function issue(data) {
   const repo = data && data.repository, i = repo && repo.issueOrPullRequest;
@@ -113,6 +124,15 @@ function issue(data) {
     assignees: nodes(i.assignees).map(person), milestone: i.milestone ? i.milestone.title : null,
     comments: nodes(i.comments).map((c) => ({ id: c.id, dbId: c.databaseId, author: person(c.author), html: c.bodyHTML || '', at: c.createdAt, url: c.url })),
     commentsTotal: (i.comments && i.comments.totalCount) || 0,
+    // The pull requests that close it, then the conversation with what happened between the comments.
+    linked: nodes(i.closedByPullRequestsReferences).map(ref),
+    timeline: nodes(i.timelineItems).map((t) => {
+      if (t.__typename === 'IssueComment') return { type: 'comment', id: t.id, dbId: t.databaseId, author: person(t.author), html: t.bodyHTML || '', at: t.createdAt, url: t.url };
+      if (t.__typename === 'CrossReferencedEvent') return t.source && t.source.number ? { type: 'mention', actor: person(t.actor), at: t.createdAt, closes: !!t.willCloseTarget, source: ref(t.source) } : null;
+      if (t.__typename === 'ClosedEvent') return { type: 'closed', actor: person(t.actor), at: t.createdAt };
+      if (t.__typename === 'ReopenedEvent') return { type: 'reopened', actor: person(t.actor), at: t.createdAt };
+      return null;
+    }).filter(Boolean),
     viewer: { login: (data.viewer && data.viewer.login) || null },
   };
 }

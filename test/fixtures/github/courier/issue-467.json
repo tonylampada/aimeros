@@ -1,0 +1,180 @@
+{
+ "data": {
+  "viewer": {
+   "login": "octo-tester"
+  },
+  "repository": {
+   "nameWithOwner": "kestrel-labs/courier",
+   "issueOrPullRequest": {
+    "__typename": "Issue",
+    "id": "I_made_up_467",
+    "number": 467,
+    "url": "https://github.com/kestrel-labs/courier/issues/467",
+    "title": "A job with a bad payload is retried five times and holds a worker slot",
+    "state": "OPEN",
+    "stateReason": null,
+    "createdAt": "@-6d",
+    "updatedAt": "@-1d",
+    "closedAt": null,
+    "author": {
+     "__typename": "User",
+     "login": "ines-rocha",
+     "avatarUrl": null
+    },
+    "bodyHTML": "<h2>What happens</h2><p>A job whose payload fails validation throws on every try. The worker sleeps between tries, so the job holds one of eight slots for about 15 seconds before it is marked failed.</p><h2>Steps</h2><ol><li>Enqueue <code>email.send</code> with <code>to: null</code>.</li><li>Watch <code>jobs.errored</code>: it goes up five times for the same job id.</li><li>Enqueue eight of them. Nothing else runs until they are done.</li></ol><pre><code>await queue.enqueue({ kind: \"email.send\", payload: { to: null, template: \"invoice\" } });</code></pre><h2>Expected</h2><p>A job that cannot succeed fails once and goes to the dead-letter table.</p>",
+    "labels": {
+     "nodes": [
+      {
+       "name": "bug",
+       "color": "e5534b",
+       "description": null
+      },
+      {
+       "name": "queue",
+       "color": "5b8def",
+       "description": null
+      },
+      {
+       "name": "P1",
+       "color": "d9a441",
+       "description": null
+      }
+     ]
+    },
+    "assignees": {
+     "nodes": [
+      {
+       "__typename": "User",
+       "login": "maya-okafor",
+       "avatarUrl": null
+      }
+     ]
+    },
+    "milestone": null,
+    "comments": {
+     "totalCount": 3,
+     "nodes": [
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9114",
+       "databaseId": 9114,
+       "author": {
+        "__typename": "User",
+        "login": "tomas-lind",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>Confirmed on <code>main</code>. The sleep is in <code>RetryScheduler.handleFailure</code>, so the slot is held the whole time.</p>",
+       "createdAt": "@-5d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9114"
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9115",
+       "databaseId": 9115,
+       "author": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>I have a branch that schedules the retry with <code>notBefore</code> and lets handlers mark an error as poison. PR soon.</p>",
+       "createdAt": "@-4d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9115"
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9116",
+       "databaseId": 9116,
+       "author": {
+        "__typename": "User",
+        "login": "kofi-mensah",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>We hit this in staging last night: 40 bad payloads stalled the queue for ten minutes. Happy to test the branch.</p>",
+       "createdAt": "@-1d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9116"
+      }
+     ]
+    },
+    "closedByPullRequestsReferences": {
+     "nodes": [
+      {
+       "__typename": "PullRequest",
+       "number": 482,
+       "title": "Retry with jittered backoff, and stop retrying poison jobs",
+       "url": "https://github.com/kestrel-labs/courier/pull/482",
+       "state": "OPEN",
+       "isDraft": false,
+       "repository": {
+        "nameWithOwner": "kestrel-labs/courier"
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": [
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9114",
+       "databaseId": 9114,
+       "author": {
+        "__typename": "User",
+        "login": "tomas-lind",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>Confirmed on <code>main</code>. The sleep is in <code>RetryScheduler.handleFailure</code>, so the slot is held the whole time.</p>",
+       "createdAt": "@-5d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9114"
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9115",
+       "databaseId": 9115,
+       "author": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>I have a branch that schedules the retry with <code>notBefore</code> and lets handlers mark an error as poison. PR soon.</p>",
+       "createdAt": "@-4d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9115"
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "createdAt": "@-2d",
+       "willCloseTarget": true,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 482,
+        "title": "Retry with jittered backoff, and stop retrying poison jobs",
+        "url": "https://github.com/kestrel-labs/courier/pull/482",
+        "state": "OPEN",
+        "isDraft": false,
+        "repository": {
+         "nameWithOwner": "kestrel-labs/courier"
+        }
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_9116",
+       "databaseId": 9116,
+       "author": {
+        "__typename": "User",
+        "login": "kofi-mensah",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>We hit this in staging last night: 40 bad payloads stalled the queue for ten minutes. Happy to test the branch.</p>",
+       "createdAt": "@-1d",
+       "url": "https://github.com/kestrel-labs/courier/issues/467#issuecomment-9116"
+      }
+     ]
+    }
+   }
+  }
+ }
+}

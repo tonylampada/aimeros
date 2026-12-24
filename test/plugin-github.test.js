@@ -57,8 +57,8 @@ test('shape.pr: state, branches, checks with failures first, threads, files, tim
   const c = p.checks;
   assert.deepStrictEqual([c.state, c.total, c.passed, c.failed, c.pending, c.skipped], ['fail', 5, 2, 1, 1, 1]);
   assert.deepStrictEqual(c.items.map((i) => [i.name, i.state]), [['lint', 'fail'], ['e2e', 'pending'], ['deploy/preview', 'pass'], ['unit', 'pass'], ['docs', 'skipped']]);
-  assert.deepStrictEqual(c.items[0], { name: 'lint', workflow: 'CI', state: 'fail', detail: 'failure', url: 'https://ci.example/lint', seconds: 20 });
-  assert.deepStrictEqual(c.items[2], { name: 'deploy/preview', workflow: null, state: 'pass', detail: 'Preview is up', url: 'https://preview.example/12', seconds: null });
+  assert.deepStrictEqual(c.items[0], { id: null, actions: false, name: 'lint', workflow: 'CI', state: 'fail', detail: 'failure', title: null, url: 'https://ci.example/lint', seconds: 20, startedAt: '2031-03-02T09:00:00Z', completedAt: '2031-03-02T09:00:20Z' });
+  assert.deepStrictEqual(c.items[2], { id: null, actions: false, name: 'deploy/preview', workflow: null, state: 'pass', detail: 'Preview is up', title: null, url: 'https://preview.example/12', seconds: null, startedAt: null, completedAt: null });
   assert.deepStrictEqual(p.review, { decision: 'changes_requested', reviewers: [{ login: 'hubot-test', avatar: null, state: 'changes_requested', at: '2031-03-02T08:00:00Z' }], requested: ['octo-tester', 'propulsion'] });
   assert.deepStrictEqual(p.threads.map((t) => [t.id, t.path, t.side, t.line, t.originalLine, t.resolved, t.outdated, t.resolvedBy, t.comments.length]),
     [['T_1', 'src/engine.js', 'RIGHT', 3, 3, false, false, null, 2], ['T_2', 'src/engine.js', 'LEFT', null, 9, true, true, 'mona-test', 1]]);
@@ -105,11 +105,53 @@ test('isGenerated: lock files, build output and snapshots, not the code beside t
 });
 
 // ---------- the routes and the CLI, on a real server with the stand-in for gh ----------
+// ---------- the made-up courier story: what the views are drawn against ----------
+const { excerpt } = require('../plugins/github/lib/log');
+const courier = (f) => JSON.parse(fs.readFileSync(path.join(FIX, 'courier', f), 'utf8').replace(/"@-[^"]+"/g, '"2031-03-11T09:00:00Z"')).data;
+test('shape.pr on courier: a job of Actions can be opened, a bot is a bot, a thread says what the viewer may do', () => {
+  const p = shape.pr(courier('pr-482.json'));
+  assert.deepStrictEqual([p.checks.failed, p.checks.pending, p.checks.passed, p.checks.total], [1, 1, 10, 12]);
+  const bad = p.checks.items[0];
+  assert.deepStrictEqual([bad.id, bad.actions, bad.name, bad.workflow, bad.state], [9001, true, 'unit (sqlite store)', 'CI', 'fail']);
+  const size = p.checks.items.find((c) => c.name === 'bundle-size');
+  assert.deepStrictEqual([size.actions, size.workflow, size.title], [false, 'bundle-bot', '+1.3 kB gzip'], 'an app that is not Actions: its name, and what it found');
+  assert.strictEqual(p.timeline.find((t) => t.type === 'comment').author.bot, true);
+  assert.strictEqual(p.author.bot, undefined);
+  const t = p.threads[0];
+  assert.deepStrictEqual([t.canResolve, t.canUnresolve, t.canReply, t.sha, t.comments[0].review], [true, true, true, '7be44d0', 'R_tomas']);
+  assert.match(t.comments[2].text, /```suggestion/, 'the words as they were written, for the chat');
+  assert.deepStrictEqual([p.threads[1].startLine, p.threads[1].line, p.threads[1].resolvedBy], [41, 43, 'ines-rocha']);
+  assert.deepStrictEqual([p.threads[2].line, p.threads[2].originalLine, p.threads[2].outdated], [null, 41, true]);
+  // github.com names a file in a link by the sha256 of its path.
+  assert.strictEqual(p.files[0].anchor, require('crypto').createHash('sha256').update('src/queue/retry.ts').digest('hex'));
+});
+test('shape.issue on courier: the pull request that closes it, and the conversation with what happened in between', () => {
+  const i = shape.issue(courier('issue-467.json'));
+  assert.deepStrictEqual(i.linked, [{ kind: 'pr', repo: 'kestrel-labs/courier', n: 482, title: 'Retry with jittered backoff, and stop retrying poison jobs', url: 'https://github.com/kestrel-labs/courier/pull/482', state: 'open' }]);
+  assert.deepStrictEqual(i.timeline.map((t) => t.type), ['comment', 'comment', 'mention', 'comment']);
+  assert.deepStrictEqual([i.timeline[2].closes, i.timeline[2].source.n, i.timeline[2].actor.login], [true, 482, 'maya-okafor']);
+});
+test('excerpt: the command of the step that failed and the lines before its error, without stamps or colours', () => {
+  const e = excerpt(fs.readFileSync(path.join(FIX, 'courier', 'job-9001.log'), 'utf8'));
+  assert.strictEqual(e.command, 'pnpm test --store sqlite');
+  assert.strictEqual(e.exit, 1);
+  assert.strictEqual(e.error, null, '"Process completed with exit code 1." is the exit code, not a message');
+  assert.strictEqual(e.lines[0], '> courier@4.2.0 test', 'the step\'s own settings (shell:, env:) are not output');
+  assert.ok(e.lines.includes('SqliteError: table dead_jobs has no column named reason'));
+  assert.ok(!e.lines.some((l) => /^\d{4}-|##\[|upload-artifact/.test(l)), 'no stamp, no marker, nothing of the next step');
+  assert.strictEqual(e.lines[e.lines.length - 1], '      Tests  2 failed | 388 passed (390)');
+  const said = excerpt('2031-01-01T00:00:00.0Z ##[group]Run make\n2031-01-01T00:00:01.0Z \x1b[31mboom\x1b[0m\n2031-01-01T00:00:02.0Z ##[error]lint.js:3 unused\n2031-01-01T00:00:02.0Z ##[error]Process completed with exit code 2.');
+  assert.deepStrictEqual(said, { command: 'make', lines: ['boom'], error: 'lint.js:3 unused', exit: 2, more: 0 });
+  const long = excerpt(['##[group]Run x', '##[endgroup]', ...Array.from({ length: 100 }, (x, i) => `line ${i}`), '##[error]Process completed with exit code 1.'].join('\n'), 10);
+  assert.deepStrictEqual([long.lines.length, long.lines[0], long.more], [10, 'line 90', 90]);
+  assert.deepStrictEqual(excerpt('a\nb\n\n'), { command: null, lines: ['a', 'b'], error: null, exit: null, more: 2 }, 'no error marker: the end of the log');
+});
+
 const { boot } = require('./helpers/core');
 test('backend', async (h) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-gh-'));
   const log = path.join(tmp, 'calls.jsonl'), mode = path.join(tmp, 'mode');
-  Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_LOG: log, FAKE_GH_OUT: mode });
+  Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_LOG: log, FAKE_GH_OUT: mode, FAKE_GH_STATE: path.join(tmp, 'state.json') });
   const t = await boot({ spaces: [{ name: '🚀 Rocket', tabs: 1 }] });
   h.after(async () => { await t.stop(); fs.rmSync(tmp, { recursive: true, force: true }); });
   const space = t.spaces[0].id;
@@ -125,7 +167,7 @@ test('backend', async (h) => {
   await h.test('off: no route; on: the status says who gh is logged in as', async () => {
     assert.strictEqual((await fetch(t.url + G + '/status')).status, 404);
     const p = await t.api('/api/plugin/enable', { id: 'github' });
-    assert.deepStrictEqual([p.status, p.health], ['enabled', { ok: true, text: 'gh is logged in to github.com as octo-tester', hint: null }]);
+    assert.deepStrictEqual([p.status, p.health], ['enabled', { ok: true, text: 'Connected as octo-tester', hint: null, detail: 'From the gh CLI on this machine · github.com' }]);
     assert.deepStrictEqual(await t.get(G + '/status'), { installed: true, loggedIn: true, user: 'octo-tester', host: 'github.com', hint: null });
   });
 
@@ -259,6 +301,46 @@ test('backend', async (h) => {
     assert.deepStrictEqual(calls().pop().input, { event: 'APPROVE', comments: [] });
   });
 
+  await h.test('a failing check, opened: the step that broke and the end of its log, asked once', async () => {
+    reset();
+    const C = 'repo=kestrel-labs/courier&n=482';
+    const d = await t.get(`${G}/pr/check?${C}&id=9001`);
+    assert.deepStrictEqual([d.name, d.conclusion, d.runner, d.workflow, d.sha.slice(0, 7)], ['unit (sqlite store)', 'failure', 'ubuntu-24.04', 'CI', '7be44d0']);
+    assert.deepStrictEqual(d.failed, { n: 4, of: 6, name: 'Run pnpm test --store sqlite' });
+    assert.deepStrictEqual([d.log.command, d.log.exit], ['pnpm test --store sqlite', 1]);
+    assert.ok(d.log.lines.some((l) => l.includes('src/queue/dead-letter.ts:15:22')));
+    await t.get(`${G}/pr/check?${C}&id=9001`);
+    assert.deepStrictEqual(calls().map(routeOf), ['repos/kestrel-labs/courier/check-runs/9001', 'repos/kestrel-labs/courier/actions/jobs/9001', 'repos/kestrel-labs/courier/actions/jobs/9001/logs'], 'a finished check is read once');
+    await assert.rejects(() => t.get(`${G}/pr/check?${C}&id=abc`), { status: 400, message: /need id/ });
+    await assert.rejects(() => t.get(`${G}/pr/check?${C}&id=77`), { status: 404 });
+  });
+
+  await h.test('a thread is resolved and opened again; answers that wait go out after the review', async () => {
+    const C = { repo: 'kestrel-labs/courier', n: 482 }, q = 'repo=kestrel-labs/courier&n=482';
+    await assert.rejects(() => t.api(`${G}/pr/thread`, { ...C, thread: 'T_exhausted' }), { status: 400, message: /need resolved/ });
+    await assert.rejects(() => t.api(`${G}/pr/thread`, { ...C, thread: 'a b', resolved: true }), { status: 400, message: /need thread/ });
+    assert.deepStrictEqual(await t.api(`${G}/pr/thread`, { ...C, thread: 'T_exhausted', resolved: true }), { ok: true, resolved: true });
+    let p = await t.get(`${G}/pr?${q}`);
+    assert.deepStrictEqual([p.threads[0].resolved, p.threads[0].resolvedBy], [true, 'octo-tester'], 'the pull request is read again, not from the cache');
+    assert.deepStrictEqual(await t.api(`${G}/pr/thread`, { ...C, thread: 'T_exhausted', resolved: false }), { ok: true, resolved: false });
+
+    // Two comments wait: one on a line, one an answer in the thread.
+    const to = p.threads[0].comments[0].dbId;
+    await assert.rejects(() => t.api(`${G}/pr/local`, { ...C, drafts: [{ to: 'x', body: 'no' }] }), { status: 400, message: /to: the id/ });
+    const l = await t.api(`${G}/pr/local`, { ...C, drafts: [{ path: 'src/queue/backoff.ts', line: 12, body: 'Cap it?', at: 1 }, { to, thread: 'T_exhausted', body: 'Agree with naming it.', at: 2 }] });
+    assert.deepStrictEqual(l.drafts[1], { to, thread: 'T_exhausted', body: 'Agree with naming it.', at: 2 });
+    reset();
+    const r = await t.api(`${G}/pr/review`, { ...C, event: 'COMMENT', confirm: true, comments: [{ path: 'src/queue/backoff.ts', line: 12, body: 'Cap it?' }], replies: [{ to, body: 'Agree with naming it.' }, { to: 424242, body: 'Lost.' }] });
+    assert.deepStrictEqual(calls().map(routeOf), ['repos/kestrel-labs/courier/pulls/482/reviews', `repos/kestrel-labs/courier/pulls/482/comments/${to}/replies`, 'repos/kestrel-labs/courier/pulls/482/comments/424242/replies']);
+    assert.deepStrictEqual([r.ok, r.unsent.length, r.unsent[0].to], [true, 1, 424242], 'an answer that did not go is said');
+    assert.deepStrictEqual((await t.get(`${G}/pr/local?${q}`)).drafts, [], 'what went no longer waits');
+    await assert.rejects(() => t.api(`${G}/pr/review`, { ...C, event: 'COMMENT', confirm: true, body: 'x', replies: [{ to: 0, body: 'y' }] }), { status: 400, message: /a reply needs to/ });
+    p = await t.get(`${G}/pr?${q}`);
+    assert.strictEqual(p.threads[0].comments.at(-1).author.login, 'octo-tester', 'the answer is in the thread');
+    assert.deepStrictEqual([p.threads.at(-1).path, p.threads.at(-1).line], ['src/queue/backoff.ts', 12]);
+    assert.ok(p.review.reviewers.some((x) => x.login === 'octo-tester' && x.state === 'commented') && !p.review.requested.includes('octo-tester'));
+  });
+
   await h.test('resolve and the CLI: a URL, owner/repo#n, and a number from the git remote of where it ran', async () => {
     assert.deepStrictEqual(await t.get(`${G}/resolve?ref=${encodeURIComponent('https://github.com/acme/rocket/issues/7')}`), { kind: 'issue', repo: 'acme/rocket', n: 7, url: 'https://github.com/acme/rocket/issues/7' });
     await assert.rejects(() => t.get(`${G}/resolve?ref=${encodeURIComponent('https://git.corp.example/a/b/pull/1')}`), { status: 400, message: /git\.corp\.example is not the host this plugin talks to \(github\.com\)/ });
@@ -303,12 +385,15 @@ test('backend', async (h) => {
       assert.strictEqual(r.code, 1, args.join(' '));
       assert.match(r.stderr, said);
     }
-    assert.match((await run(['plugins'])).stdout, /^github {2}enabled {2}GitHub 0\.1\.0 .*\n {2}aimeros gh pr <url \| owner\/repo#n \| n> {3}Open a pull request beside the conversation/m);
+    assert.match((await run(['plugins'])).stdout, /^github {2}enabled {2}GitHub 1\.0\.0 .*\n {2}aimeros gh pr <url \| owner\/repo#n \| n> {3}Open a pull request beside the conversation/m);
     assert.match((await run(['plugins', 'skill', 'github'])).stdout, /^# GitHub plugin/);
   });
 
   await h.test('the view files are served, and the secret in a remote never is', async () => {
-    assert.strictEqual((await fetch(`${t.url}/plugins/github/wip.html`)).status, 200);
+    for (const f of ['app.html', 'app.js', 'draw.js', 'lib.js', 'app.css']) assert.strictEqual((await fetch(`${t.url}/plugins/github/${f}`)).status, 200, f);
+    // The page is all its own files and the bridge: nothing from another origin, so the sandbox holds.
+    const page = await (await fetch(`${t.url}/plugins/github/app.html`)).text();
+    assert.deepStrictEqual([...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).sort(), ['/assets/aimeros-plugin.js', 'app.css', 'app.js', 'draw.js', 'lib.js']);
     for (const p of ['/api/state', '/api/plugins?health=1', `/api/pane/list?space=${space}`]) assert.ok(!(await (await fetch(t.url + p)).text()).includes('made-up-secret'), p);
     assert.ok(!t.log().includes('made-up-secret'));
   });
@@ -320,7 +405,7 @@ test('backend', async (h) => {
     assert.match(s.error, /gh is not logged in to github\.com: run "gh auth login" on the machine that runs AimerOS/);
     await assert.rejects(() => t.get(`${G}/pr?${PR}&fresh=1`), { status: 401, message: /run "gh auth login"/ });
     const list = (await t.get('/api/plugins?health=1')).plugins.find((p) => p.id === 'github');
-    assert.deepStrictEqual(list.health, { ok: false, text: 'gh is not logged in to github.com', hint: 'gh auth login' });
+    assert.deepStrictEqual(list.health, { ok: false, text: 'gh is not logged in', hint: 'gh auth login', title: 'gh is not logged in on this machine', detail: "The plugin uses the GitHub CLI's login. Nothing is stored in AimerOS. Run this in a terminal on the server, then check again." });
     fs.writeFileSync(mode, '');
     assert.strictEqual((await t.get(`${G}/status?fresh=1`)).loggedIn, true);
 
@@ -340,7 +425,7 @@ test('no gh on the machine: installed false, and a link to it', async (h) => {
   const t = await boot({ spaces: [{ name: 'Empty', tabs: 1 }] });
   h.after(() => t.stop());
   const p = await t.api('/api/plugin/enable', { id: 'github' });
-  assert.deepStrictEqual(p.health, { ok: false, text: 'gh, the GitHub CLI, is not installed', hint: 'https://cli.github.com' });
+  assert.deepStrictEqual({ ok: p.health.ok, text: p.health.text, hint: p.health.hint, title: p.health.title }, { ok: false, text: 'gh is not installed', hint: 'https://cli.github.com', title: 'gh, the GitHub CLI, is not installed on this machine' });
   const s = await t.get('/api/plugins/github/status');
   assert.deepStrictEqual([s.installed, s.loggedIn, s.hint], [false, false, 'https://cli.github.com']);
   await assert.rejects(() => t.get('/api/plugins/github/pr?repo=acme/rocket&n=12'), { status: 503, message: /gh \(the GitHub CLI\) is not installed/ });

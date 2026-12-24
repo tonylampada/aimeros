@@ -1,0 +1,19 @@
+{
+ "id": 9001,
+ "name": "unit (sqlite store)",
+ "status": "completed",
+ "conclusion": "failure",
+ "head_sha": "7be44d0c9a1f4e62b8d3a5c7e9f10b2d4c6e8a01",
+ "html_url": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9001",
+ "started_at": "2031-03-11T09:10:00Z",
+ "completed_at": "2031-03-11T09:12:03Z",
+ "app": {
+  "slug": "github-actions",
+  "name": "GitHub Actions"
+ },
+ "output": {
+  "title": null,
+  "summary": null,
+  "annotations_count": 0
+ }
+}

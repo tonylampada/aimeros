@@ -8,7 +8,8 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 const FIX = path.join(__dirname, '..', 'fixtures', 'github');
-process.env.AIMEROS_GH = path.join(FIX, 'fake-gh.js'); // read by the server the harness starts
+const MODE = path.join(require('os').tmpdir(), `am-gh-mode-${process.pid}`);
+Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_OUT: MODE }); // read by the server the harness starts
 const { open, PHONE } = require('./harness');
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
@@ -215,15 +216,36 @@ test('GitHub: enabled in Settings it says who gh is logged in as; aimeros gh pr 
   await settings();
   await page.click(`${card('github')} [data-plugin-on]`);
   await page.waitForSelector(`${card('github')} [data-plugin-health]`);
-  assert.match(await page.locator(card('github')).innerText(), /gh is logged in to github\.com as octo-tester/);
+  assert.match(await page.locator(card('github')).innerText(), /From the gh CLI on this machine · github\.com[\s\S]*Connected as octo-tester[\s\S]*Check again/);
+  assert.strictEqual(await page.locator(`${card('github')} [data-plugin-set="github"][data-key="confirm"]`).isDisabled(), true, 'Ask before submitting a review: always on');
+  assert.strictEqual(await page.locator(`${card('github')} [data-plugin-set="github"][data-key="links"]`).isChecked(), true, 'Open GitHub links here: on unless turned off');
   assert.match(await page.locator(card('github')).innerText(), /aimeros gh pr <url \| owner\/repo#n \| n>/);
   await page.click('#settings [data-dismiss]');
   const id = await cli('gh', 'pr', 'acme/rocket#12');
   await page.waitForSelector(`${PANE}[data-pane="${id}"] iframe`);
-  // The designed view is not built yet: the stand-in page shows that the backend answers.
-  await until(async () => /Double the thrust and document the nozzle/.test(await frame().locator('body').innerText().catch(() => '')), 'the pull request from the backend');
-  assert.match(await frame().locator('body').innerText(), /checks: 2 passed, 1 failed, 1 running/);
-  await until(async () => /#12 Double the thrust/.test(await page.locator('#ptabs, #panes-bar, body').first().innerText()), 'the view named its pane');
+  await until(async () => /Double the thrust and document the nozzle/.test(await frame().locator('.ph h1').innerText().catch(() => '')), 'the pull request from the backend');
+  await until(() => page.evaluate(() => AM.space().panes.some((p) => p.title === 'PR #12')), 'the view named its pane');
+});
+
+test('GitHub with gh logged out: Settings says what is wrong, the command to run, and checks again', async () => {
+  fs.writeFileSync(MODE, 'logged-out');
+  await settings();
+  await page.click(`${card('github')} [data-plugin-check]`);
+  const warn = page.locator(`${card('github')} .pwarn`);
+  await warn.waitFor();
+  assert.match(await warn.innerText(), /gh is not logged in on this machine[\s\S]*Nothing is stored in AimerOS[\s\S]*\$\s*gh auth login[\s\S]*Copy[\s\S]*Check again[\s\S]*Open a terminal/);
+  fs.writeFileSync(MODE, '');
+  await page.click(`${card('github')} [data-plugin-check]`);
+  await warn.waitFor({ state: 'detached' });
+  assert.match(await page.locator(card('github')).innerText(), /Connected as octo-tester/);
+  // "Open a terminal" gives a place to run the command: a new tab in the space, with Settings out of the way.
+  fs.writeFileSync(MODE, 'logged-out');
+  await page.click(`${card('github')} [data-plugin-check]`);
+  await warn.waitFor();
+  const tabs = await page.evaluate(() => AM.space().convs.length);
+  await warn.locator('[data-plugin-term]').click();
+  await until(() => page.evaluate((n) => AM.space().convs.length === n + 1 && AM.sel.mode === 'term' && !document.querySelector('#settings'), tabs), 'a terminal tab is open and shown');
+  fs.writeFileSync(MODE, '');
 });
 
 test('on a phone: the section fits, a plugin is turned on by touch, the view fills the pane', async () => {

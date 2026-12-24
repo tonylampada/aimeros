@@ -1,24 +1,149 @@
 {
   "id": "github",
   "name": "GitHub",
-  "version": "0.1.0",
-  "description": "Pull requests and issues beside the conversation, through the gh CLI that is logged in on the machine that runs AimerOS.",
+  "version": "1.0.0",
+  "icon": "branch",
+  "description": "Pull requests, issues and reviews in a pane",
   "settings": {
-    "host": { "type": "string", "label": "Host", "description": "github.com, or your GitHub Enterprise host. gh must be logged in to it.", "default": "github.com" }
+    "layout": {
+      "type": "select",
+      "label": "Diff layout on the desktop",
+      "description": "The phone always shows one file, unified and wrapped",
+      "options": [
+        {
+          "value": "unified",
+          "label": "Unified"
+        },
+        {
+          "value": "split",
+          "label": "Split"
+        }
+      ],
+      "default": "unified"
+    },
+    "hideGenerated": {
+      "type": "boolean",
+      "label": "Hide generated and lock files",
+      "description": "They stay in the list, dimmed, and their diff loads on request",
+      "default": true
+    },
+    "generated": {
+      "type": "string",
+      "label": "Also treat as generated",
+      "description": "Patterns, one per comma",
+      "placeholder": "src/gen/**, *.snap",
+      "default": ""
+    },
+    "largeLines": {
+      "type": "select",
+      "label": "Collapse a file larger than",
+      "description": "Changed lines",
+      "options": [
+        {
+          "value": "200",
+          "label": "200 lines"
+        },
+        {
+          "value": "400",
+          "label": "400 lines"
+        },
+        {
+          "value": "1000",
+          "label": "1,000 lines"
+        }
+      ],
+      "default": "400"
+    },
+    "confirm": {
+      "type": "boolean",
+      "label": "Ask before submitting a review",
+      "description": "Always on. A review cannot be unsent.",
+      "default": true,
+      "readonly": true
+    },
+    "links": {
+      "type": "boolean",
+      "label": "Open GitHub links here",
+      "description": "A link to a pull request, an issue or a list of pull requests opens in a pane. Cmd or Ctrl+click goes to GitHub.",
+      "default": true
+    },
+    "host": {
+      "type": "string",
+      "label": "Host",
+      "description": "github.com, or your GitHub Enterprise host. gh must be logged in to it.",
+      "default": "github.com"
+    }
   },
   "contributes": {
     "views": {
-      "pr": { "title": "Pull request", "entry": "wip.html", "icon": "branch" },
-      "issue": { "title": "Issue", "entry": "wip.html", "icon": "chat" },
-      "prs": { "title": "Pull requests", "entry": "wip.html", "icon": "branch", "launcher": true, "description": "Yours, and the ones waiting for your review" }
+      "pr": {
+        "title": "Pull request",
+        "entry": "app.html",
+        "icon": "branch"
+      },
+      "issue": {
+        "title": "Issue",
+        "entry": "app.html",
+        "icon": "target"
+      },
+      "prs": {
+        "title": "Pull requests",
+        "entry": "app.html",
+        "icon": "branch",
+        "launcher": true,
+        "description": "Yours, and the ones waiting for your review"
+      }
     },
+    "links": [
+      {
+        "match": "https://{settings.host}/:owner/:repo/pull/:n(\\d+)/*",
+        "view": "pr",
+        "params": {
+          "repo": ":owner/:repo",
+          "n": ":n"
+        },
+        "when": "links"
+      },
+      {
+        "match": "https://{settings.host}/:owner/:repo/issues/:n(\\d+)",
+        "view": "issue",
+        "params": {
+          "repo": ":owner/:repo",
+          "n": ":n"
+        },
+        "when": "links"
+      },
+      {
+        "match": "https://{settings.host}/:owner/:repo/pulls",
+        "view": "prs",
+        "params": {
+          "repo": ":owner/:repo"
+        },
+        "when": "links"
+      },
+      {
+        "match": "https://{settings.host}/pulls/*",
+        "view": "prs",
+        "params": {},
+        "when": "links"
+      }
+    ],
     "backend": "backend.js",
     "cli": {
       "command": "gh",
       "verbs": {
-        "pr": { "usage": "aimeros gh pr <url | owner/repo#n | n>", "description": "Open a pull request beside the conversation" },
-        "issue": { "usage": "aimeros gh issue <url | owner/repo#n | n>", "description": "Open an issue" },
-        "prs": { "usage": "aimeros gh prs [owner/repo]", "description": "Open the list: yours, review requests, and the repo's open ones" }
+        "pr": {
+          "usage": "aimeros gh pr <url | owner/repo#n | n>",
+          "description": "Open a pull request beside the conversation"
+        },
+        "issue": {
+          "usage": "aimeros gh issue <url | owner/repo#n | n>",
+          "description": "Open an issue"
+        },
+        "prs": {
+          "usage": "aimeros gh prs [owner/repo]",
+          "description": "Open the list: review requests, yours, and the repo's open ones"
+        }
       }
     },
     "skill": "SKILL.md"

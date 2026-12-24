@@ -1,0 +1,874 @@
+{
+ "data": {
+  "viewer": {
+   "login": "octo-tester"
+  },
+  "repository": {
+   "nameWithOwner": "kestrel-labs/courier",
+   "viewerPermission": "WRITE",
+   "pullRequest": {
+    "id": "PR_made_up_482",
+    "number": 482,
+    "url": "https://github.com/kestrel-labs/courier/pull/482",
+    "title": "Retry with jittered backoff, and stop retrying poison jobs",
+    "state": "OPEN",
+    "isDraft": false,
+    "merged": false,
+    "mergedAt": null,
+    "closed": false,
+    "createdAt": "@-2d",
+    "updatedAt": "@-3h",
+    "author": {
+     "__typename": "User",
+     "login": "maya-okafor",
+     "avatarUrl": null
+    },
+    "baseRefName": "main",
+    "headRefName": "retry-jitter",
+    "headRefOid": "7be44d0c9a1f4e62b8d3a5c7e9f10b2d4c6e8a01",
+    "baseRefOid": "b45e11d0a7c3f9e2d4b6a8c0e1f3a5b7c9d0e2f4",
+    "isCrossRepository": false,
+    "headRepositoryOwner": {
+     "login": "kestrel-labs"
+    },
+    "additions": 2021,
+    "deletions": 29,
+    "changedFiles": 12,
+    "mergeable": "MERGEABLE",
+    "reviewDecision": "CHANGES_REQUESTED",
+    "viewerDidAuthor": false,
+    "bodyHTML": "<h2>Why</h2>\n<p>Failed jobs were retried after <code>500ms * 2^n</code> by sleeping inside the worker. That hurt twice:</p>\n<ul><li>After an outage every failed job came back in the same second.</li><li>A job that can never succeed, like a payload that fails validation, burned all five attempts and held a worker slot each time. Fixes <a href=\"https://github.com/kestrel-labs/courier/issues/467\">#467</a>.</li></ul>\n<h2>What changed</h2>\n<ul><li><code>backoffDelay()</code> with full jitter and a cap, in <code>src/queue/backoff.ts</code></li><li>Retries are scheduled with <code>notBefore</code>, so the worker slot is free at once</li><li>Poison and exhausted jobs go to the dead-letter table with a <code>reason</code></li><li>Config: <code>retry.{maxAttempts, baseMs, capMs, jitter}</code> replaces <code>maxAttempts</code> and <code>retryDelayMs</code></li></ul>\n<table><thead><tr><th>30 s outage, 2,000 jobs</th><th>before</th><th>after</th></tr></thead><tbody><tr><td>Retries in the first second back</td><td align=\"right\">1,912</td><td align=\"right\">64</td></tr><tr><td>Worker slots held by sleeping retries</td><td align=\"right\">8 of 8</td><td align=\"right\">0</td></tr></tbody></table>\n<h2>Try it</h2>\n<pre><code>pnpm test queue\npnpm tsx scripts/chaos.ts --fail-rate 0.3 --jobs 2000</code></pre>\n<h2>Checklist</h2>\n<ul class=\"contains-task-list\"><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled checked> Unit tests for backoff and the scheduler</li><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled checked> Docs: <code>docs/retries.md</code></li><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled> Migration for <code>dead_jobs.reason</code> on sqlite</li></ul>",
+    "labels": {
+     "nodes": [
+      {
+       "name": "queue",
+       "color": "5b8def"
+      }
+     ]
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "7be44d0c9a1f4e62b8d3a5c7e9f10b2d4c6e8a01",
+        "statusCheckRollup": {
+         "state": "FAILURE",
+         "contexts": {
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9001,
+            "name": "unit (sqlite store)",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9001",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+123",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9002,
+            "name": "integration (redis)",
+            "title": null,
+            "status": "IN_PROGRESS",
+            "conclusion": null,
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9002",
+            "startedAt": "@-4m",
+            "completedAt": null,
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9003,
+            "name": "lint",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9003",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+38",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9004,
+            "name": "typecheck",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9004",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+72",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9005,
+            "name": "unit (memory store)",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9005",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+104",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9006,
+            "name": "unit (postgres store)",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9006",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+201",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9007,
+            "name": "build",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9007",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+65",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9008,
+            "name": "docs links",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9008",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+22",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CI"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9009,
+            "name": "bundle-size",
+            "title": "+1.3 kB gzip",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9009",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+41",
+            "checkSuite": {
+             "app": {
+              "slug": "bundle-bot",
+              "name": "bundle-bot"
+             },
+             "workflowRun": null
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9010,
+            "name": "patch coverage",
+            "title": "94.2%",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9010",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+9",
+            "checkSuite": {
+             "app": {
+              "slug": "codecov",
+              "name": "codecov"
+             },
+             "workflowRun": null
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9011,
+            "name": "analyze (typescript)",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9011",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+170",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "CodeQL"
+              }
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "databaseId": 9012,
+            "name": "dependency review",
+            "title": null,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/kestrel-labs/courier/actions/runs/7700/job/9012",
+            "startedAt": "@-5h",
+            "completedAt": "@-5h+12",
+            "checkSuite": {
+             "app": {
+              "slug": "github-actions",
+              "name": "GitHub Actions"
+             },
+             "workflowRun": {
+              "workflow": {
+               "name": "Security"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "files": {
+     "totalCount": 12,
+     "nodes": [
+      {
+       "path": "src/queue/retry.ts",
+       "additions": 33,
+       "deletions": 9,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/queue/backoff.ts",
+       "additions": 33,
+       "deletions": 0,
+       "changeType": "ADDED"
+      },
+      {
+       "path": "src/queue/worker.ts",
+       "additions": 8,
+       "deletions": 4,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/queue/dead-letter.ts",
+       "additions": 18,
+       "deletions": 3,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/config/schema.ts",
+       "additions": 8,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/metrics/counters.ts",
+       "additions": 3,
+       "deletions": 1,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "test/queue/retry.test.ts",
+       "additions": 31,
+       "deletions": 4,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "test/queue/backoff.test.ts",
+       "additions": 23,
+       "deletions": 0,
+       "changeType": "ADDED"
+      },
+      {
+       "path": "docs/retries.md",
+       "additions": 15,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "test/fixtures/replay-2031-03.json",
+       "additions": 1840,
+       "deletions": 0,
+       "changeType": "ADDED"
+      },
+      {
+       "path": "pnpm-lock.yaml",
+       "additions": 2,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      },
+      {
+       "path": "src/gen/config.schema.json",
+       "additions": 7,
+       "deletions": 2,
+       "changeType": "MODIFIED"
+      }
+     ]
+    },
+    "latestReviews": {
+     "nodes": [
+      {
+       "author": {
+        "__typename": "User",
+        "login": "ines-rocha",
+        "avatarUrl": null
+       },
+       "state": "APPROVED",
+       "submittedAt": "@-4h"
+      },
+      {
+       "author": {
+        "__typename": "User",
+        "login": "tomas-lind",
+        "avatarUrl": null
+       },
+       "state": "CHANGES_REQUESTED",
+       "submittedAt": "@-26h"
+      }
+     ]
+    },
+    "reviewRequests": {
+     "nodes": [
+      {
+       "requestedReviewer": {
+        "__typename": "User",
+        "login": "octo-tester"
+       }
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "id": "T_exhausted",
+       "isResolved": false,
+       "isOutdated": false,
+       "startLine": null,
+       "originalStartLine": null,
+       "diffSide": "RIGHT",
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": true,
+       "viewerCanReply": true,
+       "resolvedBy": null,
+       "path": "src/queue/retry.ts",
+       "line": 32,
+       "originalLine": 32,
+       "comments": {
+        "nodes": [
+         {
+          "id": "C_9101",
+          "databaseId": 9101,
+          "author": {
+           "__typename": "User",
+           "login": "tomas-lind",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>Off by one? With <code>maxAttempts: 3</code> this reads like we give up after the second failure.</p>",
+          "body": "Off by one? With `maxAttempts: 3` this reads like we give up after the second failure.",
+          "createdAt": "@-26h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9101",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_tomas"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "7be44d0"
+          }
+         },
+         {
+          "id": "C_9102",
+          "databaseId": 9102,
+          "author": {
+           "__typename": "User",
+           "login": "maya-okafor",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p><code>attempts</code> counts tries that already finished, so <code>+ 1</code> is the try that just failed. Three tries, then dead. I added a test for it in <code>7be44d0</code>.</p>",
+          "body": "`attempts` counts tries that already finished, so `+ 1` is the try that just failed. Three tries, then dead. I added a test for it in `7be44d0`.",
+          "createdAt": "@-5h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9102",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_maya_1"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "7be44d0"
+          }
+         },
+         {
+          "id": "C_9103",
+          "databaseId": 9103,
+          "author": {
+           "__typename": "User",
+           "login": "tomas-lind",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>Right, I misread it. Can we name it so the next reader does not trip?</p><div class=\"js-suggested-changes-blob diff-view\"><div class=\"f6 p-2\">Suggested change</div><div class=\"blob-wrapper\"><table class=\"d-table\"><tbody><tr><td class=\"blob-num blob-num-deletion\" data-line-number=\"32\"></td><td class=\"blob-code-inner blob-code-deletion\">    if (job.attempts + 1 &gt;= maxAttempts) {</td></tr><tr><td class=\"blob-num blob-num-addition\" data-line-number=\"32\"></td><td class=\"blob-code-inner blob-code-addition\">    const tries = job.attempts + 1;</td></tr><tr><td class=\"blob-num blob-num-addition\" data-line-number=\"33\"></td><td class=\"blob-code-inner blob-code-addition\">    if (tries &gt;= maxAttempts) {</td></tr></tbody></table></div></div>",
+          "body": "Right, I misread it. Can we name it so the next reader does not trip?\n\n```suggestion\n    const tries = job.attempts + 1;\n    if (tries >= maxAttempts) {\n```",
+          "createdAt": "@-4h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9103",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_tomas_2"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "7be44d0"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "T_notbefore",
+       "isResolved": true,
+       "isOutdated": false,
+       "startLine": 41,
+       "originalStartLine": 41,
+       "diffSide": "RIGHT",
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": true,
+       "viewerCanReply": true,
+       "resolvedBy": {
+        "login": "ines-rocha"
+       },
+       "path": "src/queue/retry.ts",
+       "line": 43,
+       "originalLine": 43,
+       "comments": {
+        "nodes": [
+         {
+          "id": "C_9104",
+          "databaseId": 9104,
+          "author": {
+           "__typename": "User",
+           "login": "ines-rocha",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>Does <code>notBefore</code> survive a restart on the memory store, or do scheduled retries vanish with the process?</p>",
+          "body": "Does `notBefore` survive a restart on the memory store, or do scheduled retries vanish with the process?",
+          "createdAt": "@-27h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9104",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_ines_1"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "7be44d0"
+          }
+         },
+         {
+          "id": "C_9105",
+          "databaseId": 9105,
+          "author": {
+           "__typename": "User",
+           "login": "maya-okafor",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>They vanish, same as every other job on the memory store. The durable stores persist it. I wrote that down in <code>docs/retries.md</code>.</p>",
+          "body": "They vanish, same as every other job on the memory store. The durable stores persist it. I wrote that down in `docs/retries.md`.",
+          "createdAt": "@-25h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9105",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_maya_2"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "7be44d0"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "id": "T_log",
+       "isResolved": false,
+       "isOutdated": true,
+       "startLine": null,
+       "originalStartLine": null,
+       "diffSide": "RIGHT",
+       "viewerCanResolve": true,
+       "viewerCanUnresolve": true,
+       "viewerCanReply": true,
+       "resolvedBy": null,
+       "path": "src/queue/worker.ts",
+       "line": null,
+       "originalLine": 41,
+       "comments": {
+        "nodes": [
+         {
+          "id": "C_9106",
+          "databaseId": 9106,
+          "author": {
+           "__typename": "User",
+           "login": "ines-rocha",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>Should we log here? A failed job is invisible right now unless you watch the counters.</p>",
+          "body": "Should we log here? A failed job is invisible right now unless you watch the counters.",
+          "createdAt": "@-27h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9106",
+          "diffHunk": "@@ -38,6 +38,7 @@ class Worker\n     } catch (err) {\n+      await this.retry.handleFailure(job, err);",
+          "pullRequestReview": {
+           "id": "R_ines_1"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "d02f6e3"
+          }
+         },
+         {
+          "id": "C_9107",
+          "databaseId": 9107,
+          "author": {
+           "__typename": "User",
+           "login": "maya-okafor",
+           "avatarUrl": null
+          },
+          "bodyHTML": "<p>Done in <code>a3f9c1e</code>: it logs the id, the kind and the retry result.</p>",
+          "body": "Done in `a3f9c1e`: it logs the id, the kind and the retry result.",
+          "createdAt": "@-5h",
+          "url": "https://github.com/kestrel-labs/courier/pull/482#discussion_r9107",
+          "diffHunk": "@@",
+          "pullRequestReview": {
+           "id": "R_maya_3"
+          },
+          "originalCommit": {
+           "abbreviatedOid": "d02f6e3"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": [
+      {
+       "__typename": "PullRequestCommit",
+       "commit": {
+        "oid": "9c1d2aa000000000000000000000000000000000",
+        "abbreviatedOid": "9c1d2aa",
+        "messageHeadline": "Add BackoffPolicy and the jittered delay",
+        "committedDate": "@-2d",
+        "author": {
+         "name": "Maya Okafor",
+         "user": {
+          "__typename": "User",
+          "login": "maya-okafor",
+          "avatarUrl": null
+         }
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "commit": {
+        "oid": "41be07f000000000000000000000000000000000",
+        "abbreviatedOid": "41be07f",
+        "messageHeadline": "Dead-letter poison and exhausted jobs",
+        "committedDate": "@-2d",
+        "author": {
+         "name": "Maya Okafor",
+         "user": {
+          "__typename": "User",
+          "login": "maya-okafor",
+          "avatarUrl": null
+         }
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "commit": {
+        "oid": "d02f6e3000000000000000000000000000000000",
+        "abbreviatedOid": "d02f6e3",
+        "messageHeadline": "Schedule retries with notBefore instead of sleeping",
+        "committedDate": "@-2d",
+        "author": {
+         "name": "Maya Okafor",
+         "user": {
+          "__typename": "User",
+          "login": "maya-okafor",
+          "avatarUrl": null
+         }
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_ines_1",
+       "databaseId": 9108,
+       "author": {
+        "__typename": "User",
+        "login": "ines-rocha",
+        "avatarUrl": null
+       },
+       "state": "COMMENTED",
+       "bodyHTML": "<p>Two questions inline, nothing blocking. The <code>notBefore</code> change is the real fix here.</p>",
+       "submittedAt": "@-27h",
+       "createdAt": "@-27h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9108",
+       "comments": {
+        "totalCount": 2
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_tomas",
+       "databaseId": 9109,
+       "author": {
+        "__typename": "User",
+        "login": "tomas-lind",
+        "avatarUrl": null
+       },
+       "state": "CHANGES_REQUESTED",
+       "bodyHTML": "<p>Mostly there. The attempt count reads off by one to me, and I would like the sqlite migration in this PR, not in a follow-up: the sqlite check is red without it.</p>",
+       "submittedAt": "@-26h",
+       "createdAt": "@-26h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9109",
+       "comments": {
+        "totalCount": 1
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_maya_2",
+       "databaseId": 9110,
+       "author": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "state": "COMMENTED",
+       "bodyHTML": "",
+       "submittedAt": "@-25h",
+       "createdAt": "@-25h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9110",
+       "comments": {
+        "totalCount": 1
+       }
+      },
+      {
+       "__typename": "IssueComment",
+       "id": "IC_bot",
+       "databaseId": 7300,
+       "author": {
+        "__typename": "Bot",
+        "login": "bundle-bot",
+        "avatarUrl": null
+       },
+       "bodyHTML": "<p>+1.3 kB gzip (0.4%)</p><table><thead><tr><th>entry</th><th>before</th><th>after</th></tr></thead><tbody><tr><td><code>courier.mjs</code></td><td align=\"right\">31.8 kB</td><td align=\"right\">33.1 kB</td></tr><tr><td><code>courier/worker.mjs</code></td><td align=\"right\">12.4 kB</td><td align=\"right\">12.4 kB</td></tr></tbody></table>",
+       "createdAt": "@-24h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#issuecomment-7300"
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "commit": {
+        "oid": "a3f9c1e000000000000000000000000000000000",
+        "abbreviatedOid": "a3f9c1e",
+        "messageHeadline": "Log failed jobs with the retry result",
+        "committedDate": "@-5h",
+        "author": {
+         "name": "Maya Okafor",
+         "user": {
+          "__typename": "User",
+          "login": "maya-okafor",
+          "avatarUrl": null
+         }
+        },
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestCommit",
+       "commit": {
+        "oid": "7be44d0000000000000000000000000000000000",
+        "abbreviatedOid": "7be44d0",
+        "messageHeadline": "Test: give up after exactly maxAttempts tries",
+        "committedDate": "@-5h",
+        "author": {
+         "name": "Maya Okafor",
+         "user": {
+          "__typename": "User",
+          "login": "maya-okafor",
+          "avatarUrl": null
+         }
+        },
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        }
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_maya_1",
+       "databaseId": 9111,
+       "author": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "state": "COMMENTED",
+       "bodyHTML": "",
+       "submittedAt": "@-5h",
+       "createdAt": "@-5h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9111",
+       "comments": {
+        "totalCount": 2
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_tomas_2",
+       "databaseId": 9112,
+       "author": {
+        "__typename": "User",
+        "login": "tomas-lind",
+        "avatarUrl": null
+       },
+       "state": "COMMENTED",
+       "bodyHTML": "",
+       "submittedAt": "@-4h",
+       "createdAt": "@-4h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9112",
+       "comments": {
+        "totalCount": 1
+       }
+      },
+      {
+       "__typename": "PullRequestReview",
+       "id": "R_ines_2",
+       "databaseId": 9113,
+       "author": {
+        "__typename": "User",
+        "login": "ines-rocha",
+        "avatarUrl": null
+       },
+       "state": "APPROVED",
+       "bodyHTML": "<p>Read the scheduler and the worker paths twice. Good to go once the migration is in.</p>",
+       "submittedAt": "@-4h",
+       "createdAt": "@-4h",
+       "url": "https://github.com/kestrel-labs/courier/pull/482#pullrequestreview-9113",
+       "comments": {
+        "totalCount": 0
+       }
+      },
+      {
+       "__typename": "ReviewRequestedEvent",
+       "actor": {
+        "__typename": "User",
+        "login": "maya-okafor",
+        "avatarUrl": null
+       },
+       "createdAt": "@-3h",
+       "requestedReviewer": {
+        "__typename": "User",
+        "login": "octo-tester"
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

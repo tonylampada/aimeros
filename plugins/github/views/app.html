@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GitHub</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<!-- The GitHub plugin's one page: a pull request, an issue or the list, by the view the pane names.
+     lib.js works things out (no DOM), draw.js turns the state into HTML, app.js holds the state, asks the
+     plugin's backend through the bridge and acts on clicks and keys. -->
+<body class="dev desk">
+<div class="app" id="app"><div class="body"><div class="scr"><div class="empty wait"><span class="spinner"></span>Loading…</div></div></div></div>
+<script src="/assets/aimeros-plugin.js"></script>
+<script src="lib.js"></script>
+<script src="draw.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

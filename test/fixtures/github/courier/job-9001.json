@@ -1,0 +1,48 @@
+{
+ "id": 9001,
+ "name": "unit (sqlite store)",
+ "workflow_name": "CI",
+ "runner_name": "ubuntu-24.04",
+ "labels": [
+  "ubuntu-24.04"
+ ],
+ "conclusion": "failure",
+ "steps": [
+  {
+   "number": 1,
+   "name": "Set up job",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "number": 2,
+   "name": "Run actions/checkout@v4",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "number": 3,
+   "name": "Run pnpm install --frozen-lockfile",
+   "status": "completed",
+   "conclusion": "success"
+  },
+  {
+   "number": 4,
+   "name": "Run pnpm test --store sqlite",
+   "status": "completed",
+   "conclusion": "failure"
+  },
+  {
+   "number": 5,
+   "name": "Upload the test report",
+   "status": "completed",
+   "conclusion": "skipped"
+  },
+  {
+   "number": 6,
+   "name": "Complete job",
+   "status": "completed",
+   "conclusion": "success"
+  }
+ ]
+}

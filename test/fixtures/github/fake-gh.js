@@ -2,6 +2,10 @@
 // A stand-in for the gh CLI (plugins/github, AIMEROS_GH): it answers `gh api …` from the made-up files beside
 // it and never touches the network. FAKE_GH_LOG: a file each call is appended to, one JSON line, with what was
 // on stdin. FAKE_GH_OUT: a file that says "logged-out" to answer as a gh nobody logged in to.
+// Two made-up stories: acme/rocket (small, never changes) and kestrel-labs/courier (courier/: the pull request
+// the views are drawn against). What is posted to courier is kept in FAKE_GH_STATE, a JSON file, and shows in
+// the next answer, so a test sees its reply, its resolved thread and its review. FAKE_GH_STORY=courier makes
+// the lists courier's.
 const fs = require('fs');
 const path = require('path');
 
@@ -24,9 +28,55 @@ const accept = (args.find((a) => a.startsWith('Accept: ')) || '').slice(8);
 const method = flag('-X') || 'GET';
 const route = args.filter((a, i) => i > 0 && !a.startsWith('-') && !['-X', '-H', '-f', '-F', '--jq', '--input', '--hostname'].includes(args[i - 1])).pop();
 
+// ---- the courier story ----
+const CR = 'repos/kestrel-labs/courier';
+const ME = { __typename: 'User', login: 'octo-tester', avatarUrl: null };
+const STATE = process.env.FAKE_GH_STATE || '';
+const state = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return {}; } };
+const keep = (fn) => { if (!STATE) return; const s = state(); fn(s); fs.writeFileSync(STATE, JSON.stringify(s)); };
+// "@-5h", "@-2d", "@-5h+123": a time that far before now (plus seconds), so "5 hours ago" stays true.
+const timed = (text) => text.replace(/"@-(\d+)([mhd])(?:\+(\d+))?"/g, (m, n, u, plus) => JSON.stringify(new Date(Date.now() - n * { m: 60, h: 3600, d: 86400 }[u] * 1000 + (plus || 0) * 1000).toISOString()));
+const story = (f) => JSON.parse(timed(read(`courier/${f}`)));
+const html = (text) => `<p>${String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
+const now = () => new Date().toISOString();
+function courierPr() {
+  const d = story('pr-482.json'), pr = d.data.repository.pullRequest, s = state();
+  const said = (c, review) => ({ id: `C_${c.id}`, databaseId: c.id, author: ME, bodyHTML: html(c.body), body: c.body, createdAt: c.at, url: `${pr.url}#discussion_r${c.id}`, diffHunk: '@@', pullRequestReview: { id: review || `R_${c.id}` }, originalCommit: { abbreviatedOid: '7be44d0' } });
+  const thread = (c, review) => ({ id: `T_${c.id}`, isResolved: false, isOutdated: false, path: c.path, line: c.line, originalLine: c.line, startLine: c.start_line || null, originalStartLine: c.start_line || null, diffSide: c.side || 'RIGHT',
+    viewerCanResolve: true, viewerCanUnresolve: true, viewerCanReply: true, resolvedBy: null, comments: { nodes: [said(c, review)] } });
+  for (const c of s.comments || []) pr.reviewThreads.nodes.push(thread(c));
+  for (const r of s.reviews || []) {
+    pr.timelineItems.nodes.push({ __typename: 'PullRequestReview', id: `R_${r.id}`, databaseId: r.id, author: ME, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[r.event], bodyHTML: r.body ? html(r.body) : '', submittedAt: r.at, createdAt: r.at, url: `${pr.url}#pullrequestreview-${r.id}`, comments: { totalCount: r.comments.length } });
+    r.comments.forEach((c) => pr.reviewThreads.nodes.push(thread(c, `R_${r.id}`)));
+    pr.latestReviews.nodes = pr.latestReviews.nodes.filter((x) => x.author.login !== ME.login).concat({ author: ME, state: { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[r.event], submittedAt: r.at });
+    pr.reviewRequests.nodes = pr.reviewRequests.nodes.filter((x) => x.requestedReviewer.login !== ME.login);
+  }
+  for (const c of s.replies || []) { const t = pr.reviewThreads.nodes.find((x) => x.comments.nodes.some((y) => y.databaseId === c.to)); if (t) t.comments.nodes.push(said(c)); }
+  for (const t of pr.reviewThreads.nodes) if (s.resolved && t.id in s.resolved) { t.isResolved = s.resolved[t.id]; t.resolvedBy = t.isResolved ? { login: ME.login } : null; }
+  for (const c of (s.said || []).filter((x) => x.n === 482)) pr.timelineItems.nodes.push({ __typename: 'IssueComment', id: `IC_${c.id}`, databaseId: c.id, author: ME, bodyHTML: html(c.body), createdAt: c.at, url: `${pr.url}#issuecomment-${c.id}` });
+  return d;
+}
+function courierIssue() {
+  const d = story('issue-467.json'), i = d.data.repository.issueOrPullRequest;
+  for (const c of (state().said || []).filter((x) => x.n === 467)) { const node = { __typename: 'IssueComment', id: `IC_${c.id}`, databaseId: c.id, author: ME, bodyHTML: html(c.body), createdAt: c.at, url: `${i.url}#issuecomment-${c.id}` }; i.comments.nodes.push(node); i.comments.totalCount++; i.timelineItems.nodes.push(node); }
+  return d;
+}
+const made = (id) => process.stdout.write(JSON.stringify({ id, html_url: `https://github.com/kestrel-labs/courier/pull/482#made-up-${id}` }));
+const nextId = (s) => { s.seq = (s.seq || 6000) + 1; return s.seq; };
+
 if (route === 'graphql') {
   const f = fields(), q = f.query || '';
-  if (q.includes('pullRequest(number')) {
+  if (/resolveReviewThread/.test(q)) {
+    const on = !/unresolveReviewThread/.test(q);
+    keep((s) => { (s.resolved = s.resolved || {})[f.id] = on; });
+    process.stdout.write(JSON.stringify({ data: { [on ? 'resolveReviewThread' : 'unresolveReviewThread']: { thread: { id: f.id, isResolved: on } } } }));
+  } else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('pullRequest(number') && f.n === '482') process.stdout.write(JSON.stringify(courierPr()));
+  else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('issueOrPullRequest') && f.n === '467') process.stdout.write(JSON.stringify(courierIssue()));
+  else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('issueOrPullRequest') && f.n === '482') process.stdout.write(JSON.stringify({ data: { viewer: { login: 'octo-tester' }, repository: { nameWithOwner: 'kestrel-labs/courier', issueOrPullRequest: { __typename: 'PullRequest', number: 482 } } } }));
+  else if (q.includes('search(') && process.env.FAKE_GH_STORY === 'courier') {
+    const which = /author:@me/.test(f.q) ? 'mine' : /review-requested:@me/.test(f.q) ? 'asked' : 'here';
+    process.stdout.write(JSON.stringify({ data: { search: story('list.json').data[which] } }));
+  } else if (q.includes('pullRequest(number')) {
     if (f.name === 'nowhere') die(1, "gh: Could not resolve to a Repository with the name 'acme/nowhere'.", JSON.stringify({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'acme/nowhere'." }] }));
     else if (f.owner === 'acme' && f.name === 'rocket' && ['12', '99'].includes(f.n)) process.stdout.write(read('pr-12.json').replace(/"number": 12/, `"number": ${f.n}`));
     else die(1, `gh: Could not resolve to a PullRequest with the number of ${f.n}.`, JSON.stringify({ data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${f.n}.` }] }));
@@ -40,6 +90,27 @@ if (route === 'graphql') {
     process.stdout.write(JSON.stringify({ data: { search: JSON.parse(read('list.json')).data[which] } }));
   } else die(1, 'fake gh: a query it has no answer for');
 } else if (route === 'user') process.stdout.write('octo-tester\n');
+else if (route === `${CR}/pulls/482` && /diff/.test(accept)) {
+  // The one large file is written here: 1,840 lines of made-up jobs would be dead weight in the repository.
+  process.stdout.write(read('courier/pr-482.diff').replace(/^\+%%MORE (\d+)%%$/m, (m, k) => Array.from({ length: +k }, (x, i) => `+    { "id": "job_01HV3M${String(i).padStart(4, '0')}", "kind": "${['email.send', 'thumb.render', 'ledger.post'][i % 3]}", "attempts": ${i % 5}, "payload": { "ref": ${1000 + i} } },`).join('\n')));
+} else if (route.startsWith(`${CR}/contents/`)) {
+  const file = path.normalize(decodeURIComponent(route.slice(`${CR}/contents/`.length).split('?')[0]));
+  if (file.startsWith('..') || !fs.existsSync(here(`courier/files/${file}`))) die(1, 'gh: Not Found (HTTP 404)', JSON.stringify({ message: 'Not Found' }));
+  process.stdout.write(read(`courier/files/${file}`));
+} else if (route === `${CR}/check-runs/9001`) process.stdout.write(read('courier/check-9001.json'));
+else if (route === `${CR}/actions/jobs/9001`) process.stdout.write(read('courier/job-9001.json'));
+else if (route === `${CR}/actions/jobs/9001/logs`) process.stdout.write(read('courier/job-9001.log'));
+else if (method === 'POST' && route.startsWith(`${CR}/`)) {
+  const b = JSON.parse(input || '{}'), rest = route.slice(CR.length + 1);
+  let id = 6000, m;
+  if (rest === 'pulls/482/comments') keep((s) => { id = nextId(s); (s.comments = s.comments || []).push({ ...b, id, at: now() }); });
+  else if ((m = /^pulls\/482\/comments\/(\d+)\/replies$/.exec(rest)) && Number(m[1]) === 424242) die(1, 'gh: Not Found (HTTP 404)', JSON.stringify({ message: 'Not Found' })); // a comment that is gone
+  else if ((m = /^pulls\/482\/comments\/(\d+)\/replies$/.exec(rest))) keep((s) => { id = nextId(s); (s.replies = s.replies || []).push({ to: Number(m[1]), body: b.body, id, at: now() }); });
+  else if (rest === 'pulls/482/reviews') keep((s) => { id = nextId(s); (s.reviews = s.reviews || []).push({ event: b.event, body: b.body || '', comments: (b.comments || []).map((c) => ({ ...c, id: nextId(s), at: now() })), id, at: now() }); });
+  else if ((m = /^issues\/(467|482)\/comments$/.exec(rest))) keep((s) => { id = nextId(s); (s.said = s.said || []).push({ n: Number(m[1]), body: b.body, id, at: now() }); });
+  else die(1, 'gh: Not Found (HTTP 404)', JSON.stringify({ message: 'Not Found' }));
+  made(id);
+}
 else if (/^repos\/acme\/rocket\/pulls\/12$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-12.diff'));
 else if (/^repos\/acme\/rocket\/pulls\/99$/.test(route) && /diff/.test(accept)) die(1, 'gh: Sorry, the diff exceeded the maximum number of lines (20000) (HTTP 406)', JSON.stringify({ message: 'Sorry, the diff exceeded the maximum number of lines (20000)' }));
 else if (/^repos\/acme\/rocket\/pulls\/99\/files/.test(route)) {

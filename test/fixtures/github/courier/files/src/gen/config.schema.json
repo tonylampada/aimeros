@@ -1,0 +1,41 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    "visibilityTimeoutMs": { "type": "integer", "exclusiveMinimum": 0, "default": 30000 },
+    "retry": {
+      "type": "object",
+      "properties": {
+        "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },
+        "jitter": { "enum": ["none", "equal", "full"], "default": "full" }
+      }
+    }
+  }
+
+// the rest of the file is not part of this story

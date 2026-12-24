@@ -1,0 +1,25 @@
+2031-03-11T09:10:00.0000000Z ##[group]Run pnpm test --store sqlite
+2031-03-11T09:10:01.0000000Z pnpm test --store sqlite
+2031-03-11T09:10:02.0000000Z shell: /usr/bin/bash -e {0}
+2031-03-11T09:10:03.0000000Z env:
+2031-03-11T09:10:04.0000000Z   CI: true
+2031-03-11T09:10:05.0000000Z ##[endgroup]
+2031-03-11T09:10:06.0000000Z 
+2031-03-11T09:10:07.0000000Z > courier@4.2.0 test
+2031-03-11T09:10:08.0000000Z > vitest run --store sqlite
+2031-03-11T09:10:09.0000000Z 
+2031-03-11T09:10:10.0000000Z  RUN  v3.2.4 /home/runner/work/courier/courier
+2031-03-11T09:10:11.0000000Z 
+2031-03-11T09:10:12.0000000Z  ✓ test/queue/backoff.test.ts (9 tests) 14ms
+2031-03-11T09:10:13.0000000Z  FAIL  test/queue/retry.test.ts > RetryScheduler > gives up after exactly maxAttempts tries
+2031-03-11T09:10:14.0000000Z SqliteError: table dead_jobs has no column named reason
+2031-03-11T09:10:15.0000000Z  ❯ SqliteStore.insert src/store/sqlite.ts:88:23
+2031-03-11T09:10:16.0000000Z  ❯ DeadLetter.put src/queue/dead-letter.ts:15:22
+2031-03-11T09:10:17.0000000Z  ❯ RetryScheduler.handleFailure src/queue/retry.ts:34:7
+2031-03-11T09:10:18.0000000Z 
+2031-03-11T09:10:19.0000000Z  Test Files  1 failed | 41 passed (42)
+2031-03-11T09:10:20.0000000Z       Tests  2 failed | 388 passed (390)
+2031-03-11T09:10:21.0000000Z ##[error]Process completed with exit code 1.
+2031-03-11T09:10:22.0000000Z ##[group]Run actions/upload-artifact@v4
+2031-03-11T09:10:23.0000000Z ##[endgroup]
+2031-03-11T09:10:24.0000000Z Post job cleanup.

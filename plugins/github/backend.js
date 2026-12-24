@@ -7,6 +7,7 @@ const { parseRef, parseRemote, isRepo } = require('./lib/ref');
 const shape = require('./lib/shape');
 const Q = require('./lib/queries');
 const makeGh = require('./lib/gh');
+const { excerpt } = require('./lib/log');
 
 const TTL = 20000;            // how long a pull request, an issue or a list is kept
 const BODY_MAX = 65536;       // GitHub's own limit on a comment
@@ -37,7 +38,7 @@ function make(ctx) {
       drop(prefix) { for (const k of [...m.keys()]) if (k.startsWith(prefix)) m.delete(k); },
     };
   }
-  const meta = cache(60, TTL), diffs = cache(12, 0), blobs = cache(80, 0);
+  const meta = cache(60, TTL), diffs = cache(12, 0), blobs = cache(80, 0), runs = cache(60, 0);
 
   // ---- what a request names ----
   function target(q) {
@@ -143,6 +144,14 @@ function make(ctx) {
     fs.writeFileSync(tmp, JSON.stringify(all));
     fs.renameSync(tmp, localFile());
   }
+  // A comment that waits for the review: on a line, or (`to`) an answer in a thread that is already there.
+  const draft = (d) => {
+    const rest = { body: String(d.body || '').slice(0, BODY_MAX), at: Number(d.at) || Date.now() };
+    if (d.to == null) return { ...place(d), startLine: d.startLine == null ? undefined : Number(d.startLine), ...rest };
+    const to = Number(d.to);
+    if (!Number.isSafeInteger(to) || to <= 0) throw fail(400, 'to: the id of the comment a draft answers');
+    return { to, thread: String(d.thread || '').slice(0, 200), ...rest };
+  };
   const localOf = (t) => { const v = readLocal()[t.key] || {}; return { viewed: v.viewed && typeof v.viewed === 'object' ? v.viewed : {}, drafts: Array.isArray(v.drafts) ? v.drafts : [] }; };
 
   const post = (t, route, body) => gh.json(`repos/${t.repo}/${route}`, { method: 'POST', body }).then((r) => { meta.drop(`pr ${t.key}`); meta.drop(`issue ${t.key}`); return r; });
@@ -176,6 +185,38 @@ function make(ctx) {
           return { path: file, ref, text };
         });
       });
+      // One check, opened: where it ran, and for a failed job of GitHub Actions the step that broke with the
+      // end of its log. A finished check does not change, so it is asked once.
+      router.get('/pr/check', async ({ query }) => {
+        const t = target({ ...query, n: query.n || 1 }), id = Number(query.id);
+        if (!Number.isSafeInteger(id) || id <= 0) throw fail(400, 'need id: a check run');
+        const load = async () => {
+          const c = await gh.json(`repos/${t.repo}/check-runs/${id}`);
+          const out = { id, name: c.name, status: c.status, conclusion: c.conclusion, url: c.html_url || c.details_url || null, sha: c.head_sha || null, startedAt: c.started_at || null, completedAt: c.completed_at || null,
+            app: (c.app && c.app.name) || null, title: (c.output && c.output.title) || null, summary: (c.output && c.output.summary) || null, steps: [], failed: null, runner: null, log: null, annotations: [] };
+          const bad = ['failure', 'timed_out', 'startup_failure', 'action_required'].includes(c.conclusion);
+          if (c.output && c.output.annotations_count) {
+            try { out.annotations = (await gh.json(`repos/${t.repo}/check-runs/${id}/annotations?per_page=30`)).filter((a) => a.annotation_level !== 'notice').slice(0, 12).map((a) => ({ path: a.path, line: a.start_line, level: a.annotation_level, message: String(a.message || '').slice(0, 2000), title: a.title || null })); } catch {}
+          }
+          if (c.app && c.app.slug === 'github-actions') {
+            // A check run of Actions is a job, under the same number.
+            try {
+              const j = await gh.json(`repos/${t.repo}/actions/jobs/${id}`);
+              out.runner = j.runner_name || (Array.isArray(j.labels) && j.labels[0]) || null;
+              out.workflow = j.workflow_name || null;
+              out.steps = (j.steps || []).map((s) => ({ n: s.number, name: s.name, status: s.status, conclusion: s.conclusion }));
+              const f = out.steps.find((s) => s.conclusion === 'failure' || s.conclusion === 'timed_out');
+              if (f) out.failed = { n: f.n, of: out.steps.length, name: f.name };
+            } catch {}
+            if (bad) { try { out.log = excerpt(await gh.rest(`repos/${t.repo}/actions/jobs/${id}/logs`)); } catch (e) { out.logError = e.message; } }
+          }
+          return { done: c.status === 'completed', out };
+        };
+        const key = `${gh.host()}/${t.repo} check ${id}`;
+        const r = await runs.get(key, !!query.fresh, load);
+        if (!r.done) runs.drop(key); // still running: ask again next time
+        return r.out;
+      });
       router.get('/pr/local', ({ query }) => localOf(target(query)));
       // { viewed?: {path: mark | null}, drafts?: [...] }: marks are merged (null forgets one), drafts replaced.
       router.post('/pr/local', ({ body }) => {
@@ -183,7 +224,7 @@ function make(ctx) {
         if (body.viewed && typeof body.viewed === 'object') {
           for (const [k, v] of Object.entries(body.viewed)) { if (v == null || v === false) delete mine.viewed[k]; else mine.viewed[k] = String(v).slice(0, 80); }
         }
-        if (Array.isArray(body.drafts)) mine.drafts = body.drafts.slice(0, 200).map((d) => ({ ...place(d), startLine: d.startLine == null ? undefined : Number(d.startLine), body: String(d.body || '').slice(0, BODY_MAX), at: Number(d.at) || Date.now() }));
+        if (Array.isArray(body.drafts)) mine.drafts = body.drafts.slice(0, 200).map(draft);
         if (!Object.keys(mine.viewed).length && !mine.drafts.length) delete all[t.key];
         else all[t.key] = { ...mine, at: Date.now() };
         writeLocal(all);
@@ -221,6 +262,16 @@ function make(ctx) {
         if (!Number.isSafeInteger(to) || to <= 0) throw fail(400, 'need to: the id of the comment to answer');
         return said(await post(t, `pulls/${t.n}/comments/${to}/replies`, { body: words(body.body) }));
       });
+      // A thread settled, or opened again.
+      router.post('/pr/thread', async ({ body }) => {
+        const t = target(body), id = typeof body.thread === 'string' && /^[\w=+/-]{4,200}$/.test(body.thread) ? body.thread : null;
+        if (!id) throw fail(400, 'need thread: the id of a review thread');
+        if (typeof body.resolved !== 'boolean') throw fail(400, 'need resolved: true or false');
+        const d = await gh.graphql(body.resolved ? Q.RESOLVE : Q.UNRESOLVE, { id });
+        meta.drop(`pr ${t.key}`);
+        const th = (d.resolveReviewThread || d.unresolveReviewThread || {}).thread;
+        return { ok: true, resolved: th ? !!th.isResolved : body.resolved };
+      });
       // A review with its line comments. It is the one write that cannot be taken back, so the view has to say
       // the user confirmed it: without `confirm: true` nothing is sent.
       router.post('/pr/review', async ({ body }) => {
@@ -235,11 +286,19 @@ function make(ctx) {
         const send = { event, comments };
         if (text) send.body = text;
         if (sha(body.commit)) send.commit_id = body.commit;
+        // Answers in threads that are already there cannot ride in the review itself: they follow it, one by one.
+        const replies = (Array.isArray(body.replies) ? body.replies : []).slice(0, 100).map((c) => {
+          const to = Number(c.to);
+          if (!Number.isSafeInteger(to) || to <= 0) throw fail(400, 'a reply needs to: the id of the comment it answers');
+          return { to, body: words(c.body, 'a reply') };
+        });
         const r = await post(t, `pulls/${t.n}/reviews`, send);
-        // What was sent is no longer waiting here.
+        const unsent = [];
+        for (const c of replies) { try { await post(t, `pulls/${t.n}/comments/${c.to}/replies`, { body: c.body }); } catch (e) { unsent.push({ to: c.to, error: e.message }); } }
+        // What was sent is no longer waiting here; an answer that did not go stays.
         const all = readLocal();
-        if (all[t.key] && all[t.key].drafts) { all[t.key].drafts = []; writeLocal(all); }
-        return said(r);
+        if (all[t.key] && all[t.key].drafts) { all[t.key].drafts = all[t.key].drafts.filter((d) => d.to != null && unsent.some((u) => u.to === d.to)); writeLocal(all); }
+        return { ...said(r), unsent };
       });
       // A comment on the conversation of an issue or of a pull request.
       router.post('/issue/comment', async ({ body }) => { const t = target(body); return said(await post(t, `issues/${t.n}/comments`, { body: words(body.body) })); });
@@ -267,8 +326,9 @@ exports.cli = async (verb, { args, cwd, who }, ctx) => {
 // Settings → Plugins: is gh there, and who is it logged in as.
 exports.status = async () => {
   const s = await live.status(true);
-  if (s.loggedIn) return { ok: true, text: `gh is logged in to ${s.host} as ${s.user}` };
-  if (!s.installed) return { ok: false, text: 'gh, the GitHub CLI, is not installed', hint: 'https://cli.github.com' };
-  if (s.loggedIn === false) return { ok: false, text: `gh is not logged in to ${s.host}`, hint: live.hint() };
+  const stored = "The plugin uses the GitHub CLI's login. Nothing is stored in AimerOS.";
+  if (s.loggedIn) return { ok: true, text: `Connected as ${s.user}`, detail: `From the gh CLI on this machine · ${s.host}` };
+  if (!s.installed) return { ok: false, text: 'gh is not installed', title: 'gh, the GitHub CLI, is not installed on this machine', detail: `${stored} Install it on the server, log in with "gh auth login", then check again.`, hint: 'https://cli.github.com' };
+  if (s.loggedIn === false) return { ok: false, text: 'gh is not logged in', title: `gh is not logged in${s.host === 'github.com' ? '' : ` to ${s.host}`} on this machine`, detail: `${stored} Run this in a terminal on the server, then check again.`, hint: live.hint() };
   return { ok: false, text: s.error || 'gh did not answer' };
 };

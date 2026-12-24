@@ -1,0 +1,338 @@
+diff --git a/src/queue/retry.ts b/src/queue/retry.ts
+index 1111111..2222222 100644
+--- a/src/queue/retry.ts
++++ b/src/queue/retry.ts
+@@ -1,7 +1,12 @@
+ import type { Job, JobResult } from "./types";
+-import { sleep } from "../util/time";
++import { backoffDelay, type BackoffPolicy } from "./backoff";
++import { DeadLetter } from "./dead-letter";
+ import { counters } from "../metrics/counters";
+ 
+-const MAX_ATTEMPTS = 5;
+-const BASE_DELAY_MS = 500;
++export interface RetryOptions {
++  maxAttempts: number;
++  backoff: BackoffPolicy;
++  /** Errors that can never succeed, such as a payload that fails validation. */
++  isPoison?: (err: unknown) => boolean;
++}
+ 
+@@ -18,10 +23,24 @@ class RetryScheduler
+   async handleFailure(job: Job, err: unknown): Promise<JobResult> {
+-    if (job.attempts >= MAX_ATTEMPTS) {
+-      counters.inc("jobs.failed");
+-      return { status: "failed", error: String(err) };
++    const { maxAttempts, backoff, isPoison } = this.opts;
++
++    if (isPoison?.(err)) {
++      counters.inc("jobs.poisoned");
++      await this.deadLetter.put(job, err, "poison");
++      return { status: "dead", error: describe(err) };
+     }
+ 
+-    const delay = BASE_DELAY_MS * 2 ** job.attempts;
+-    await sleep(delay);
+-    return this.queue.enqueue({ ...job, attempts: job.attempts + 1 });
++    if (job.attempts + 1 >= maxAttempts) {
++      counters.inc("jobs.exhausted");
++      await this.deadLetter.put(job, err, "exhausted");
++      return { status: "dead", error: describe(err) };
++    }
++
++    const delayMs = backoffDelay(backoff, job.attempts, this.random);
++    counters.observe("jobs.retry_delay_ms", delayMs);
++
++    await this.queue.enqueue(
++      { ...job, attempts: job.attempts + 1, lastError: describe(err) },
++      { notBefore: this.clock.now() + delayMs },
++    );
++    return { status: "retrying", retryInMs: delayMs };
+   }
+@@ -33,1 +52,6 @@ class RetryScheduler
+ }
++
++function describe(err: unknown): string {
++  if (err instanceof Error) return `${err.name}: ${err.message}`;
++  return typeof err === "string" ? err : JSON.stringify(err);
++}
+diff --git a/src/queue/backoff.ts b/src/queue/backoff.ts
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/src/queue/backoff.ts
+@@ -0,0 +1,33 @@
++export type BackoffPolicy =
++  | { kind: "fixed"; delayMs: number }
++  | { kind: "exponential"; baseMs: number; capMs: number; jitter: "none" | "equal" | "full" };
++
++/**
++ * Delay before retry number `attempt` (0-based).
++ * "full" picks uniformly in [0, exp); "equal" keeps half and jitters the rest.
++ * docs/retries.md explains why full jitter is the default.
++ */
++export function backoffDelay(
++  policy: BackoffPolicy,
++  attempt: number,
++  random: () => number = Math.random,
++): number {
++  if (policy.kind === "fixed") return policy.delayMs;
++
++  const exp = Math.min(policy.capMs, policy.baseMs * 2 ** attempt);
++  switch (policy.jitter) {
++    case "none":
++      return exp;
++    case "equal":
++      return Math.floor(exp / 2 + random() * (exp / 2));
++    case "full":
++      return Math.floor(random() * exp);
++  }
++}
++
++export const DEFAULT_BACKOFF: BackoffPolicy = {
++  kind: "exponential",
++  baseMs: 500,
++  capMs: 5 * 60_000,
++  jitter: "full",
++};
+diff --git a/src/queue/worker.ts b/src/queue/worker.ts
+index 1111111..2222222 100644
+--- a/src/queue/worker.ts
++++ b/src/queue/worker.ts
+@@ -22,13 +22,15 @@ class Worker
+   private async runOne(job: Job): Promise<void> {
+     const started = this.clock.now();
+     try {
+-      await this.handlers.get(job.kind)!(job.payload);
++      const handler = this.handlers.get(job.kind);
++      if (!handler) throw new UnknownJobKind(job.kind);
++      await handler(job.payload, { attempt: job.attempts, signal: this.abort.signal });
+       counters.inc("jobs.succeeded");
+       await this.queue.ack(job.id);
+     } catch (err) {
+-      counters.inc("jobs.errored");
+-      await this.retry.handleFailure(job, err);
++      const result = await this.retry.handleFailure(job, err);
++      this.log.warn("job failed", { id: job.id, kind: job.kind, ...result });
+     } finally {
+       counters.observe("jobs.duration_ms", this.clock.now() - started);
+     }
+   }
+@@ -44,5 +46,7 @@ class Worker
+   async stop(): Promise<void> {
+     this.stopping = true;
+-    await Promise.all(this.inflight);
++    this.abort.abort();
++    await Promise.allSettled(this.inflight);
++    this.log.info("worker stopped", { inflight: this.inflight.size });
+   }
+ }
+diff --git a/src/queue/dead-letter.ts b/src/queue/dead-letter.ts
+index 1111111..2222222 100644
+--- a/src/queue/dead-letter.ts
++++ b/src/queue/dead-letter.ts
+@@ -8,6 +8,21 @@ class DeadLetter
+-  constructor(private readonly store: Store, private readonly clock: Clock) {}
++  constructor(
++    private readonly store: Store,
++    private readonly queue: Queue,
++    private readonly clock: Clock,
++  ) {}
+ 
+-  async put(job: Job, err: unknown): Promise<void> {
+-    await this.store.insert("dead_jobs", { ...job, error: String(err) });
++  async put(job: Job, err: unknown, reason: DeadReason): Promise<void> {
++    await this.store.insert("dead_jobs", {
++      ...job,
++      reason,
++      error: err instanceof Error ? err.message : String(err),
++      diedAt: this.clock.now(),
++    });
++  }
++
++  /** Put a dead job back on the queue with a clean attempt count. */
++  async revive(id: JobId): Promise<Job | undefined> {
++    const job = await this.store.take("dead_jobs", id);
++    return job && this.queue.enqueue({ ...job, attempts: 0 });
+   }
+ }
+diff --git a/src/config/schema.ts b/src/config/schema.ts
+index 1111111..2222222 100644
+--- a/src/config/schema.ts
++++ b/src/config/schema.ts
+@@ -14,5 +14,11 @@ export const QueueConfig
+   concurrency: z.number().int().min(1).max(256).default(8),
+   visibilityTimeoutMs: z.number().int().positive().default(30_000),
+-  maxAttempts: z.number().int().min(1).default(5),
+-  retryDelayMs: z.number().int().positive().default(500),
++  retry: z
++    .object({
++      maxAttempts: z.number().int().min(1).max(50).default(5),
++      baseMs: z.number().int().positive().default(500),
++      capMs: z.number().int().positive().default(300_000),
++      jitter: z.enum(["none", "equal", "full"]).default("full"),
++    })
++    .default({}),
+ });
+diff --git a/src/metrics/counters.ts b/src/metrics/counters.ts
+index 1111111..2222222 100644
+--- a/src/metrics/counters.ts
++++ b/src/metrics/counters.ts
+@@ -6,5 +6,7 @@ const NAMES
+   "jobs.succeeded",
+-  "jobs.errored",
+   "jobs.failed",
++  "jobs.poisoned",
++  "jobs.exhausted",
++  "jobs.retry_delay_ms",
+   "jobs.duration_ms",
+ ] as const;
+diff --git a/test/queue/retry.test.ts b/test/queue/retry.test.ts
+index 1111111..2222222 100644
+--- a/test/queue/retry.test.ts
++++ b/test/queue/retry.test.ts
+@@ -104,9 +104,36 @@ describe("RetryScheduler")
+     expect(queue.enqueued[0].attempts).toBe(1);
+   });
+ 
+-  it("fails the job after five attempts", async () => {
+-    const { scheduler } = setup();
+-    const res = await scheduler.handleFailure(job({ attempts: 5 }), new Error("boom"));
+-    expect(res.status).toBe("failed");
++  it("gives up after exactly maxAttempts tries", async () => {
++    const { scheduler, queue, dead } = setup({ maxAttempts: 3 });
++
++    let current = job({ attempts: 0 });
++    for (let i = 0; i < 2; i++) {
++      const res = await scheduler.handleFailure(current, new Error("boom"));
++      expect(res.status).toBe("retrying");
++      current = queue.last();
++    }
++
++    const res = await scheduler.handleFailure(current, new Error("boom"));
++    expect(res.status).toBe("dead");
++    expect(queue.enqueued).toHaveLength(2);
++    expect(dead.reasons()).toEqual(["exhausted"]);
++  });
++
++  it("never retries a poison job", async () => {
++    const { scheduler, queue, dead } = setup({
++      isPoison: (err) => err instanceof ValidationError,
++    });
++
++    const res = await scheduler.handleFailure(job(), new ValidationError("bad payload"));
++    expect(res.status).toBe("dead");
++    expect(queue.enqueued).toHaveLength(0);
++    expect(dead.reasons()).toEqual(["poison"]);
++  });
++
++  it("schedules the retry instead of sleeping", async () => {
++    const { scheduler, queue, clock } = setup({ random: () => 0.5 });
++    await scheduler.handleFailure(job({ attempts: 2 }), new Error("boom"));
++    expect(queue.lastOptions().notBefore).toBe(clock.now() + 1000);
+   });
+ });
+diff --git a/test/queue/backoff.test.ts b/test/queue/backoff.test.ts
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/test/queue/backoff.test.ts
+@@ -0,0 +1,23 @@
++import { describe, expect, it } from "vitest";
++import { backoffDelay, DEFAULT_BACKOFF } from "../../src/queue/backoff";
++
++const exp = { kind: "exponential", baseMs: 500, capMs: 60_000 } as const;
++
++describe("backoffDelay", () => {
++  it("doubles without jitter", () => {
++    const delays = [0, 1, 2, 3].map((n) => backoffDelay({ ...exp, jitter: "none" }, n));
++    expect(delays).toEqual([500, 1000, 2000, 4000]);
++  });
++
++  it("never goes past the cap", () => {
++    expect(backoffDelay({ ...exp, jitter: "none" }, 40)).toBe(60_000);
++  });
++
++  it("full jitter stays inside [0, exp)", () => {
++    for (const r of [0, 0.25, 0.999]) {
++      const d = backoffDelay(DEFAULT_BACKOFF, 3, () => r);
++      expect(d).toBeGreaterThanOrEqual(0);
++      expect(d).toBeLessThan(4000);
++    }
++  });
++});
+diff --git a/docs/retries.md b/docs/retries.md
+index 1111111..2222222 100644
+--- a/docs/retries.md
++++ b/docs/retries.md
+@@ -18,7 +18,20 @@ Retries
+ Every job gets a fixed number of attempts, set by `retry.maxAttempts`.
+ 
+-## Backoff
++## Backoff and jitter
+ 
+-Retries wait `500ms * 2^attempt`. There is no cap.
++Retries wait a random time up to `baseMs * 2^attempt`, capped at `capMs`
++(five minutes by default). This is full jitter: after an outage, a thousand
++failed jobs spread out instead of all coming back in the same second.
++
++| jitter  | delay before attempt n           |
++| ------- | -------------------------------- |
++| `none`  | `min(capMs, baseMs * 2^n)`       |
++| `equal` | half of that, plus a random half |
++| `full`  | random between 0 and that        |
++
++## Poison jobs
++
++A job is poison when retrying cannot help, for example a payload that fails
++validation. Pass `isPoison` to send those straight to the dead-letter table.
+ 
+ ## The dead-letter table
+diff --git a/test/fixtures/replay-2031-03.json b/test/fixtures/replay-2031-03.json
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/test/fixtures/replay-2031-03.json
+@@ -0,0 +1,1840 @@
++{
++  "recordedAt": "2031-03-09T04:12:55Z",
++  "source": "staging-eu-2",
++  "jobs": [
++    { "id": "job_01HV3K9", "kind": "email.send", "attempts": 0, "payload": { "to": "ops@example.test", "template": "invoice" } },
++    { "id": "job_01HV3KA", "kind": "thumb.render", "attempts": 2, "payload": { "asset": "a/7731.png", "sizes": [64, 256, 1024] } },
++    { "id": "job_01HV3KB", "kind": "email.send", "attempts": 0, "payload": { "to": null, "template": "invoice" } },
++    { "id": "job_01HV3KC", "kind": "ledger.post", "attempts": 4, "payload": { "account": "acc_5520", "amountMinor": 129900 } },
++    { "id": "job_01HV3KD", "kind": "thumb.render", "attempts": 1, "payload": { "asset": "a/7732.png", "sizes": [64, 256] } },
++%%MORE 1828%%
++  ],
++  "total": 1836
++}
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 1111111..2222222 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1412,6 +1412,6 @@ importers
+       vitest:
+-        specifier: ^3.2.1
+-        version: 3.2.1(@types/node@22.9.0)
++        specifier: ^3.2.4
++        version: 3.2.4(@types/node@22.9.0)
+       zod:
+         specifier: ^3.24.1
+         version: 3.24.1
+diff --git a/src/gen/config.schema.json b/src/gen/config.schema.json
+index 1111111..2222222 100644
+--- a/src/gen/config.schema.json
++++ b/src/gen/config.schema.json
+@@ -31,4 +31,9 @@ properties
+     "visibilityTimeoutMs": { "type": "integer", "exclusiveMinimum": 0, "default": 30000 },
+-    "maxAttempts": { "type": "integer", "minimum": 1, "default": 5 },
+-    "retryDelayMs": { "type": "integer", "exclusiveMinimum": 0, "default": 500 }
++    "retry": {
++      "type": "object",
++      "properties": {
++        "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5 },
++        "jitter": { "enum": ["none", "equal", "full"], "default": "full" }
++      }
++    }
+   }

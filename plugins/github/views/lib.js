@@ -1,0 +1,326 @@
+// What the GitHub views work out from data, with no DOM and no network: a diff into files and lines, what a
+// file is (written by hand, a lock file, generated, large), the code's colours, times and groups. The page
+// reads it as window.GH; the tests require() it.
+(function (root) {
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (n) => Number(n || 0).toLocaleString('en-US');
+
+  // ---------- a unified diff → files ----------
+  // Each file: { p, old, dir, name, st: 'A'|'M'|'D'|'R', binary, add, del, items, sig }. An item is a hunk's
+  // header { t: '@', label, o, n } or a line { t: ' '|'+'|'-', s, o?, n? } with its old and new line numbers.
+  // A replaced line carries `hi`: the [from, to) of what changed inside it.
+  const unquote = (p) => {
+    if (!(p.startsWith('"') && p.endsWith('"'))) return p;
+    const bytes = [];
+    p.slice(1, -1).replace(/\\([0-7]{3})|\\(.)|([\s\S])/g, (m, oct, ch, raw) => {
+      if (oct) bytes.push(parseInt(oct, 8));
+      else for (const b of new TextEncoder().encode(ch ? ({ n: '\n', t: '\t' }[ch] || ch) : raw)) bytes.push(b);
+      return '';
+    });
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  };
+  function parseDiff(text) {
+    const files = [];
+    let f = null, o = 0, n = 0, left = 0, right = 0;
+    const lines = String(text || '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (l.startsWith('diff --git ')) {
+        // The header's two paths are only a guess when a name has spaces: the lines below say it exactly.
+        const m = /^diff --git (?:"a\/(.+?)"|a\/(.+?)) (?:"b\/(.+)"|b\/(.+))$/.exec(l);
+        f = { p: m ? (m[3] || m[4]) : '', old: m ? (m[1] || m[2]) : '', st: 'M', binary: false, add: 0, del: 0, hunks: 0, items: [], raw: [] };
+        files.push(f); left = right = 0;
+        continue;
+      }
+      if (!f) continue;
+      if (left > 0 || right > 0) {
+        const c = l[0];
+        if (c === '\\') continue; // "\ No newline at end of file"
+        f.raw.push(l);
+        if (c === '+') { f.items.push({ t: '+', s: l.slice(1), n: n++, h: f.hunks }); f.add++; right--; }
+        else if (c === '-') { f.items.push({ t: '-', s: l.slice(1), o: o++, h: f.hunks }); f.del++; left--; }
+        else { f.items.push({ t: ' ', s: l.slice(1), o: o++, n: n++, h: f.hunks }); left--; right--; }
+        continue;
+      }
+      const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/.exec(l);
+      if (h) {
+        o = Number(h[1]); n = Number(h[3]); left = h[2] == null ? 1 : Number(h[2]); right = h[4] == null ? 1 : Number(h[4]);
+        // A side with no lines names the line before it: "-0,0" is an empty old file.
+        f.hunks++; // a line's `h`: the hunk it is in. A comment's range stays inside one.
+        f.items.push({ t: '@', label: h[5] || '', o: left ? o : o + 1, n: right ? n : n + 1 });
+        f.raw.push(l);
+        if (!left) o++; if (!right) n++;
+        continue;
+      }
+      if (l.startsWith('new file mode')) f.st = 'A';
+      else if (l.startsWith('deleted file mode')) f.st = 'D';
+      else if (l.startsWith('rename from ')) { f.st = 'R'; f.old = unquote(l.slice(12)); }
+      else if (l.startsWith('rename to ')) { f.st = 'R'; f.p = unquote(l.slice(10)); }
+      else if (l.startsWith('--- ')) { const p = unquote(l.slice(4).replace(/\t.*$/, '')); if (p !== '/dev/null') f.old = p.replace(/^a\//, ''); }
+      else if (l.startsWith('+++ ')) { const p = unquote(l.slice(4).replace(/\t.*$/, '')); if (p !== '/dev/null') f.p = p.replace(/^b\//, ''); }
+      else if (l.startsWith('Binary files ') || l.startsWith('GIT binary patch')) f.binary = true;
+    }
+    for (const x of files) {
+      if (x.st === 'D') x.p = x.old || x.p;
+      const i = x.p.lastIndexOf('/');
+      x.dir = i < 0 ? '' : x.p.slice(0, i); x.name = x.p.slice(i + 1);
+      x.lang = langOf(x.p);
+      x.sig = hash(x.raw.join('\n')); // what "viewed" remembers: the file as it was when it was marked
+      delete x.raw;
+      words(x.items);
+    }
+    return files;
+  }
+  // Inside a run of removed lines followed by added ones, pair them in order and mark what differs, when the
+  // two lines are alike enough for the mark to say something.
+  function words(L) {
+    for (let a = 0; a < L.length;) {
+      if (L[a].t !== '-') { a++; continue; }
+      let b = a; while (b < L.length && L[b].t === '-') b++;
+      let c = b; while (c < L.length && L[c].t === '+') c++;
+      for (let q = 0; q < Math.min(b - a, c - b); q++) {
+        const x = L[a + q].s, y = L[b + q].s; let pre = 0, suf = 0;
+        if (x.length > 400 || y.length > 400) continue;
+        while (pre < x.length && pre < y.length && x[pre] === y[pre]) pre++;
+        while (suf < x.length - pre && suf < y.length - pre && x[x.length - 1 - suf] === y[y.length - 1 - suf]) suf++;
+        const lead = x.length - x.trimStart().length, common = pre - Math.min(pre, lead) + suf, mx = Math.max(x.trim().length, y.trim().length);
+        if (common > 3 && common >= mx * 0.3) { L[a + q].hi = [pre, x.length - suf]; L[b + q].hi = [pre, y.length - suf]; }
+      }
+      a = c;
+    }
+  }
+  function hash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+
+  // ---------- what a file is ----------
+  const LOCKS = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'cargo.lock', 'go.sum', 'gemfile.lock', 'poetry.lock',
+    'uv.lock', 'pipfile.lock', 'composer.lock', 'flake.lock', 'podfile.lock', 'packages.lock.json', 'mix.lock', 'pubspec.lock', 'deno.lock']);
+  // "src/gen/**, *.snap" → tests. A pattern with no slash is a file's name anywhere; `*` stays in a folder.
+  function globs(text) {
+    return String(text || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 40).map((g) => {
+      const re = g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/?/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '.*');
+      return new RegExp(g.includes('/') ? `^${re}$` : `(^|/)${re}$`);
+    });
+  }
+  // → 'lock' | 'gen' | 'large' | null. Only a file that is none of them counts in the header's + and −.
+  function kindOf(f, opts = {}) {
+    const p = f.p.toLowerCase(), base = p.split('/').pop();
+    if (LOCKS.has(base) || /\.lock$/.test(base)) return 'lock';
+    if (/\.(min\.(js|css)|map|snap|pb\.go|g\.dart)$/.test(base) || /_pb2(_grpc)?\.pyi?$/.test(base) || /\.generated\./.test(base) || /(^|\/)(dist|build|vendor|node_modules|__snapshots__|__generated__|generated|gen|\.yarn)\//.test(p)) return 'gen';
+    if ((opts.patterns || []).some((re) => re.test(f.p))) return 'gen';
+    if (f.add + f.del > (opts.large || 400)) return 'large';
+    return null;
+  }
+
+  // ---------- the lines to draw ----------
+  // A file's items with the folded context between its hunks: { gap, id, n, label, from, to, off } stands for
+  // the lines from..to of the new file that the diff left out (`off`: new line − old line there). `text` is
+  // the file at the head commit, once it was asked for; an opened gap becomes its lines, marked `ex`.
+  function nodes(f, open = {}, text = null, key = '') {
+    const out = [], L = f.items, all = text == null ? null : text.split('\n');
+    if (all && all.length && all[all.length - 1] === '') all.pop();
+    let prevN = 0, off = 0, gi = 0;
+    const gap = (from, to, label) => {
+      if (to < from) return;
+      const id = `${key}:${gi++}`;
+      if (open[id] && all) { for (let n = from; n <= to && n <= all.length; n++) out.push({ t: ' ', s: all[n - 1], n, o: n - off, ex: 1 }); return; }
+      out.push({ gap: 1, id, n: to - from + 1, label, from, to, off });
+    };
+    for (let i = 0; i < L.length; i++) {
+      const it = L[i];
+      if (it.t === '@') {
+        off = it.n - it.o;
+        if (f.st !== 'A' && f.st !== 'D') gap(prevN + 1, it.n - 1, it.label);
+        else if (it.label) out.push({ band: 1, label: it.label, at: it.n });
+        continue;
+      }
+      out.push(it);
+      if (it.n) prevN = it.n;
+      if (it.t === ' ') off = it.n - it.o; else if (it.t === '+') off++; else off--;
+    }
+    // Below the last hunk: how much is left is known only once the file was read.
+    if (f.st !== 'A' && f.st !== 'D' && L.length && !f.binary) {
+      if (all) gap(prevN + 1, all.length, '');
+      else out.push({ gap: 1, id: `${key}:${gi}`, n: null, label: '', from: prevN + 1, to: null, off, tail: 1 });
+    }
+    return out;
+  }
+  // Side by side: a removed run beside the added run that replaced it.
+  function pairs(list) {
+    const rows = [];
+    for (let i = 0; i < list.length;) {
+      const it = list[i];
+      if (it.gap || it.band) { rows.push(it); i++; continue; }
+      if (it.t === '-' || it.t === '+') {
+        const D = [], A = [];
+        while (list[i] && list[i].t === '-') D.push(list[i++]);
+        while (list[i] && list[i].t === '+') A.push(list[i++]);
+        for (let q = 0; q < Math.max(D.length, A.length); q++) rows.push({ L: D[q], R: A[q] });
+        continue;
+      }
+      rows.push({ L: it, R: it }); i++;
+    }
+    return rows;
+  }
+
+  // ---------- the code's colours ----------
+  const C_LIKE = 'js jsx ts tsx mjs cjs java go rs c h cc cpp hpp cs swift kt kts scala php dart zig m mm proto groovy gradle css scss less'.split(' ');
+  const HASH = 'py rb sh bash zsh fish yml yaml toml pl r ex exs tf nix dockerfile makefile mk ini conf cfg env gitignore'.split(' ');
+  function langOf(p) {
+    const base = p.split('/').pop().toLowerCase(), ext = base.includes('.') ? base.split('.').pop() : base;
+    if (ext === 'md' || ext === 'mdx' || ext === 'markdown') return 'md';
+    if (C_LIKE.includes(ext)) return 'c';
+    if (HASH.includes(ext)) return 'hash';
+    if (ext === 'json' || ext === 'jsonc' || ext === 'json5') return 'data';
+    return '';
+  }
+  const KW = new Set(('import export from const let var function return if else for while do switch case break continue new class extends implements interface type readonly private public protected async await try catch finally throw typeof instanceof in of as default void null undefined true false this super static enum namespace declare yield delete ' +
+    'func package defer go chan map range struct select fallthrough nil fn pub mod use impl trait mut match loop where self crate dyn ref unsafe move ' +
+    'def elif except lambda pass raise with None True False and or not is global nonlocal assert del end then begin module require unless until elsif rescue ensure val fun object override final abstract int string bool float double char long short byte').split(' '));
+  function tok(s, lang) {
+    if (!lang || s.length > 600) return [[s, '']];
+    const t = s.trimStart();
+    if (lang === 'c' && (t.startsWith('/*') || t.startsWith('* ') || t === '*' || t.startsWith('*/'))) return [[s, 'c']];
+    if (lang === 'md') {
+      if (/^#+ /.test(t)) return [[s, 'k']];
+      return s.split(/(`[^`]*`)/).filter(Boolean).map((x) => [x, x[0] === '`' ? 's' : '']);
+    }
+    const re = lang === 'c'
+      ? /(\/\/.*$|\/\*.*?\*\/)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g
+      : lang === 'hash'
+        ? /(#.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g
+        : /(\/\/.*$)|("(?:[^"\\]|\\.)*")|(-?\b\d[\d_.]*\b)|([A-Za-z_$@][\w$@/.-]*)/g;
+    const out = []; let last = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > last) out.push([s.slice(last, m.index), '']);
+      const rest = s.slice(re.lastIndex); let cls = '';
+      if (m[1]) cls = 'c';
+      else if (m[2]) cls = lang !== 'c' && /^\s*:/.test(rest) ? 'f' : 's';
+      else if (m[3]) cls = 'n';
+      else if (lang === 'data') cls = /^(true|false|null)$/.test(m[4]) ? 'k' : '';
+      else cls = KW.has(m[4]) ? 'k' : /^[A-Z][A-Za-z0-9]*[a-z]/.test(m[4]) ? 't' : rest[0] === '(' ? 'f' : lang === 'hash' && /^\s*:(\s|$)/.test(rest) ? 'f' : '';
+      out.push([m[0], cls]); last = re.lastIndex;
+    }
+    if (last < s.length) out.push([s.slice(last), '']);
+    return out;
+  }
+  // A line as HTML: its tokens coloured, and <mark> around what changed inside it.
+  function paint(s, lang, hi) {
+    let pos = 0, out = '', inM = false;
+    const put = (x, c, m) => { if (!x) return; if (m && !inM) { out += '<mark>'; inM = true; } if (!m && inM) { out += '</mark>'; inM = false; } out += c ? `<span class="y-${c}">${esc(x)}</span>` : esc(x); };
+    if (hi && hi[0] >= hi[1]) hi = null;
+    for (const [t, c] of tok(s, lang)) {
+      const a = pos, b = pos + t.length; pos = b;
+      if (!hi || b <= hi[0] || a >= hi[1]) put(t, c, false);
+      else { const x = Math.max(a, hi[0]) - a, y = Math.min(b, hi[1]) - a; put(t.slice(0, x), c, false); put(t.slice(x, y), c, true); put(t.slice(y), c, false); }
+    }
+    // The indentation is one piece that never wraps: a long word after it breaks where it must, on the same row.
+    return (out + (inM ? '</mark>' : '')).replace(/^[ \t]+/, '<span class="ws">$&</span>');
+  }
+  const indent = (s) => { const m = /^[ \t]*/.exec(s)[0]; let n = 0; for (const c of m) n += c === '\t' ? 4 : 1; return Math.min(n, 40); };
+
+  // ---------- threads ----------
+  // Where a review thread sits: { s: 'n' | 'o', a, n } (the side, its first and last line), or null when
+  // GitHub no longer says. An outdated thread has only the lines it had when it was written.
+  function place(t) {
+    const n = t.line != null ? t.line : t.originalLine;
+    if (n == null) return null;
+    const a = t.line != null ? (t.startLine != null ? t.startLine : n) : (t.originalStartLine != null ? t.originalStartLine : n);
+    return { s: t.side === 'LEFT' ? 'o' : 'n', a: Math.min(a, n), n };
+  }
+  const stateOf = (t) => (t.resolved ? 'resolved' : t.outdated ? 'outdated' : 'open');
+  // The code an outdated thread was about: the last line of the hunk GitHub kept with it.
+  const hunkLine = (hunk) => { const l = String(hunk || '').split('\n').filter((x) => !x.startsWith('@@')); const s = l[l.length - 1] || ''; return s.slice(1); };
+  const rangeLabel = (a, b, cap) => (a === b ? `${cap ? 'Line' : 'line'} ${a}` : `${cap ? 'Lines' : 'lines'} ${a}–${b}`);
+
+  // ---------- times, counts, people ----------
+  function ago(iso, now = Date.now()) {
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '';
+    const s = Math.max(0, (now - t) / 1000), m = s / 60, h = m / 60, d = h / 24;
+    if (s < 45) return 'just now';
+    if (m < 60) return `${Math.max(1, Math.floor(m))} minute${Math.floor(m) > 1 ? 's' : ''} ago`;
+    if (h < 24) return `${Math.floor(h)} hour${Math.floor(h) > 1 ? 's' : ''} ago`;
+    if (d < 2) return 'yesterday';
+    if (d < 30) return `${Math.floor(d)} days ago`;
+    const dt = new Date(t), y = dt.getUTCFullYear() !== new Date(now).getUTCFullYear();
+    return `on ${dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}${y ? `, ${dt.getUTCFullYear()}` : ''}`;
+  }
+  function agoShort(iso, now = Date.now()) {
+    const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+    if (!Number.isFinite(s)) return '';
+    return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : s < 86400 * 60 ? `${Math.round(s / 86400)}d` : s < 86400 * 365 ? `${Math.round(s / (86400 * 30))}mo` : `${Math.floor(s / (86400 * 365))}y`;
+  }
+  const dur = (sec) => (sec == null ? '' : sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s` : `${Math.floor(sec / 3600)}h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}m`);
+  const initials = (login) => { const p = String(login || '?').replace(/\[bot\]$/, '').split(/[-_. ]+/).filter(Boolean); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
+  // A colour of a person's own, the same every time: a hue from the name.
+  const hue = (login) => { let h = 0; for (const c of String(login)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+  const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many || one + 's'}`;
+
+  // "1 failing, 1 running, 10 passed", only the parts there are.
+  function checkLine(c) {
+    const parts = [];
+    if (c.failed) parts.push(`${c.failed} failing`);
+    if (c.pending) parts.push(`${c.pending} running`);
+    if (c.passed) parts.push(`${c.passed} passed`);
+    if (c.skipped) parts.push(`${c.skipped} skipped`);
+    return parts.join(', ') || 'No checks';
+  }
+  // "1 approved · 1 requested changes"
+  function reviewLine(reviewers) {
+    const n = (s) => reviewers.filter((r) => r.state === s).length, parts = [];
+    if (n('approved')) parts.push(`${n('approved')} approved`);
+    if (n('changes_requested')) parts.push(`${n('changes_requested')} requested changes`);
+    if (n('commented')) parts.push(`${n('commented')} commented`);
+    return parts.join(' · ');
+  }
+  // The list's "Yours": what can merge first, then what is waiting on you, on others, and the drafts.
+  function mineGroups(rows) {
+    const g = [['Ready to merge', 'ok', []], ['Changes requested', 'bad', []], ['Waiting for review', '', []], ['Drafts', '', []]];
+    for (const p of rows) g[p.state === 'draft' ? 3 : p.review === 'changes_requested' ? 1 : p.review === 'approved' ? 0 : 2][2].push(p);
+    return g.filter((x) => x[2].length);
+  }
+  const reviewWord = (p) => (p.state === 'draft' ? ['', 'Draft'] : p.review === 'approved' ? ['ok', 'Approved'] : p.review === 'changes_requested' ? ['bad', 'Changes requested'] : p.review === 'review_required' ? ['', 'Review required'] : ['', 'No reviews yet']);
+  const checkWord = (s) => ({ pass: ['ok', 'check', 'Checks pass'], fail: ['bad', 'x', 'Failing'], pending: ['warn', 'clock', 'Running'] }[s] || null);
+
+  // The next file that is not viewed, after `from` and then from the top; -1 when all are.
+  function nextTodo(files, viewed, from) {
+    for (let i = from + 1; i < files.length; i++) if (!viewed(i)) return i;
+    for (let i = 0; i < from; i++) if (!viewed(i)) return i;
+    return -1;
+  }
+
+  // ---------- a failed check's log ----------
+  // A line cut where it names a file of this pull request: [text] or [text, fileIndex, line].
+  function logParts(line, files) {
+    const out = []; let last = 0, m;
+    const re = /((?:[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]+):(\d+)(?::\d+)?/g;
+    while ((m = re.exec(line))) {
+      const fi = files.findIndex((f) => f.p === m[1] || f.p.endsWith('/' + m[1]) || m[1].endsWith('/' + f.p));
+      if (fi < 0) continue;
+      if (m.index > last) out.push([line.slice(last, m.index)]);
+      out.push([m[0], fi, Number(m[2])]); last = re.lastIndex;
+    }
+    if (last < line.length || !out.length) out.push([line.slice(last)]);
+    return out;
+  }
+
+  // ---------- what goes to the chat ----------
+  function chatThread({ repo, n, url }, f, t, code, people) {
+    const at = place(t), where = at ? `${f.p}, ${rangeLabel(at.a, at.n)}` : f.p;
+    const fence = code && code.length ? `\`\`\`${f.name.includes('.') ? f.name.split('.').pop() : ''}\n${code.join('\n')}\n\`\`\`` : '';
+    const head = `Review thread on ${repo}#${n}, ${where}${t.resolved ? ' (resolved)' : t.outdated ? ' (outdated: the code changed since)' : ''}:`;
+    return [head, fence, ...people.map((c) => `${c.who}: ${c.text}`), t.url || url].filter(Boolean).join('\n\n');
+  }
+  function chatCheck({ repo, n }, c, d) {
+    const head = `The check "${c.workflow ? `${c.workflow} / ` : ''}${c.name}" is failing on ${repo}#${n}${d && d.sha ? ` (${d.sha.slice(0, 7)})` : ''}.`;
+    const step = d && d.failed ? `\nStep ${d.failed.n} of ${d.failed.of} failed: ${d.log && d.log.command ? d.log.command : d.failed.name}${d.log && d.log.exit != null ? ` (exit code ${d.log.exit})` : ''}` : '';
+    const notes = d && d.annotations && d.annotations.length ? `\n\n${d.annotations.map((a) => `${a.path}:${a.line} ${a.message}`).join('\n')}` : '';
+    const log = d && d.log && d.log.lines.length ? `\n\n\`\`\`\n${d.log.lines.join('\n')}\n\`\`\`` : '';
+    return `${head}${step}${notes}${log}\n\n${(d && d.url) || c.url || ''}`.trim();
+  }
+  // What the user typed, shown before GitHub rendered it: plain, with `code` and line breaks.
+  const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
+
+  Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
+    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, draftHtml });
+})(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));

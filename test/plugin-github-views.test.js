@@ -1,0 +1,134 @@
+// The GitHub views' logic with no DOM (plugins/github/views/lib.js): a diff read into files and lines, what
+// counts as written by hand, the folded lines between hunks, the two columns, colours, and the words.
+// The diff is the made-up courier story (test/fixtures/github/courier).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const G = require('../plugins/github/views/lib.js');
+
+const FIX = path.join(__dirname, 'fixtures', 'github', 'courier');
+const files = () => G.parseDiff(fs.readFileSync(path.join(FIX, 'pr-482.diff'), 'utf8'));
+
+test('parseDiff: files with their status, counts, hunks and numbered lines', () => {
+  const fl = files();
+  assert.deepStrictEqual(fl.map((f) => [f.p, f.st, f.add, f.del, f.hunks]), [
+    ['src/queue/retry.ts', 'M', 33, 9, 3], ['src/queue/backoff.ts', 'A', 33, 0, 1], ['src/queue/worker.ts', 'M', 8, 4, 2], ['src/queue/dead-letter.ts', 'M', 18, 3, 1],
+    ['src/config/schema.ts', 'M', 8, 2, 1], ['src/metrics/counters.ts', 'M', 3, 1, 1], ['test/queue/retry.test.ts', 'M', 31, 4, 1], ['test/queue/backoff.test.ts', 'A', 23, 0, 1],
+    ['docs/retries.md', 'M', 15, 2, 1], ['test/fixtures/replay-2031-03.json', 'A', 13, 0, 1], ['pnpm-lock.yaml', 'M', 2, 2, 1], ['src/gen/config.schema.json', 'M', 7, 2, 1]]);
+  const f = fl[0];
+  assert.deepStrictEqual([f.dir, f.name, f.lang, f.binary], ['src/queue', 'retry.ts', 'c', false]);
+  assert.deepStrictEqual(f.items.slice(0, 4), [
+    { t: '@', label: '', o: 1, n: 1 },
+    { t: ' ', s: 'import type { Job, JobResult } from "./types";', o: 1, n: 1, h: 1 },
+    { t: '-', s: 'import { sleep } from "../util/time";', o: 2, h: 1 },
+    { t: '+', s: 'import { backoffDelay, type BackoffPolicy } from "./backoff";', n: 2, h: 1 }]);
+  assert.strictEqual(f.items.filter((x) => x.t === '+').length, 33);
+  assert.notStrictEqual(f.sig, fl[1].sig, 'what a file looked like when it was marked viewed');
+  assert.strictEqual(files()[0].sig, f.sig);
+});
+
+test('parseDiff: a rename, a deleted file, a binary one, and a path with a space', () => {
+  const fl = G.parseDiff([
+    'diff --git a/old name.txt b/new name.txt', 'similarity index 90%', 'rename from old name.txt', 'rename to new name.txt', 'index 111..222 100644', '--- a/old name.txt', '+++ b/new name.txt', '@@ -1,2 +1,2 @@ top', ' same', '-was', '+is', '\\ No newline at end of file',
+    'diff --git a/gone.js b/gone.js', 'deleted file mode 100644', 'index 111..000', '--- a/gone.js', '+++ /dev/null', '@@ -1 +0,0 @@', '-bye',
+    'diff --git a/logo.png b/logo.png', 'new file mode 100644', 'index 000..333', 'Binary files /dev/null and b/logo.png differ',
+  ].join('\n'));
+  assert.deepStrictEqual(fl.map((f) => [f.p, f.old !== f.p ? f.old : null, f.st, f.add, f.del, f.binary]), [['new name.txt', 'old name.txt', 'R', 1, 1, false], ['gone.js', null, 'D', 0, 1, false], ['logo.png', null, 'A', 0, 0, true]]);
+  assert.strictEqual(fl[0].items[0].label, 'top');
+  assert.ok(!fl[0].items.some((x) => /No newline/.test(x.s || '')));
+  assert.deepStrictEqual(G.parseDiff(''), []);
+});
+
+test('kindOf: lock files, generated ones and large ones stand apart from what was written by hand', () => {
+  const k = (p, add = 1, o) => G.kindOf({ p, add, del: 0 }, o);
+  assert.deepStrictEqual(['pnpm-lock.yaml', 'a/Cargo.lock', 'package-lock.json'].map((p) => k(p)), ['lock', 'lock', 'lock']);
+  assert.deepStrictEqual(['dist/app.js', 'x/__snapshots__/a.snap', 'app.min.js', 'api_pb2.py', 'src/gen/config.schema.json', 'types.generated.ts'].map((p) => k(p)), Array(6).fill('gen'));
+  assert.deepStrictEqual(['src/general.ts', 'src/build.ts', 'docs/lockfile.md'].map((p) => k(p)), [null, null, null]);
+  assert.strictEqual(k('data/replay.json', 401), 'large');
+  assert.strictEqual(k('data/replay.json', 400), null);
+  assert.strictEqual(k('data/replay.json', 201, { large: 200 }), 'large');
+  const patterns = G.globs('fixtures/**, *.sql ,schema/*.json');
+  assert.deepStrictEqual(['fixtures/a/b.json', 'db/x.sql', 'schema/a.json', 'schema/v2/a.json', 'src/fixtures/a.json'].map((p) => k(p, 1, { patterns })), ['gen', 'gen', 'gen', null, null]);
+  assert.deepStrictEqual(G.globs(''), []);
+  const fl = files();
+  assert.deepStrictEqual(fl.map((f) => G.kindOf(f)).slice(9), [null, 'lock', 'gen'], 'the big fixture is small in the test diff; the stand-in for gh makes it 1,840 lines');
+});
+
+test('nodes: the lines between hunks are folded, and open by tens, wholly, or from the file\'s text', () => {
+  const f = files()[0];
+  const closed = G.nodes(f, {}, null, '0');
+  assert.deepStrictEqual(closed.filter((n) => n.gap), [
+    { gap: 1, id: '0:0', n: 10, label: 'class RetryScheduler', from: 13, to: 22, off: 5 },
+    { gap: 1, id: '0:1', n: 5, label: 'class RetryScheduler', from: 47, to: 51, off: 19 },
+    { gap: 1, id: '0:2', n: null, label: '', from: 58, to: null, off: 24, tail: 1 }]);
+  assert.strictEqual(closed.filter((n) => n.t).length, f.items.filter((x) => x.t !== '@').length, 'every line of the diff is there');
+  const text = Array.from({ length: 70 }, (x, i) => `line ${i + 1}`).join('\n');
+  const open = G.nodes(f, { '0:0': 'all' }, text, '0');
+  const ex = open.filter((n) => n.ex);
+  assert.deepStrictEqual([ex.length, ex[0].n, ex[0].o, ex[0].s, ex[9].n, ex[9].o], [10, 13, 8, 'line 13', 22, 17], 'new numbers from the file, old ones by the offset');
+  assert.ok(!open.some((n) => n.gap && n.id === '0:0'));
+  const tail = G.nodes(f, { '0:2': 'all' }, text, '0').filter((n) => n.ex);
+  assert.deepStrictEqual([tail.length, tail[0].n, tail.at(-1).n], [13, 58, 70], 'the end of the file');
+});
+
+test('pairs: removed and added lines side by side, everything else across', () => {
+  const rows = G.pairs([{ t: ' ', s: 'a' }, { t: '-', s: 'b' }, { t: '-', s: 'c' }, { t: '+', s: 'B' }, { gap: 1 }, { t: '+', s: 'd' }]);
+  assert.deepStrictEqual(rows.map((r) => (r.gap ? 'gap' : [r.L && r.L.s, r.R && r.R.s])), [['a', 'a'], ['b', 'B'], ['c', undefined], 'gap', [undefined, 'd']]);
+});
+
+test('tok and paint: keywords, strings, numbers and comments by the file\'s kind, and never raw html', () => {
+  assert.deepStrictEqual(G.tok('const a = "x"; // hi', 'c'), [['const', 'k'], [' ', ''], ['a', ''], [' = ', ''], ['"x"', 's'], ['; ', ''], ['// hi', 'c']]);
+  assert.deepStrictEqual([G.langOf('a/b.ts'), G.langOf('x.py'), G.langOf('README.md'), G.langOf('pnpm-lock.yaml'), G.langOf('data.json'), G.langOf('Makefile')], ['c', 'hash', 'md', 'hash', 'data', G.langOf('Makefile')]);
+  const html = G.paint('if (a < b) return "<b>";', 'c');
+  assert.ok(html.includes('<span class="y-k">if</span>') && html.includes('a &lt; b') && html.includes('&quot;&lt;b&gt;&quot;') && !html.includes('<b>'));
+  assert.strictEqual(G.paint('\t  x = 1', 'c'), '<span class="ws">\t  </span>x = <span class="y-n">1</span>', 'the indentation is one piece');
+  assert.strictEqual(G.esc('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
+});
+
+test('where a thread sits, and how it is said', () => {
+  assert.deepStrictEqual(G.place({ line: 43, startLine: 41, side: 'RIGHT' }), { s: 'n', a: 41, n: 43 });
+  assert.deepStrictEqual(G.place({ line: 7, side: 'LEFT' }), { s: 'o', a: 7, n: 7 });
+  assert.deepStrictEqual(G.place({ line: null, originalLine: 41, originalStartLine: 40, side: 'RIGHT' }), { s: 'n', a: 40, n: 41 }, 'outdated: where it was');
+  assert.strictEqual(G.place({ line: null, originalLine: null }), null);
+  assert.deepStrictEqual([G.stateOf({ resolved: true, outdated: true }), G.stateOf({ outdated: true }), G.stateOf({})], ['resolved', 'outdated', 'open']);
+  assert.deepStrictEqual([G.rangeLabel(3, 3), G.rangeLabel(3, 5, true)], ['line 3', 'Lines 3–5']);
+  assert.strictEqual(G.hunkLine('@@ -1,2 +1,3 @@\n a\n+  const x = 1;'), '  const x = 1;');
+});
+
+test('the words: how long ago, how long it took, how many, who', () => {
+  const now = Date.parse('2031-03-11T12:00:00Z'), both = (d) => [G.ago(d, now), G.agoShort(d, now)];
+  assert.deepStrictEqual(['2031-03-11T11:59:40Z', '2031-03-11T11:20:00Z', '2031-03-11T07:00:00Z', '2031-03-09T12:00:00Z', '2031-01-02T12:00:00Z', '2029-01-02T12:00:00Z', 'x'].map(both),
+    [['just now', '1m'], ['40 minutes ago', '40m'], ['5 hours ago', '5h'], ['2 days ago', '2d'], ['on Jan 2', '2mo'], ['on Jan 2, 2029', '2y'], ['', '']]);
+  assert.deepStrictEqual([G.dur(5), G.dur(123), G.dur(3700), G.dur(null)], ['5s', '2m 03s', '1h 01m', '']);
+  assert.deepStrictEqual([G.initials('maya-okafor'), G.initials('bundle-bot'), G.initials('x'), G.plural(1, 'file'), G.plural(2, 'file'), G.nf(1840)], ['MO', 'BB', 'X', '1 file', '2 files', '1,840']);
+  assert.strictEqual(G.hue('maya-okafor'), G.hue('maya-okafor'));
+  assert.ok(G.hue('maya-okafor') >= 0 && G.hue('maya-okafor') < 360);
+  assert.deepStrictEqual([G.checkLine({ failed: 1, pending: 1, passed: 10 }), G.checkLine({})], ['1 failing, 1 running, 10 passed', 'No checks']);
+  assert.strictEqual(G.reviewLine([{ state: 'approved' }, { state: 'changes_requested' }, { state: 'commented' }, { state: 'pending' }]), '1 approved · 1 requested changes · 1 commented');
+  assert.deepStrictEqual(G.mineGroups([{ n: 1, review: 'approved' }, { n: 2, review: 'changes_requested' }, { n: 3 }, { n: 4, state: 'draft', review: 'approved' }]).map((g) => [g[0], g[2].map((p) => p.n)]),
+    [['Ready to merge', [1]], ['Changes requested', [2]], ['Waiting for review', [3]], ['Drafts', [4]]]);
+});
+
+test('nextTodo: the next file not viewed yet, around the end, or none', () => {
+  const seen = new Set([0, 1, 3]), viewed = (i) => seen.has(i), fl = [0, 1, 2, 3, 4];
+  assert.deepStrictEqual([G.nextTodo(fl, viewed, 1), G.nextTodo(fl, viewed, 2), G.nextTodo(fl, viewed, 4), G.nextTodo(fl, () => true, 2)], [2, 4, 2, -1]);
+});
+
+test('logParts: a file of the pull request named in a log line is a link to its line', () => {
+  const fl = files();
+  assert.deepStrictEqual(G.logParts(' ❯ DeadLetter.put src/queue/dead-letter.ts:15:22', fl), [[' ❯ DeadLetter.put '], ['src/queue/dead-letter.ts:15:22', 3, 15]]);
+  assert.deepStrictEqual(G.logParts('at /home/runner/work/courier/courier/src/queue/retry.ts:34 and node_modules/x/index.js:1:1', fl).filter((p) => p.length > 1).map((p) => [p[1], p[2]]), [[0, 34]], 'a longer path that ends in it; a file that is not in the pull request stays text');
+  assert.deepStrictEqual(G.logParts('nothing here', fl), [['nothing here']]);
+});
+
+test('Send to chat: a thread with its code and who said what; a failing check with its step and log', () => {
+  const pr = { repo: 'kestrel-labs/courier', n: 482, url: 'https://github.com/kestrel-labs/courier/pull/482' };
+  const said = G.chatThread(pr, { p: 'src/queue/retry.ts', name: 'retry.ts' }, { line: 43, startLine: 41, side: 'RIGHT', url: 'https://github.com/kestrel-labs/courier/pull/482#discussion_r1' }, ['a', 'b'], [{ who: 'tomas-lind', text: 'Why?' }, { who: 'maya-okafor', text: 'Because.' }]);
+  assert.strictEqual(said, 'Review thread on kestrel-labs/courier#482, src/queue/retry.ts, lines 41–43:\n\n```ts\na\nb\n```\n\ntomas-lind: Why?\n\nmaya-okafor: Because.\n\nhttps://github.com/kestrel-labs/courier/pull/482#discussion_r1');
+  assert.match(G.chatThread(pr, { p: 'a.ts', name: 'a.ts' }, { line: null, originalLine: 3, outdated: true }, null, []), /a\.ts, line 3 \(outdated: the code changed since\):\n\nhttps:\/\/github\.com\/kestrel-labs\/courier\/pull\/482$/);
+  const check = G.chatCheck(pr, { workflow: 'CI', name: 'unit (sqlite store)' }, { sha: '7be44d0aaaaaaaa', failed: { n: 4, of: 6, name: 'Run pnpm test' }, log: { command: 'pnpm test --store sqlite', exit: 1, lines: ['FAIL x', 'boom'] }, annotations: [{ path: 'a.ts', line: 3, message: 'bad' }] });
+  assert.strictEqual(check, 'The check "CI / unit (sqlite store)" is failing on kestrel-labs/courier#482 (7be44d0).\nStep 4 of 6 failed: pnpm test --store sqlite (exit code 1)\n\na.ts:3 bad\n\n```\nFAIL x\nboom\n```');
+  assert.strictEqual(G.chatCheck(pr, { name: 'lint' }, null), 'The check "lint" is failing on kestrel-labs/courier#482.');
+  assert.strictEqual(G.draftHtml('Use `x` <now>\nok'), '<p>Use <code>x</code> &lt;now&gt;<br>ok</p>');
+});
