@@ -754,6 +754,10 @@ export function mount(AM) {
     fit.fit();
     pws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + `/pty?t=${encodeURIComponent(t)}&cols=${term.cols}&rows=${term.rows}`);
     pws.onmessage = (e) => term.write(e.data);
+    // Keys typed while it connects (right after a shortcut brought the terminal up) wait for it, in order.
+    const sock = pws;
+    sock.early = [];
+    sock.onopen = () => { for (const d of sock.early.splice(0)) sock.send(JSON.stringify({ type: 'in', data: d })); };
     pws.onclose = () => term && term.write('\r\n\x1b[2m[detached]\x1b[0m\r\n');
     term.onData((d) => tx(applyMods(d)));
     term.onResize(({ cols, rows }) => pws.readyState === 1 && pws.send(JSON.stringify({ type: 'resize', cols, rows })));
@@ -774,7 +778,11 @@ export function mount(AM) {
     term = fit = pws = termT = ro = null;
     $('#xterm').innerHTML = '';
   }
-  const tx = (d) => pws && pws.readyState === 1 && pws.send(JSON.stringify({ type: 'in', data: d }));
+  const tx = (d) => {
+    if (!pws) return;
+    if (pws.readyState === 1) pws.send(JSON.stringify({ type: 'in', data: d }));
+    else if (pws.readyState === 0 && pws.early.length < 256) pws.early.push(d);
+  };
 
   // Touch scrolling: scrollback in the normal buffer, wheel events when the app tracks the mouse.
   (() => {
@@ -888,6 +896,75 @@ export function mount(AM) {
   }
 
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMenu(); $('#sheet').hidden = true; } });
+
+  // ---------- shortcuts (keys.js; the bindings are in Settings → Keyboard) ----------
+  const shortcuts = AM.keys;
+  // Push-to-talk: the mic of what is on screen, the composer's in chat and the input line's in the terminal,
+  // held open by the key. Not there without a dictation server, nor while the blocked card has the composer's place.
+  let ptt = null;
+  shortcuts.handle('voice.ptt', {
+    there: () => !!voiceFor(AM.space()).stt.url,
+    when: () => !!cur && (cur.mode === 'term' || !$('#chat').classList.contains('blk')),
+    start() {
+      const m = cur.mode === 'term' ? terminalMic : mic;
+      if (m.active()) return; // a take the button started stays the button's
+      if (m === terminalMic && $('#tline').hidden) { $('#tline').hidden = false; renderKeys(); }
+      ptt = m;
+      m.begin();
+    },
+    stop() { const m = ptt; ptt = null; if (m) m.stop(); },
+  });
+  // Esc, in this order: a take being recorded is discarded, a reply being read aloud stops, the agent is
+  // interrupted. One thing per press. Anything else that owns the key (a sheet, a menu, another field, the
+  // terminal) keeps it: the handler says "not mine".
+  const elsewhere = () => {
+    if ([...$('#overlays').children].some((el) => el.getClientRects().length)) return true;
+    if (document.querySelector('#sidemenu:not([hidden])') || document.body.classList.contains('picking')) return true;
+    const a = document.activeElement;
+    return !!a && a !== document.body && a !== input && (a.matches('input, textarea, select, .editing') || a.isContentEditable);
+  };
+  const stopped = new Map(); // terminal -> when its interrupt went: a second Esc right after must not reach the agent's prompt
+  async function interrupt(t) {
+    if (Date.now() - (stopped.get(t) || 0) < 1500) return;
+    stopped.set(t, Date.now());
+    try {
+      const r = await fetch('/api/interrupt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ t }) });
+      const out = await r.json().catch(() => ({}));
+      toast(r.ok ? 'Interrupted' : out.error || 'Could not interrupt');
+    } catch { toast('Could not interrupt'); }
+  }
+  shortcuts.handle('chat.interrupt', () => {
+    for (const m of [mic, terminalMic]) if (m.active()) { m.discard(); return; }
+    if (!cur || cur.mode !== 'chat' || elsewhere()) return false;
+    if (speech.active) { speech.stop(); return; }
+    const t = findT(cur.t);
+    if (!t || t.state !== 'live' || t.status !== 'working') return false;
+    interrupt(cur.t);
+  });
+  shortcuts.handle('chat.focus', () => {
+    if (!cur) return false;
+    const f = cur.mode === 'term' ? term : $('#chat').classList.contains('blk') ? document.querySelector('#blocked textarea') : input;
+    if (!f) return false;
+    f.focus();
+  });
+  shortcuts.handle('view.toggle', () => {
+    if (!cur) return false;
+    AM.select({ mode: cur.mode === 'chat' ? 'term' : 'chat' });
+    // The keyboard goes with it: into the terminal, or back to the composer.
+    if (cur.mode === 'term') { if (term) term.focus(); } else if (!$('#chat').classList.contains('blk')) input.focus();
+  });
+  shortcuts.handle('voice.read', () => {
+    if (!cur || cur.mode !== 'chat') return false;
+    if (!tts) { toast('Read-aloud is not set up: Settings → Voice'); return; }
+    const last = chat.items.findLast((i) => i.role === 'assistant' && i.text);
+    if (!last) { toast('No reply to read yet'); return; }
+    speech.toggle('a:' + last.id, last.text, AM.sel.space);
+  });
+  shortcuts.handle('voice.auto', () => {
+    if (!cur) return false;
+    if (!tts) { toast('Read-aloud is not set up: Settings → Voice'); return; }
+    $('#autoread').click();
+  });
   syncSend(); dockHeight();
   onSelect();
 }

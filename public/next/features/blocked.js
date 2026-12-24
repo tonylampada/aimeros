@@ -18,6 +18,7 @@ export function mount(AM) {
   let answered = null; // the address answered from here, until its card goes
   const drafts = new Map(); // `${t}|${option id}` -> text in a free-text field
   let asked = null; // the address GET /api/blocked was last asked for, this blocked spell
+  let drawnAt = 0; // when the card on screen last changed what it asks
 
   const sel = () => AM.sel;
   const term = (t) => (AM.terminals || []).find((x) => x.address === t);
@@ -55,6 +56,7 @@ export function mount(AM) {
     if (shown && shown.t === t && shown.json === json && !el.hidden) return;
     draw(t, card);
     shown = { t, json };
+    drawnAt = Date.now();
   }
 
   function hide() {
@@ -148,6 +150,30 @@ export function mount(AM) {
     const card = cards.get(shown.t);
     if (card) draw(shown.t, card);
   }
+
+  // Keys (keys.js): a digit picks the option with that number, Enter the highlighted one. Only a key the user
+  // pressed counts (the actions are `trusted`), only while the card is on screen and the focus is in no field
+  // (the registry's rule for keys that type), and never within a moment of the card coming up or changing: a key
+  // already on its way down was meant for something else. The server reads the screen again before any key goes.
+  const options = () => (shown && !el.hidden && !sending && Date.now() - drawnAt > 400 && (cards.get(shown.t) || {}).options) || [];
+  AM.keys.handle('blocked.pick', {
+    when: () => !el.hidden,
+    run(e) {
+      const o = options().find((x) => String(x.n) === e.key);
+      if (!o) return false;
+      if (!o.free) return void pick(o.id);
+      const ta = [...el.querySelectorAll('form.bf textarea')].find((x) => x.dataset.opt === o.id);
+      if (ta) ta.focus(); // this one takes words: the field, not an answer
+    },
+  });
+  AM.keys.handle('blocked.primary', {
+    when: () => !el.hidden,
+    run() {
+      const o = options().find((x) => x.primary && !x.free);
+      if (!o) return false;
+      pick(o.id);
+    },
+  });
 
   new ResizeObserver(() => { if (!el.hidden) document.documentElement.style.setProperty('--dockh', el.offsetHeight + 'px'); }).observe(el);
   render();

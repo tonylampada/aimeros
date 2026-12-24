@@ -60,6 +60,8 @@ The sidebar's menu shows how much of Claude's and Codex's limits you have used, 
 
 Configure dictation and spoken replies in **Settings → Voice**, globally or for one space. Empty service URLs turn them off. The [voice setup guide](skill/voice-setup.md) covers local Whisper and VoxCPM services and the CLI; for the services themselves, see [whisper_server](https://github.com/tonylampada/whisper_server) (dictation) and [voxbench](https://github.com/tonylampada/voxbench) (VoxCPM2, read aloud). Microphone access requires HTTPS or localhost. On Tailscale, `tailscale serve` gives you HTTPS.
 
+Press **?** for the keyboard shortcuts: a quick switcher (⌘K, or Alt+K on Windows and Linux), tabs and spaces, the blocked card's 1–9, Esc to interrupt, and push-to-talk (hold Right ⌥, or Ctrl+Space). They work from inside the terminal, and keys that are no shortcut still reach your shell. Change or turn off any of them, per device, in **Settings → Keyboard**.
+
 Push notifications from agents (`aimeros notify`) need HTTPS too, and on iPhone the Home Screen web app: see [notifications](docs/notifications.md), then **Settings → Notifications → Enable**.
 
 ## Browser extension

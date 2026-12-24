@@ -610,6 +610,10 @@ export function mountMic({
     active: () => !micResting(state),
     send: () => finish('send'),
     discard,
+    // Push-to-talk (chat.js): the key going down is begin(), its release stop(). A release before the
+    // microphone opened drops the take; after, it is ■: the words land at the caret and nothing is sent.
+    begin,
+    stop() { if (state === 'opening') discard(); else if (state === 'recording') finish('edit'); },
     reset() { settle(); drop(); go('discard'); say(''); },
     // what happened lately, oldest first (the ?micdebug line)
     log: () => log.slice(),

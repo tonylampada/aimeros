@@ -2,6 +2,7 @@
 // It owns the /live socket, the latest state, the selection (mirrored in the hash), the theme on :root,
 // and the shared UI helpers and gestures.
 import { THEMES, themeVars } from '/assets/themes.js';
+import { keys } from '/assets/keys.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -55,6 +56,7 @@ const ICONS = {
   palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7c0-4.2-3.8-7.3-8.5-7.3z"/><circle cx="7.5" cy="11" r="1.2" class="f"/><circle cx="10" cy="7.3" r="1.2" class="f"/><circle cx="14.5" cy="7.3" r="1.2" class="f"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0"/>',
   volume: '<path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 9.5h.01M9.3 9.5h.01M12.6 9.5h.01M15.9 9.5h.01M18 9.5h.01M6 12.2h.01M9.3 12.2h.01M12.6 12.2h.01M15.9 12.2h.01M18 12.2h.01M8 15h8"/>',
   puzzle: '<path d="M9.5 4.5a2 2 0 0 1 4 0V6h4v4h-1.5a2 2 0 0 0 0 4H17.5v4.5h-12V14H7a2 2 0 0 0 0-4H5.5V6h4z"/>',
 };
 const icon = (n, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}">${ICONS[n] || ''}</svg>`;
@@ -359,6 +361,8 @@ export const AM = {
   space: () => spaceById(AM.sel.space),
   conv: () => findConv(AM.sel.conv),
   on, emit, api, get, send,
+  // Keyboard shortcuts (keys.js): a feature gives an action its handler with AM.keys.handle(id, …).
+  keys,
   // On the phone, which of the two the one column shows. main.js draws the header switch from the event.
   phone(mode) { const m = mode === 'panes' ? 'panes' : 'chat'; document.body.dataset.m = m; emit('phone', m); },
   ui: {

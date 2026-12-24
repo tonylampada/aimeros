@@ -7,6 +7,7 @@ import { mountVoiceSettings } from './voice-settings.js';
 import { voiceFor } from './voice.js';
 import { mountNotifySettings, registerPush, trackPush, globalPush } from './notify-settings.js';
 import { mountSoundSettings } from './sound-settings.js';
+import { mountKeySettings, stopKeyCapture } from './keys-settings.js';
 import { row, group, source, note } from './settings-kit.js';
 
 const NARROW = '(max-width: 639px)';
@@ -32,6 +33,9 @@ export function mount(AM) {
     { id: 'sounds', label: 'Sounds', icon: 'volume', scoped: true,
       over: (sp) => !!sp.sounds, sig: (space) => [space && space.sounds, AM.sounds.global],
       mount: (box, space) => { box.innerHTML = '<div id="sounds"></div>'; mountSoundSettings(AM, box.firstChild, space); } },
+    // This device's own (AM.keys, localStorage), so global only. Push-to-talk's row says when dictation is not set up.
+    { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', scoped: false, over: () => false, sig: () => [AM.keys.rev(), !!voiceFor(AM.space()).stt.url],
+      mount: (box) => mountKeySettings(AM, box) },
     // Global only: the extension's settings kept on the server, and what its content script says about itself on this page.
     { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext, shared],
       mount: extension },
@@ -238,8 +242,10 @@ export function mount(AM) {
   }
 
   // ---------- open, sections, close: each step that a back gesture should undo is a history entry ----------
+  // want: "space" opens on the space's scope; {section} opens on that section.
   function open(want) {
-    if (isOpen()) { if (want === 'space' && AM.space()) scope = 'space'; return draw(); }
+    const to = want && typeof want === 'object' && SECTIONS.some((s) => s.id === want.section) ? want.section : null;
+    if (isOpen()) { if (want === 'space' && AM.space()) scope = 'space'; return to ? go(to) : draw(); }
     AM.ui.closeOverlays();
     scope = want === 'space' && AM.space() ? 'space' : 'global';
     section = narrow() ? null : SECTIONS[0].id;
@@ -255,6 +261,7 @@ export function mount(AM) {
     history.pushState({ amSettings: 1 }, '');
     depth = 1;
     draw(true);
+    if (to) go(to);
     if (!narrow()) el.querySelector('[data-dismiss]').focus({ preventScroll: true });
   }
 
@@ -272,6 +279,7 @@ export function mount(AM) {
   }
 
   function teardown() {
+    stopKeyCapture();
     if (picker && picker.shown()) picker.hide();
     picker = null;
     if (el) el.remove();
@@ -328,6 +336,7 @@ export function mount(AM) {
     if (SECTIONS.some((s) => s.id === linked)) setTimeout(() => { open(); go(linked); });
   }
   AM.on('voice', () => draw());
+  AM.keys.on(() => draw());
   AM.on('live', (m) => { if (m.type === 'settings') setTimeout(() => draw()); }); // after sounds.js took it
   AM.on('state', () => { if (isOpen() && !(picker && picker.shown())) restore(); draw(); });
   AM.on('select', () => draw());

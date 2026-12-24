@@ -4,10 +4,24 @@
 // (lib/routes/edit.js) refuses it when the file changed on disk since. A change on disk reloads a clean editor
 // and asks a dirty one what to do.
 
+import { keys } from '/assets/keys.js';
+
 let cm = null;
 const load = () => (cm = cm || import('./vendor/codemirror.js').catch((e) => { cm = null; throw e; }));
 
 const dirty = new Set(); // editors with unsaved changes, for the leave-the-page warning
+// "Save in the editor" (keys.js, Ctrl/Cmd+S unless changed in Settings → Keyboard): the editor the focus is in,
+// else the one of the pane on screen when the focus is in no other field. With no editor the key is the browser's.
+const editors = new WeakMap(); // .ed root -> its api
+keys.handle('editor.save', () => {
+  const a = document.activeElement;
+  const mine = a && a.closest && a.closest('.ed');
+  const typing = a && a !== document.body && (a.matches('input, textarea, select') || a.isContentEditable);
+  const root = mine || (!typing && document.querySelector('#view .pane.on .ed'));
+  const ed = root && editors.get(root);
+  if (!ed) return false;
+  ed.save(false);
+});
 addEventListener('beforeunload', (e) => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; } });
 
 const coarse = () => matchMedia('(max-width: 899px), (pointer: coarse)').matches;
@@ -95,7 +109,6 @@ export async function makeEditor(p, { preview, onDirty } = {}) {
         c.dropCursor(), c.indentOnInput(), c.bracketMatching(), c.closeBrackets(), c.highlightActiveLine(),
         c.highlightSelectionMatches(), c.search({ top: true }), c.syntaxHighlighting(highlighter(c)),
         c.keymap.of([
-          { key: 'Mod-s', preventDefault: true, run: () => { save(false); return true; } },
           ...c.closeBracketsKeymap, ...c.defaultKeymap, ...c.searchKeymap, ...c.historyKeymap, c.indentWithTab,
         ]),
         lang.of(c.languageFor(name) || []), wrap.of(wrapOn ? c.EditorView.lineWrapping : []),
@@ -128,15 +141,13 @@ export async function makeEditor(p, { preview, onDirty } = {}) {
     view.dispatch({ effects: wrap.reconfigure(on ? c.EditorView.lineWrapping : []) });
   });
   wrapBtn.setAttribute('aria-pressed', wrapOn);
-  const saveBtn = button('Save', 'Save (Ctrl+S)', () => save(false));
+  const saveKey = keys.label('editor.save');
+  const saveBtn = button('Save', saveKey ? `Save (${saveKey})` : 'Save', () => save(false));
   saveBtn.className = 'esave';
   const findBtn = button('Find', 'Find and replace', () => { c.openSearchPanel(view); });
   if (preview) bar.append(button('Preview', 'Show the rendered file', preview));
   bar.append(status, el('span', 'espace'), findBtn, wrapBtn, saveBtn);
   if (readOnly) { status.textContent = src.why || 'Read only'; saveBtn.disabled = true; }
-  root.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); save(false); }
-  });
 
   function say(text, actions = []) {
     banner.replaceChildren(el('span', null, text), ...actions);
@@ -215,7 +226,8 @@ export async function makeEditor(p, { preview, onDirty } = {}) {
     text: () => view.state.sliceDoc(),
     check, save,
     focus: () => view.focus(),
-    destroy() { clearTimeout(timer); dirty.delete(api); view.destroy(); },
+    destroy() { clearTimeout(timer); dirty.delete(api); editors.delete(root); view.destroy(); },
   };
+  editors.set(root, api);
   return api;
 }

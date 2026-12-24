@@ -95,6 +95,8 @@ async function play(job) {
 }
 
 export const speech = {
+  // Something is being read aloud, or waits to be.
+  get active() { return !!current; },
   get auto() { return localStorage.autoRead === '1'; },
   set auto(on) {
     localStorage.autoRead = on ? '1' : '0';
