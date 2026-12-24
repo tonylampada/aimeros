@@ -1,0 +1,19 @@
+diff --git a/src/engine.js b/src/engine.js
+index 1111111..2222222 100644
+--- a/src/engine.js
++++ b/src/engine.js
+@@ -1,4 +1,6 @@
+-const thrust = 1;
++// Twice the push.
++const THRUST = 2;
++const thrust = THRUST;
+ const nozzle = require("./nozzle");
+ 
+ function burn(seconds) {
+diff --git a/docs/nozzle.md b/docs/nozzle.md
+new file mode 100644
+--- /dev/null
++++ b/docs/nozzle.md
+@@ -0,0 +1,2 @@
++# Nozzle
++It points down.

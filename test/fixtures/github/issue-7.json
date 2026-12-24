@@ -1,0 +1,22 @@
+{
+  "data": {
+    "viewer": { "login": "octo-tester" },
+    "repository": {
+      "nameWithOwner": "acme/rocket",
+      "issueOrPullRequest": {
+        "__typename": "Issue", "id": "I_made_up_7", "number": 7, "url": "https://github.com/acme/rocket/issues/7",
+        "title": "Nozzle rattles above mach 2", "state": "OPEN", "stateReason": null,
+        "createdAt": "2031-02-20T10:00:00Z", "updatedAt": "2031-02-21T10:00:00Z", "closedAt": null,
+        "author": { "login": "hubot-test", "avatarUrl": null },
+        "bodyHTML": "<p>It rattles. Steps:</p><ol><li>Go fast</li><li>Listen</li></ol>",
+        "labels": { "nodes": [{ "name": "bug", "color": "d73a4a", "description": "Something is not working" }, { "name": "propulsion", "color": "0e8a16", "description": null }] },
+        "assignees": { "nodes": [{ "login": "mona-test", "avatarUrl": null }] },
+        "milestone": { "title": "Launch 3" },
+        "comments": { "totalCount": 2, "nodes": [
+          { "id": "IC_10", "databaseId": 7010, "author": { "login": "mona-test", "avatarUrl": null }, "bodyHTML": "<p>Reproduced.</p>", "createdAt": "2031-02-20T12:00:00Z", "url": "https://github.com/acme/rocket/issues/7#issuecomment-7010" },
+          { "id": "IC_11", "databaseId": 7011, "author": { "login": "octo-tester", "avatarUrl": null }, "bodyHTML": "<p>Fix in <a href=\"https://github.com/acme/rocket/pull/12\">#12</a>.</p>", "createdAt": "2031-02-21T10:00:00Z", "url": "https://github.com/acme/rocket/issues/7#issuecomment-7011" }
+        ] }
+      }
+    }
+  }
+}

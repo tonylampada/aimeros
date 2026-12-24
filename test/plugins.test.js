@@ -372,7 +372,7 @@ test('http', async (h) => {
   await h.test('the list: built-ins and the folder of the user, everything off', async () => {
     const { dir, plugins: list } = await t.get('/api/plugins');
     assert.strictEqual(dir, t.pluginsDir);
-    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
+    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['github', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
     assert.deepStrictEqual((await t.get('/api/state')).plugins, []);
     assert.strictEqual((await raw('/api/plugins/dice/roll')).status, 404);
     assert.strictEqual((await raw('/plugins/dice/board.html')).status, 404);
@@ -472,6 +472,7 @@ test('http', async (h) => {
   await h.test('aimeros plugins: what is there, and what the enabled ones can do', async () => {
     const r = await run(['plugins']);
     assert.strictEqual(r.code, 0);
+    assert.match(r.stdout, /^github {2}disabled {2}GitHub /m);
     assert.match(r.stdout, /^dice {2}enabled {2}Dice 0\.3\.0 {2}— Rolls\.\n {2}aimeros dc board <game>\n {2}aimeros dc sheet <file> {3}A score sheet\n {2}aimeros dc say\n {2}view {2}plugin:dice\/board {3}Board/m);
     assert.match(r.stderr, /Settings → Plugins/);
     assert.strictEqual((await run(['plugins', 'skill', 'dice'])).stdout, DICE['SKILL.md']);

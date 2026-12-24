@@ -1,0 +1,347 @@
+// The GitHub plugin's backend (plugins/github): what names a pull request, GitHub's answers made plain, and its
+// routes and CLI verbs against a stand-in for gh (test/fixtures/github/fake-gh.js). Everything GitHub "says"
+// here is made up; nothing reaches the network.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile, execFileSync } = require('child_process');
+const { parseRef, parseRemote, isRepo } = require('../plugins/github/lib/ref');
+const shape = require('../plugins/github/lib/shape');
+
+const FIX = path.join(__dirname, 'fixtures', 'github');
+const BIN = path.join(__dirname, '..', 'bin', 'aimeros');
+const fixture = (f) => JSON.parse(fs.readFileSync(path.join(FIX, f), 'utf8')).data;
+
+// ---------- what names a pull request or an issue ----------
+test('parseRef: a URL, owner/repo#n, a number', () => {
+  const pr = (repo, n, host = null) => ({ host, repo, n, kind: 'pr' });
+  assert.deepStrictEqual(parseRef('https://github.com/acme/rocket/pull/123'), pr('acme/rocket', 123, 'github.com'));
+  assert.deepStrictEqual(parseRef('https://github.com/acme/rocket/pull/123/files#diff-abc'), pr('acme/rocket', 123, 'github.com'));
+  assert.deepStrictEqual(parseRef(' http://www.github.com/acme/rocket/pull/123?w=1 '), pr('acme/rocket', 123, 'github.com'));
+  assert.deepStrictEqual(parseRef('github.com/acme/rocket/pull/7'), pr('acme/rocket', 7, 'github.com'));
+  assert.deepStrictEqual(parseRef('https://git.corp.example:8443/Team-1/my.repo_x/pull/9'), pr('Team-1/my.repo_x', 9, 'git.corp.example'));
+  assert.deepStrictEqual(parseRef('https://github.com/acme/rocket/issues/45#issuecomment-1'), { host: 'github.com', repo: 'acme/rocket', n: 45, kind: 'issue' });
+  assert.deepStrictEqual(parseRef('acme/rocket/pull/5'), pr('acme/rocket', 5));
+  assert.deepStrictEqual(parseRef('acme/rocket#123'), { host: null, repo: 'acme/rocket', n: 123, kind: null });
+  assert.deepStrictEqual(parseRef('#123'), { host: null, repo: null, n: 123, kind: null });
+  assert.deepStrictEqual(parseRef('123'), { host: null, repo: null, n: 123, kind: null });
+  assert.deepStrictEqual(parseRef(123), { host: null, repo: null, n: 123, kind: null });
+  for (const bad of ['', null, 'abc', '0', '-3', '1.5', '99999999999', 'acme#1', 'acme/rocket', 'acme/rocket#', 'acme/rocket#x', 'https://github.com/acme/rocket', 'https://github.com/acme/rocket/commit/1',
+    'https://github.com/acme/../pull/1', 'acme/..#1', '-acme/rocket#1', 'file:///acme/rocket/pull/1', 'acme/rocket/pull/1; rm -rf', 'a b/c#1']) {
+    assert.strictEqual(parseRef(bad), null, String(bad));
+  }
+});
+
+test('parseRemote: every spelling git prints, and never the credentials in it', () => {
+  const at = (repo, host = 'github.com') => ({ host, repo });
+  assert.deepStrictEqual(parseRemote('git@github.com:acme/rocket.git'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('git@github.com:acme/rocket\n'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('https://github.com/acme/rocket.git'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('https://github.com/acme/rocket/'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('https://someone:made-up-secret@github.com/acme/rocket.git'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('ssh://git@GitHub.com:22/acme/rocket.git'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('git://github.com/acme/rocket.git'), at('acme/rocket'));
+  assert.deepStrictEqual(parseRemote('git@git.corp.example:team/my.repo.git'), at('team/my.repo', 'git.corp.example'));
+  for (const bad of ['', null, '/srv/git/rocket.git', '../rocket', 'git@github.com:rocket.git', 'https://github.com/acme', 'https://github.com/a/b/c.git']) assert.strictEqual(parseRemote(bad), null, String(bad));
+  assert.ok(isRepo('acme/rocket') && !isRepo('acme/rocket/x') && !isRepo('acme/..') && !isRepo('acme rocket/x') && !isRepo(null));
+});
+
+// ---------- GitHub's answers made plain ----------
+test('shape.pr: state, branches, checks with failures first, threads, files, timeline, who is looking', () => {
+  const p = shape.pr(fixture('pr-12.json'));
+  assert.deepStrictEqual([p.repo, p.n, p.state, p.base, p.head, p.headSha.length, p.mergeable], ['acme/rocket', 12, 'open', 'main', 'mona-test:more-thrust', 40, 'mergeable']);
+  assert.deepStrictEqual([p.additions, p.deletions, p.changedFiles, p.filesTotal], [41, 7, 4, 4]);
+  assert.deepStrictEqual(p.author, { login: 'mona-test', avatar: 'https://avatars.example/mona.png' });
+  const c = p.checks;
+  assert.deepStrictEqual([c.state, c.total, c.passed, c.failed, c.pending, c.skipped], ['fail', 5, 2, 1, 1, 1]);
+  assert.deepStrictEqual(c.items.map((i) => [i.name, i.state]), [['lint', 'fail'], ['e2e', 'pending'], ['deploy/preview', 'pass'], ['unit', 'pass'], ['docs', 'skipped']]);
+  assert.deepStrictEqual(c.items[0], { name: 'lint', workflow: 'CI', state: 'fail', detail: 'failure', url: 'https://ci.example/lint', seconds: 20 });
+  assert.deepStrictEqual(c.items[2], { name: 'deploy/preview', workflow: null, state: 'pass', detail: 'Preview is up', url: 'https://preview.example/12', seconds: null });
+  assert.deepStrictEqual(p.review, { decision: 'changes_requested', reviewers: [{ login: 'hubot-test', avatar: null, state: 'changes_requested', at: '2031-03-02T08:00:00Z' }], requested: ['octo-tester', 'propulsion'] });
+  assert.deepStrictEqual(p.threads.map((t) => [t.id, t.path, t.side, t.line, t.originalLine, t.resolved, t.outdated, t.resolvedBy, t.comments.length]),
+    [['T_1', 'src/engine.js', 'RIGHT', 3, 3, false, false, null, 2], ['T_2', 'src/engine.js', 'LEFT', null, 9, true, true, 'mona-test', 1]]);
+  assert.strictEqual(p.threads[0].comments[0].dbId, 9001);
+  assert.match(p.threads[0].hunk, /^@@ -1,4 \+1,6 @@/);
+  assert.strictEqual(p.threads[1].comments[0].author.login, 'ghost', 'a deleted account');
+  assert.deepStrictEqual(p.files.map((f) => [f.path, f.change, f.generated]), [['src/engine.js', 'modified', false], ['docs/nozzle.md', 'added', false], ['package-lock.json', 'modified', true], ['src/old-valve.js', 'deleted', false]]);
+  assert.deepStrictEqual(p.timeline.map((t) => t.type), ['commit', 'review_requested', 'comment', 'review', 'force_push', 'commit']);
+  assert.deepStrictEqual(p.timeline[0], { type: 'commit', sha: 'c'.repeat(40), short: 'ccccccc', message: 'Double the thrust', at: '2031-03-01T09:50:00Z', author: { login: 'mona-test', avatar: null }, checks: 'success' });
+  assert.deepStrictEqual(p.timeline[5].author, { login: 'Mona Test', avatar: null }, 'a commit by someone GitHub does not know');
+  assert.deepStrictEqual(p.timeline[3].state, 'changes_requested');
+  assert.deepStrictEqual(p.viewer, { login: 'octo-tester', isAuthor: false, canWrite: true });
+  assert.strictEqual(p.labels[0].name, 'propulsion');
+});
+
+test('shape.pr: merged, closed, draft; a repository without that number is null', () => {
+  const d = fixture('pr-12.json'), p = d.repository.pullRequest;
+  const state = (patch) => shape.pr({ ...d, repository: { ...d.repository, pullRequest: { ...p, ...patch } } }).state;
+  assert.strictEqual(state({ isDraft: true }), 'draft');
+  assert.strictEqual(state({ closed: true, state: 'CLOSED' }), 'closed');
+  assert.strictEqual(state({ closed: true, merged: true, state: 'MERGED' }), 'merged');
+  assert.strictEqual(shape.pr({ repository: { pullRequest: null } }), null);
+  assert.strictEqual(shape.pr({ repository: null }), null);
+  assert.strictEqual(shape.pr({ ...d, repository: { ...d.repository, viewerPermission: 'READ' } }).viewer.canWrite, false);
+  assert.deepStrictEqual(shape.checks(null), { state: 'none', total: 0, passed: 0, failed: 0, pending: 0, skipped: 0, items: [] });
+});
+
+test('shape.issue and shape.rows', () => {
+  const i = shape.issue(fixture('issue-7.json'));
+  assert.deepStrictEqual([i.repo, i.n, i.state, i.milestone, i.commentsTotal, i.comments.length], ['acme/rocket', 7, 'open', 'Launch 3', 2, 2]);
+  assert.deepStrictEqual(i.labels[1], { name: 'propulsion', color: '0e8a16', description: '' });
+  assert.deepStrictEqual(i.assignees, [{ login: 'mona-test', avatar: null }]);
+  assert.deepStrictEqual(shape.issue({ repository: { nameWithOwner: 'acme/rocket', issueOrPullRequest: { __typename: 'PullRequest', number: 12 } } }), { pull: true, repo: 'acme/rocket', n: 12 });
+  assert.strictEqual(shape.issue({ repository: { issueOrPullRequest: null } }), null);
+  const l = fixture('list.json');
+  assert.deepStrictEqual(shape.rows(l.asked).map((r) => [r.repo, r.n, r.state, r.checks, r.review, r.comments]), [['acme/rocket', 12, 'open', 'fail', 'changes_requested', 1]], 'a search hit that is no pull request is left out');
+  assert.deepStrictEqual(shape.rows(l.mine).map((r) => [r.n, r.state, r.checks]), [[15, 'draft', 'pending']]);
+  assert.deepStrictEqual(shape.rows(l.here).map((r) => r.checks), ['fail', 'none']);
+});
+
+test('isGenerated: lock files, build output and snapshots, not the code beside them', () => {
+  for (const f of ['package-lock.json', 'web/yarn.lock', 'Cargo.lock', 'go.sum', 'dist/app.js', 'pkg/vendor/x/y.go', 'app.min.js', 'app.js.map', 'test/__snapshots__/a.test.js.snap', 'api/v1/thing.pb.go', 'proto/thing_pb2.py', 'src/schema.generated.ts']) assert.ok(shape.isGenerated(f), f);
+  for (const f of ['src/engine.js', 'lock.js', 'docs/build.md', 'src/distance.js', 'package.json', 'vendor.js', '']) assert.ok(!shape.isGenerated(f), f);
+});
+
+// ---------- the routes and the CLI, on a real server with the stand-in for gh ----------
+const { boot } = require('./helpers/core');
+test('backend', async (h) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-gh-'));
+  const log = path.join(tmp, 'calls.jsonl'), mode = path.join(tmp, 'mode');
+  Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_LOG: log, FAKE_GH_OUT: mode });
+  const t = await boot({ spaces: [{ name: '🚀 Rocket', tabs: 1 }] });
+  h.after(async () => { await t.stop(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const space = t.spaces[0].id;
+  const G = '/api/plugins/github';
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const reset = () => fs.writeFileSync(log, '');
+  const routeOf = (c) => c.args[c.args.length - 1];
+  const run = (args, cwd = t.folder) => new Promise((ok) => {
+    execFile(process.execPath, [BIN, ...args], { env: { ...t.env, HC_TERMINAL_ID: t.spaces[0].tabs[0].terminal }, cwd }, (err, stdout, stderr) => ok({ code: err ? err.code : 0, stdout, stderr }));
+  });
+  const PR = `repo=acme/rocket&n=12`;
+
+  await h.test('off: no route; on: the status says who gh is logged in as', async () => {
+    assert.strictEqual((await fetch(t.url + G + '/status')).status, 404);
+    const p = await t.api('/api/plugin/enable', { id: 'github' });
+    assert.deepStrictEqual([p.status, p.health], ['enabled', { ok: true, text: 'gh is logged in to github.com as octo-tester', hint: null }]);
+    assert.deepStrictEqual(await t.get(G + '/status'), { installed: true, loggedIn: true, user: 'octo-tester', host: 'github.com', hint: null });
+  });
+
+  await h.test('a pull request: asked once, kept briefly, asked again when told to', async () => {
+    reset();
+    const p = await t.get(`${G}/pr?${PR}`);
+    assert.deepStrictEqual([p.repo, p.n, p.title, p.checks.failed, p.threads.length], ['acme/rocket', 12, 'Double the thrust and document the nozzle', 1, 2]);
+    await t.get(`${G}/pr?${PR}`);
+    await Promise.all([t.get(`${G}/pr?repo=ACME/Rocket&n=12`), t.get(`${G}/pr?${PR}`)]);
+    assert.strictEqual(calls().length, 1, 'one call to GitHub for four asks');
+    const c = calls()[0];
+    assert.deepStrictEqual(c.args.slice(0, 2), ['api', 'graphql']);
+    // Strings raw, the number typed: a name can never be read as a file or a flag by gh.
+    assert.ok(c.args.join(' ').includes('-f owner=acme -f name=rocket -F n=12'));
+    await t.get(`${G}/pr?${PR}&fresh=1`);
+    assert.strictEqual(calls().length, 2);
+    await assert.rejects(() => t.get(`${G}/pr?repo=acme/rocket&n=404`), { status: 404, message: 'acme/rocket has no pull request #404' });
+    for (const bad of ['repo=acme&n=1', 'repo=acme/rocket', 'repo=acme/rocket&n=0', 'repo=acme/rocket&n=1.5', 'repo=acme/rocket/../x&n=1', 'repo=-x/y&n=1']) await assert.rejects(() => t.get(`${G}/pr?${bad}`), { status: 400 }, bad);
+  });
+
+  await h.test('the diff: one call per head commit, and the files\' patches when GitHub refuses the whole', async () => {
+    reset();
+    const d = await t.get(`${G}/pr/diff?${PR}`);
+    assert.strictEqual(d.source, 'diff');
+    assert.match(d.diff, /^diff --git a\/src\/engine\.js b\/src\/engine\.js\n/);
+    assert.match(d.diff, /\+const THRUST = 2;/);
+    await t.get(`${G}/pr/diff?${PR}`);
+    await t.get(`${G}/pr?${PR}&fresh=1`);
+    await t.get(`${G}/pr/diff?${PR}`);
+    const asked = calls().filter((c) => routeOf(c) === 'repos/acme/rocket/pulls/12');
+    assert.strictEqual(asked.length, 1, 'the diff is fetched once while the head commit stays');
+    assert.ok(asked[0].args.includes('Accept: application/vnd.github.diff'));
+    const big = await t.get(`${G}/pr/diff?repo=acme/rocket&n=99`);
+    assert.strictEqual(big.source, 'files');
+    assert.strictEqual(big.diff, [
+      'diff --git a/src/engine.js b/src/engine.js', '--- a/src/engine.js', '+++ b/src/engine.js', '@@ -1,2 +1,2 @@', '-const thrust = 1;', '+const thrust = 2;', ' module.exports = { thrust };',
+      'diff --git a/docs/new.md b/docs/new.md', 'new file mode 100644', '--- /dev/null', '+++ b/docs/new.md', '@@ -0,0 +1 @@', '+# New',
+      'diff --git a/assets/big.bin b/assets/big.bin',
+      'diff --git a/src/cone.js b/src/nozzle.js', 'rename from src/cone.js', 'rename to src/nozzle.js', '',
+    ].join('\n'));
+  });
+
+  await h.test('a file at a commit, for the lines between hunks', async () => {
+    const f = await t.get(`${G}/pr/file?repo=acme/rocket&ref=${'a'.repeat(40)}&path=src/engine.js`);
+    assert.deepStrictEqual([f.path, f.text.split('\n')[1]], ['src/engine.js', 'const THRUST = 2;']);
+    await assert.rejects(() => t.get(`${G}/pr/file?repo=acme/rocket&ref=main&path=src/engine.js`), { status: 400, message: /need ref/ });
+    await assert.rejects(() => t.get(`${G}/pr/file?repo=acme/rocket&ref=${'a'.repeat(40)}&path=../../etc/passwd`), { status: 400, message: /need path/ });
+    await assert.rejects(() => t.get(`${G}/pr/file?repo=acme/rocket&ref=${'a'.repeat(40)}&path=nope.js`), { status: 404 });
+  });
+
+  await h.test('an issue; a number that is a pull request says so', async () => {
+    const i = await t.get(`${G}/issue?repo=acme/rocket&n=7`);
+    assert.deepStrictEqual([i.title, i.state, i.comments.length], ['Nozzle rattles above mach 2', 'open', 2]);
+    assert.deepStrictEqual(await t.get(`${G}/issue?repo=acme/rocket&n=12`), { pull: true, repo: 'acme/rocket', n: 12 });
+    await assert.rejects(() => t.get(`${G}/issue?repo=acme/rocket&n=5`), { status: 404, message: 'acme/rocket has no issue #5' });
+    await assert.rejects(() => t.get(`${G}/pr?repo=acme/nowhere&n=1`), { status: 404, message: 'no repository acme/nowhere on github.com, or gh has no access to it' });
+  });
+
+  await h.test('the list: mine, asked of me, and a repository when one is named', async () => {
+    const all = await t.get(`${G}/prs`);
+    assert.deepStrictEqual([all.repo, all.viewer, all.mine.length, all.asked.length, all.here.length, all.failed], [null, 'octo-tester', 1, 1, 0, {}]);
+    reset();
+    const here = await t.get(`${G}/prs?repo=acme/rocket`);
+    assert.deepStrictEqual([here.repo, here.here.map((p) => p.n)], ['acme/rocket', [12, 15]]);
+    assert.deepStrictEqual(calls().map((c) => c.args.find((a) => a.startsWith('q='))), ['q=is:pr is:open archived:false sort:updated-desc repo:acme/rocket'], 'the two lists already read are not asked again');
+    // One list that GitHub fails still leaves the others.
+    const part = await t.get(`${G}/prs?repo=acme/broken`);
+    assert.deepStrictEqual([part.mine.length, part.asked.length, part.here, part.failed], [1, 1, [], { here: 'HTTP 502' }]);
+  });
+
+  await h.test('what this machine remembers of a pull request: viewed files and comments not yet sent', async () => {
+    assert.deepStrictEqual(await t.get(`${G}/pr/local?${PR}`), { viewed: {}, drafts: [] });
+    await t.api(`${G}/pr/local`, { repo: 'acme/rocket', n: 12, viewed: { 'src/engine.js': 'aaaaaaa', 'docs/nozzle.md': 'aaaaaaa' } });
+    const l = await t.api(`${G}/pr/local`, { repo: 'acme/rocket', n: 12, viewed: { 'docs/nozzle.md': null }, drafts: [{ path: 'src/engine.js', line: 3, side: 'RIGHT', body: 'Name it?', at: 5 }] });
+    assert.deepStrictEqual(l, { viewed: { 'src/engine.js': 'aaaaaaa' }, drafts: [{ path: 'src/engine.js', line: 3, side: 'RIGHT', body: 'Name it?', at: 5 }] });
+    await t.restart();
+    assert.deepStrictEqual(await t.get(`${G}/pr/local?${PR}`), l, 'kept across a restart');
+    assert.deepStrictEqual(await t.get(`${G}/pr/local?repo=acme/rocket&n=13`), { viewed: {}, drafts: [] });
+    assert.ok(fs.existsSync(path.join(t.stateDir, 'plugins', 'github', 'local.json')));
+  });
+
+  await h.test('writes: a line comment, a reply, an issue comment; each drops what was kept', async () => {
+    reset();
+    await t.get(`${G}/pr?${PR}`);
+    const made = await t.api(`${G}/pr/comment`, { repo: 'acme/rocket', n: 12, commit: 'a'.repeat(40), path: 'src/engine.js', line: 4, startLine: 2, side: 'RIGHT', body: ' Name this constant. ' });
+    assert.deepStrictEqual(made, { ok: true, id: 5001, url: 'https://github.com/acme/rocket/pull/12#made-up-5001' });
+    let c = calls().pop();
+    assert.deepStrictEqual([routeOf(c), c.args.includes('POST')], ['repos/acme/rocket/pulls/12/comments', true]);
+    assert.deepStrictEqual(c.input, { body: 'Name this constant.', commit_id: 'a'.repeat(40), path: 'src/engine.js', line: 4, side: 'RIGHT', start_line: 2, start_side: 'RIGHT' });
+    await t.get(`${G}/pr?${PR}`);
+    assert.strictEqual(calls().filter((x) => x.args[1] === 'graphql').length, 2, 'the pull request is read again after a write');
+
+    await t.api(`${G}/pr/reply`, { repo: 'acme/rocket', n: 12, to: 9001, body: 'Done.' });
+    c = calls().pop();
+    assert.deepStrictEqual([routeOf(c), c.input], ['repos/acme/rocket/pulls/12/comments/9001/replies', { body: 'Done.' }]);
+    await t.api(`${G}/issue/comment`, { repo: 'acme/rocket', n: 7, body: 'Fixed by #12.' });
+    c = calls().pop();
+    assert.deepStrictEqual([routeOf(c), c.input], ['repos/acme/rocket/issues/7/comments', { body: 'Fixed by #12.' }]);
+
+    reset();
+    for (const [route, body, said] of [
+      ['/pr/comment', { repo: 'acme/rocket', n: 12, path: 'a.js', line: 1, body: 'x' }, /need commit/],
+      ['/pr/comment', { repo: 'acme/rocket', n: 12, commit: 'a'.repeat(40), path: 'a.js', line: 1, body: '  ' }, /need body/],
+      ['/pr/comment', { repo: 'acme/rocket', n: 12, commit: 'a'.repeat(40), path: '../a.js', line: 1, body: 'x' }, /need path/],
+      ['/pr/comment', { repo: 'acme/rocket', n: 12, commit: 'a'.repeat(40), path: 'a.js', line: 2, startLine: 5, body: 'x' }, /startLine/],
+      ['/pr/reply', { repo: 'acme/rocket', n: 12, to: 'x', body: 'x' }, /need to/],
+      ['/issue/comment', { repo: 'acme/rocket', n: 7, body: 'x'.repeat(65537) }, /over 65536/],
+      ['/issue/comment', { repo: 'acme/rocket/issues/7/comments?x=', n: 7, body: 'x' }, /need repo/],
+    ]) await assert.rejects(() => t.api(G + route, body), { status: 400, message: said }, route);
+    assert.deepStrictEqual(calls(), [], 'nothing was sent for what was refused');
+  });
+
+  await h.test('a review is sent only once the user confirmed it', async () => {
+    reset();
+    const review = { repo: 'acme/rocket', n: 12, event: 'request_changes', body: 'Two things.', commit: 'a'.repeat(40), comments: [{ path: 'src/engine.js', line: 3, body: 'Name it.' }, { path: 'docs/nozzle.md', line: 2, side: 'LEFT', body: 'Typo.' }] };
+    await assert.rejects(() => t.api(`${G}/pr/review`, review), { status: 428, message: /only after the user confirmed/ });
+    await assert.rejects(() => t.api(`${G}/pr/review`, { ...review, confirm: 'yes' }), { status: 428 });
+    await assert.rejects(() => t.api(`${G}/pr/review`, { ...review, confirm: true, event: 'MERGE' }), { status: 400, message: /need event/ });
+    await assert.rejects(() => t.api(`${G}/pr/review`, { ...review, confirm: true, body: '' }), { status: 400, message: 'say what should change' });
+    await assert.rejects(() => t.api(`${G}/pr/review`, { repo: 'acme/rocket', n: 12, event: 'COMMENT', confirm: true }), { status: 400, message: /needs words or line comments/ });
+    await assert.rejects(() => t.api(`${G}/pr/review`, { ...review, confirm: true, comments: [{ path: 'a.js', line: 1, body: '' }] }), { status: 400, message: /need a comment/ });
+    assert.deepStrictEqual(calls(), [], 'nothing reached GitHub');
+    assert.strictEqual((await t.get(`${G}/pr/local?${PR}`)).drafts.length, 1, 'the drafts wait');
+
+    assert.deepStrictEqual((await t.api(`${G}/pr/review`, { ...review, confirm: true })).ok, true);
+    const c = calls().pop();
+    assert.strictEqual(routeOf(c), 'repos/acme/rocket/pulls/12/reviews');
+    assert.deepStrictEqual(c.input, { event: 'REQUEST_CHANGES', comments: [{ path: 'src/engine.js', line: 3, side: 'RIGHT', body: 'Name it.' }, { path: 'docs/nozzle.md', line: 2, side: 'LEFT', body: 'Typo.' }], body: 'Two things.', commit_id: 'a'.repeat(40) });
+    assert.deepStrictEqual(await t.get(`${G}/pr/local?${PR}`), { viewed: { 'src/engine.js': 'aaaaaaa' }, drafts: [] }, 'what was sent no longer waits');
+    await t.api(`${G}/pr/review`, { repo: 'acme/rocket', n: 12, event: 'APPROVE', confirm: true });
+    assert.deepStrictEqual(calls().pop().input, { event: 'APPROVE', comments: [] });
+  });
+
+  await h.test('resolve and the CLI: a URL, owner/repo#n, and a number from the git remote of where it ran', async () => {
+    assert.deepStrictEqual(await t.get(`${G}/resolve?ref=${encodeURIComponent('https://github.com/acme/rocket/issues/7')}`), { kind: 'issue', repo: 'acme/rocket', n: 7, url: 'https://github.com/acme/rocket/issues/7' });
+    await assert.rejects(() => t.get(`${G}/resolve?ref=${encodeURIComponent('https://git.corp.example/a/b/pull/1')}`), { status: 400, message: /git\.corp\.example is not the host this plugin talks to \(github\.com\)/ });
+    await assert.rejects(() => t.get(`${G}/resolve?ref=nonsense`), { status: 400, message: /not a pull request or issue/ });
+
+    const open = async (args, cwd) => {
+      const r = await run(args, cwd);
+      assert.strictEqual(r.code, 0, r.stderr);
+      const { panes } = await t.get(`/api/pane/list?space=${space}`);
+      const p = panes.find((x) => x.id === r.stdout.trim());
+      return [p.kind, p.title, p.url];
+    };
+    assert.deepStrictEqual(await open(['gh', 'pr', 'https://github.com/acme/rocket/pull/12/files']), ['plugin', 'acme/rocket#12', 'plugin:github/pr?n=12&repo=acme/rocket']);
+    assert.deepStrictEqual(await open(['gh', 'pr', 'acme/rocket#12']), ['plugin', 'acme/rocket#12', 'plugin:github/pr?n=12&repo=acme/rocket']);
+    assert.strictEqual((await t.get(`/api/pane/list?space=${space}`)).panes.filter((p) => p.kind === 'plugin').length, 1, 'the same pull request is one pane');
+    assert.deepStrictEqual(await open(['gh', 'issue', 'acme/rocket#7']), ['plugin', 'acme/rocket#7', 'plugin:github/issue?n=7&repo=acme/rocket']);
+    // A URL knows what it is, whichever verb was typed.
+    assert.deepStrictEqual((await open(['gh', 'pr', 'https://github.com/acme/rocket/issues/8']))[2], 'plugin:github/issue?n=8&repo=acme/rocket');
+    assert.deepStrictEqual(await open(['gh', 'prs']), ['plugin', 'Pull requests', 'plugin:github/prs']);
+    assert.deepStrictEqual((await open(['gh', 'prs', 'acme/rocket']))[2], 'plugin:github/prs?repo=acme/rocket');
+
+    const none = await run(['gh', 'pr', '34']);
+    assert.strictEqual(none.code, 1);
+    assert.match(none.stderr, /#34 of which repository\? No github\.com remote in .*: give owner\/repo#34 or a URL/);
+    // A checkout: its origin names the repository, from any folder inside it.
+    const repo = path.join(tmp, 'checkout');
+    fs.mkdirSync(path.join(repo, 'deep', 'er'), { recursive: true });
+    const git = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+    git('init', '-q');
+    git('remote', 'add', 'backup', 'git@git.elsewhere.example:other/thing.git');
+    git('remote', 'add', 'origin', 'https://someone:made-up-secret@github.com/acme/rocket.git');
+    assert.deepStrictEqual(await open(['gh', 'pr', '34'], path.join(repo, 'deep', 'er')), ['plugin', 'acme/rocket#34', 'plugin:github/pr?n=34&repo=acme/rocket']);
+    assert.deepStrictEqual((await open(['gh', 'issue', '#35'], repo))[2], 'plugin:github/issue?n=35&repo=acme/rocket');
+    // Else the space's own folder.
+    execFileSync('git', ['-C', t.folder, 'init', '-q'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', t.folder, 'remote', 'add', 'origin', 'git@github.com:acme/launchpad.git'], { stdio: 'ignore' });
+    assert.deepStrictEqual((await open(['gh', 'pr', '2'], tmp))[2], 'plugin:github/pr?n=2&repo=acme/launchpad');
+    assert.deepStrictEqual((await t.get(`${G}/prs?space=${space}`)).repo, 'acme/launchpad');
+
+    for (const [args, said] of [[['gh', 'pr'], /aimeros gh pr <a URL, owner\/repo#123 or a number>/], [['gh', 'pr', '1', '2'], /aimeros gh pr </], [['gh', 'prs', 'nope'], /aimeros gh prs \[owner\/repo\]/], [['gh', 'merge', '1'], /gh merge: no such verb/]]) {
+      const r = await run(args);
+      assert.strictEqual(r.code, 1, args.join(' '));
+      assert.match(r.stderr, said);
+    }
+    assert.match((await run(['plugins'])).stdout, /^github {2}enabled {2}GitHub 0\.1\.0 .*\n {2}aimeros gh pr <url \| owner\/repo#n \| n> {3}Open a pull request beside the conversation/m);
+    assert.match((await run(['plugins', 'skill', 'github'])).stdout, /^# GitHub plugin/);
+  });
+
+  await h.test('the view files are served, and the secret in a remote never is', async () => {
+    assert.strictEqual((await fetch(`${t.url}/plugins/github/wip.html`)).status, 200);
+    for (const p of ['/api/state', '/api/plugins?health=1', `/api/pane/list?space=${space}`]) assert.ok(!(await (await fetch(t.url + p)).text()).includes('made-up-secret'), p);
+    assert.ok(!t.log().includes('made-up-secret'));
+  });
+
+  await h.test('gh not logged in, and no gh at all: the status says what to run, the routes answer 401 and 503', async () => {
+    fs.writeFileSync(mode, 'logged-out');
+    const s = await t.get(`${G}/status?fresh=1`);
+    assert.deepStrictEqual([s.installed, s.loggedIn, s.user, s.hint], [true, false, null, 'gh auth login']);
+    assert.match(s.error, /gh is not logged in to github\.com: run "gh auth login" on the machine that runs AimerOS/);
+    await assert.rejects(() => t.get(`${G}/pr?${PR}&fresh=1`), { status: 401, message: /run "gh auth login"/ });
+    const list = (await t.get('/api/plugins?health=1')).plugins.find((p) => p.id === 'github');
+    assert.deepStrictEqual(list.health, { ok: false, text: 'gh is not logged in to github.com', hint: 'gh auth login' });
+    fs.writeFileSync(mode, '');
+    assert.strictEqual((await t.get(`${G}/status?fresh=1`)).loggedIn, true);
+
+    // An Enterprise host: every call names it, and the login hint too.
+    reset();
+    await fetch(`${t.url}/api/plugin/settings`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'github', settings: { host: 'Git.Corp.Example' } }) });
+    await t.get(`${G}/pr?${PR}`);
+    assert.deepStrictEqual(calls().pop().args.slice(0, 4), ['api', 'graphql', '--hostname', 'git.corp.example']);
+    fs.writeFileSync(mode, 'logged-out');
+    assert.strictEqual((await t.get(`${G}/status?fresh=1`)).hint, 'gh auth login --hostname git.corp.example');
+    fs.writeFileSync(mode, '');
+  });
+});
+
+test('no gh on the machine: installed false, and a link to it', async (h) => {
+  delete process.env.AIMEROS_GH; // the helper then names a program that does not exist
+  const t = await boot({ spaces: [{ name: 'Empty', tabs: 1 }] });
+  h.after(() => t.stop());
+  const p = await t.api('/api/plugin/enable', { id: 'github' });
+  assert.deepStrictEqual(p.health, { ok: false, text: 'gh, the GitHub CLI, is not installed', hint: 'https://cli.github.com' });
+  const s = await t.get('/api/plugins/github/status');
+  assert.deepStrictEqual([s.installed, s.loggedIn, s.hint], [false, false, 'https://cli.github.com']);
+  await assert.rejects(() => t.get('/api/plugins/github/pr?repo=acme/rocket&n=12'), { status: 503, message: /gh \(the GitHub CLI\) is not installed/ });
+});

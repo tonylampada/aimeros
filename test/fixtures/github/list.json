@@ -1,0 +1,20 @@
+{
+  "data": {
+    "viewer": { "login": "octo-tester" },
+    "mine": { "nodes": [
+      { "number": 15, "title": "Quieter countdown", "url": "https://github.com/acme/rocket/pull/15", "isDraft": true, "state": "OPEN", "updatedAt": "2031-03-02T07:00:00Z", "additions": 3, "deletions": 1, "reviewDecision": null,
+        "author": { "login": "octo-tester", "avatarUrl": null }, "repository": { "nameWithOwner": "acme/rocket" }, "comments": { "totalCount": 0 }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "PENDING" } } }] } }
+    ] },
+    "asked": { "nodes": [
+      { "number": 12, "title": "Double the thrust and document the nozzle", "url": "https://github.com/acme/rocket/pull/12", "isDraft": false, "state": "OPEN", "updatedAt": "2031-03-02T09:30:00Z", "additions": 41, "deletions": 7, "reviewDecision": "CHANGES_REQUESTED",
+        "author": { "login": "mona-test", "avatarUrl": null }, "repository": { "nameWithOwner": "acme/rocket" }, "comments": { "totalCount": 1 }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] } },
+      {}
+    ] },
+    "here": { "nodes": [
+      { "number": 12, "title": "Double the thrust and document the nozzle", "url": "https://github.com/acme/rocket/pull/12", "isDraft": false, "state": "OPEN", "updatedAt": "2031-03-02T09:30:00Z", "additions": 41, "deletions": 7, "reviewDecision": "CHANGES_REQUESTED",
+        "author": { "login": "mona-test", "avatarUrl": null }, "repository": { "nameWithOwner": "acme/rocket" }, "comments": { "totalCount": 1 }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] } },
+      { "number": 15, "title": "Quieter countdown", "url": "https://github.com/acme/rocket/pull/15", "isDraft": true, "state": "OPEN", "updatedAt": "2031-03-02T07:00:00Z", "additions": 3, "deletions": 1, "reviewDecision": null,
+        "author": { "login": "octo-tester", "avatarUrl": null }, "repository": { "nameWithOwner": "acme/rocket" }, "comments": { "totalCount": 0 }, "commits": { "nodes": [{ "commit": { "statusCheckRollup": null } }] } }
+    ] }
+  }
+}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub</title>
+<link rel="stylesheet" href="/assets/aimeros-plugin.css">
+<style>
+  .list { display: grid; gap: 8px; margin: 10px 0 18px; }
+  .list .card { display: block; color: inherit; }
+  .list .card:hover { text-decoration: none; border-color: var(--acc-line); }
+  .meta { color: var(--fg-3); font-size: 13px; }
+  #note { margin-top: 18px; }
+</style>
+</head>
+<!-- A stand-in until the designed pull request, issue and list views land: it shows what the backend
+     answers, so the plugin's backend, CLI and pane can be used and checked meanwhile. -->
+<body>
+<div id="out" aria-live="polite"><p class="dim">Asking GitHub…</p></div>
+<p class="dim" id="note" hidden>This is a plain stand-in: the full view of this page is being designed.</p>
+<script src="/assets/aimeros-plugin.js"></script>
+<script>
+(async () => {
+  const A = window.aimeros, out = document.getElementById('out');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pill = (text, cls) => `<span class="pill ${cls || ''}">${esc(text)}</span>`;
+  const STATE = { open: 'ok', draft: '', merged: 'acc', closed: 'bad' };
+  const { view, params, space } = await A.ready;
+  try {
+    const st = await A.get('/status');
+    if (!st.loggedIn) {
+      out.innerHTML = `<h1>${st.installed ? 'gh is not logged in' : 'gh is not installed'}</h1><p>${esc(st.error || '')}</p>${st.installed ? `<p>Run this on the machine that runs AimerOS, then reload:</p><pre><code>${esc(st.hint)}</code></pre>` : `<p><a href="${esc(st.hint)}" target="_blank" rel="noopener">${esc(st.hint)}</a></p>`}`;
+      return;
+    }
+    if (view === 'prs') {
+      const d = await A.get('/prs', { repo: params.repo, space: space.id });
+      const rows = (list, name) => (d.failed[name] ? `<p class="dim">GitHub did not answer this list: ${esc(d.failed[name])}</p>` : list.length ? `<div class="list">${list.map((p) => `<a class="card" href="#" data-repo="${esc(p.repo)}" data-n="${p.n}"><b>${esc(p.title)}</b><div class="meta">${esc(p.repo)}#${p.n} · ${esc(p.author.login)} · +${p.additions} −${p.deletions} · checks ${esc(p.checks)}${p.review ? ` · ${esc(p.review.replace(/_/g, ' '))}` : ''}</div></a>`).join('')}</div>` : '<p class="dim">None.</p>');
+      out.innerHTML = `<h1>Pull requests</h1><p class="meta">Signed in as ${esc(d.viewer)}</p>${d.repo ? `<h2>Open in ${esc(d.repo)}</h2>${rows(d.here, "here")}` : ''}<h2>Waiting for your review</h2>${rows(d.asked, "asked")}<h2>Yours</h2>${rows(d.mine, "mine")}`;
+      out.onclick = (e) => { const a = e.target.closest('[data-n]'); if (a) { e.preventDefault(); A.openPane('pr', { repo: a.dataset.repo, n: a.dataset.n }, { title: `${a.dataset.repo}#${a.dataset.n}` }); } };
+    } else if (view === 'issue') {
+      const i = await A.get('/issue', params);
+      if (i.pull) return void A.openPane('pr', { repo: i.repo, n: i.n });
+      A.setPane({ title: `#${i.n} ${i.title}`, link: i.url });
+      out.innerHTML = `<p class="meta">${esc(i.repo)} #${i.n}</p><h1>${esc(i.title)}</h1><div class="row">${pill(i.state, STATE[i.state])}<span class="meta">${esc(i.author.login)} · ${i.commentsTotal} comments</span>${i.labels.map((l) => pill(l.name)).join('')}</div><p><a href="${esc(i.url)}" target="_blank" rel="noopener">Open on GitHub</a></p>`;
+    } else {
+      const p = await A.get('/pr', params);
+      A.setPane({ title: `#${p.n} ${p.title}`, link: p.url });
+      const c = p.checks;
+      out.innerHTML = `<p class="meta">${esc(p.repo)} #${p.n}</p><h1>${esc(p.title)}</h1>
+        <div class="row">${pill(p.state, STATE[p.state])}<span class="meta">${esc(p.author.login)} · <code>${esc(p.head)}</code> → <code>${esc(p.base)}</code></span></div>
+        <div class="row" style="margin-top:10px">${pill(c.state === 'none' ? 'no checks' : `checks: ${c.passed} passed, ${c.failed} failed, ${c.pending} running`, { pass: 'ok', fail: 'bad', pending: 'warn' }[c.state])}${p.review.decision ? pill(p.review.decision.replace(/_/g, ' '), { approved: 'ok', changes_requested: 'bad' }[p.review.decision] || 'warn') : ''}
+          <span class="meta">${p.changedFiles} files · +${p.additions} −${p.deletions} · ${p.threads.length} review threads</span></div>
+        <p style="margin-top:14px"><a href="${esc(p.url)}" target="_blank" rel="noopener">Open on GitHub</a></p>`;
+    }
+    document.getElementById('note').hidden = false;
+  } catch (e) {
+    out.innerHTML = `<h1>GitHub did not answer that</h1><p>${esc(e.message)}</p>`;
+  }
+})();
+</script>
+</body>
+</html>

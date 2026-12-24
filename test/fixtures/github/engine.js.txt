@@ -1,0 +1,9 @@
+// Twice the push.
+const THRUST = 2;
+const thrust = THRUST;
+const nozzle = require("./nozzle");
+
+function burn(seconds) {
+  return thrust * seconds;
+}
+module.exports = { burn };

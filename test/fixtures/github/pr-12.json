@@ -1,0 +1,52 @@
+{
+  "data": {
+    "viewer": { "login": "octo-tester" },
+    "repository": {
+      "nameWithOwner": "acme/rocket",
+      "viewerPermission": "WRITE",
+      "pullRequest": {
+        "id": "PR_made_up_12", "number": 12, "url": "https://github.com/acme/rocket/pull/12",
+        "title": "Double the thrust and document the nozzle", "state": "OPEN", "isDraft": false, "merged": false, "mergedAt": null, "closed": false,
+        "createdAt": "2031-03-01T10:00:00Z", "updatedAt": "2031-03-02T09:30:00Z",
+        "author": { "login": "mona-test", "avatarUrl": "https://avatars.example/mona.png" },
+        "baseRefName": "main", "headRefName": "more-thrust", "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "baseRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "isCrossRepository": true, "headRepositoryOwner": { "login": "mona-test" },
+        "additions": 41, "deletions": 7, "changedFiles": 4, "mergeable": "MERGEABLE", "reviewDecision": "CHANGES_REQUESTED", "viewerDidAuthor": false,
+        "bodyHTML": "<p>Twice the thrust. See the <a href=\"https://example.com/nozzle\">nozzle notes</a>.</p>",
+        "labels": { "nodes": [{ "name": "propulsion", "color": "d73a4a" }] },
+        "commits": { "nodes": [{ "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+          { "__typename": "CheckRun", "name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci.example/unit", "startedAt": "2031-03-02T09:00:00Z", "completedAt": "2031-03-02T09:01:30Z", "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },
+          { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://ci.example/lint", "startedAt": "2031-03-02T09:00:00Z", "completedAt": "2031-03-02T09:00:20Z", "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },
+          { "__typename": "CheckRun", "name": "e2e", "status": "IN_PROGRESS", "conclusion": null, "detailsUrl": "https://ci.example/e2e", "startedAt": "2031-03-02T09:00:00Z", "completedAt": null, "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },
+          { "__typename": "CheckRun", "name": "docs", "status": "COMPLETED", "conclusion": "SKIPPED", "detailsUrl": null, "startedAt": null, "completedAt": null, "checkSuite": null },
+          { "__typename": "StatusContext", "context": "deploy/preview", "state": "SUCCESS", "targetUrl": "https://preview.example/12", "description": "Preview is up" }
+        ] } } } }] },
+        "files": { "totalCount": 4, "nodes": [
+          { "path": "src/engine.js", "additions": 12, "deletions": 5, "changeType": "MODIFIED" },
+          { "path": "docs/nozzle.md", "additions": 20, "deletions": 0, "changeType": "ADDED" },
+          { "path": "package-lock.json", "additions": 9, "deletions": 1, "changeType": "MODIFIED" },
+          { "path": "src/old-valve.js", "additions": 0, "deletions": 1, "changeType": "DELETED" }
+        ] },
+        "latestReviews": { "nodes": [{ "author": { "login": "hubot-test", "avatarUrl": null }, "state": "CHANGES_REQUESTED", "submittedAt": "2031-03-02T08:00:00Z" }] },
+        "reviewRequests": { "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "octo-tester" } }, { "requestedReviewer": { "__typename": "Team", "name": "propulsion" } }] },
+        "reviewThreads": { "nodes": [
+          { "id": "T_1", "isResolved": false, "isOutdated": false, "path": "src/engine.js", "line": 3, "originalLine": 3, "startLine": null, "diffSide": "RIGHT", "resolvedBy": null,
+            "comments": { "nodes": [
+              { "id": "C_1", "databaseId": 9001, "author": { "login": "hubot-test", "avatarUrl": null }, "bodyHTML": "<p>Why <code>2</code> and not a constant?</p>", "createdAt": "2031-03-02T08:00:00Z", "url": "https://github.com/acme/rocket/pull/12#discussion_r9001", "diffHunk": "@@ -1,4 +1,6 @@\n-const thrust = 1;\n+const thrust = 2;" },
+              { "id": "C_2", "databaseId": 9002, "author": { "login": "mona-test", "avatarUrl": null }, "bodyHTML": "<p>Fair. Will name it.</p>", "createdAt": "2031-03-02T08:20:00Z", "url": "https://github.com/acme/rocket/pull/12#discussion_r9002", "diffHunk": "@@ -1,4 +1,6 @@" }
+            ] } },
+          { "id": "T_2", "isResolved": true, "isOutdated": true, "path": "src/engine.js", "line": null, "originalLine": 9, "startLine": null, "diffSide": "LEFT", "resolvedBy": { "login": "mona-test" },
+            "comments": { "nodes": [{ "id": "C_3", "databaseId": 9003, "author": null, "bodyHTML": "<p>Dead code?</p>", "createdAt": "2031-03-01T12:00:00Z", "url": "https://github.com/acme/rocket/pull/12#discussion_r9003", "diffHunk": "@@ -7,3 +7,3 @@" }] } }
+        ] },
+        "timelineItems": { "nodes": [
+          { "__typename": "PullRequestCommit", "commit": { "oid": "cccccccccccccccccccccccccccccccccccccccc", "abbreviatedOid": "ccccccc", "messageHeadline": "Double the thrust", "committedDate": "2031-03-01T09:50:00Z", "author": { "name": "Mona Test", "user": { "login": "mona-test", "avatarUrl": null } }, "statusCheckRollup": { "state": "SUCCESS" } } },
+          { "__typename": "ReviewRequestedEvent", "actor": { "login": "mona-test", "avatarUrl": null }, "createdAt": "2031-03-01T10:01:00Z", "requestedReviewer": { "__typename": "User", "login": "octo-tester" } },
+          { "__typename": "IssueComment", "id": "IC_1", "databaseId": 7001, "author": { "login": "octo-tester", "avatarUrl": null }, "bodyHTML": "<p>Looking today.</p>", "createdAt": "2031-03-01T11:00:00Z", "url": "https://github.com/acme/rocket/pull/12#issuecomment-7001" },
+          { "__typename": "PullRequestReview", "id": "R_1", "databaseId": 8001, "author": { "login": "hubot-test", "avatarUrl": null }, "state": "CHANGES_REQUESTED", "bodyHTML": "<p>One question inline.</p>", "submittedAt": "2031-03-02T08:00:00Z", "createdAt": "2031-03-02T08:00:00Z", "url": "https://github.com/acme/rocket/pull/12#pullrequestreview-8001", "comments": { "totalCount": 1 } },
+          { "__typename": "HeadRefForcePushedEvent", "actor": { "login": "mona-test", "avatarUrl": null }, "createdAt": "2031-03-02T08:50:00Z" },
+          { "__typename": "PullRequestCommit", "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "abbreviatedOid": "aaaaaaa", "messageHeadline": "Document the nozzle", "committedDate": "2031-03-02T08:55:00Z", "author": { "name": "Mona Test", "user": null }, "statusCheckRollup": null } }
+        ] }
+      }
+    }
+  }
+}

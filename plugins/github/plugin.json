@@ -1,0 +1,26 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "0.1.0",
+  "description": "Pull requests and issues beside the conversation, through the gh CLI that is logged in on the machine that runs AimerOS.",
+  "settings": {
+    "host": { "type": "string", "label": "Host", "description": "github.com, or your GitHub Enterprise host. gh must be logged in to it.", "default": "github.com" }
+  },
+  "contributes": {
+    "views": {
+      "pr": { "title": "Pull request", "entry": "wip.html", "icon": "branch" },
+      "issue": { "title": "Issue", "entry": "wip.html", "icon": "chat" },
+      "prs": { "title": "Pull requests", "entry": "wip.html", "icon": "branch", "launcher": true, "description": "Yours, and the ones waiting for your review" }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "command": "gh",
+      "verbs": {
+        "pr": { "usage": "aimeros gh pr <url | owner/repo#n | n>", "description": "Open a pull request beside the conversation" },
+        "issue": { "usage": "aimeros gh issue <url | owner/repo#n | n>", "description": "Open an issue" },
+        "prs": { "usage": "aimeros gh prs [owner/repo]", "description": "Open the list: yours, review requests, and the repo's open ones" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

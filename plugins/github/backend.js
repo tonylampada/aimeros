@@ -1,0 +1,274 @@
+// The GitHub plugin's backend (docs/plugins.md): pull requests and issues for its views, read and written
+// through the gh CLI that is logged in on this machine (lib/gh.js). Mounted at /api/plugins/github/ while the
+// plugin is enabled. Reads are cached briefly; a diff is asked once per head commit; every write is a POST.
+const fs = require('fs');
+const path = require('path');
+const { parseRef, parseRemote, isRepo } = require('./lib/ref');
+const shape = require('./lib/shape');
+const Q = require('./lib/queries');
+const makeGh = require('./lib/gh');
+
+const TTL = 20000;            // how long a pull request, an issue or a list is kept
+const BODY_MAX = 65536;       // GitHub's own limit on a comment
+const FILE_MAX = 2 * 1024 * 1024;
+const EVENTS = new Set(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
+const USAGE = 'a URL, owner/repo#123 or a number';
+
+// One per server: the plugin's own state, made when it is loaded and gone when it is turned off.
+function make(ctx) {
+  const gh = makeGh(ctx);
+  const fail = ctx.fail;
+
+  // ---- a small cache: answers by key, the newest `max` of them, each for `ttl` ms (0: for as long as it stays) ----
+  function cache(max, ttl) {
+    const m = new Map();
+    return {
+      get(key, fresh, load) {
+        const hit = m.get(key);
+        if (hit && !fresh && (!ttl || Date.now() - hit.at < ttl)) { m.delete(key); m.set(key, hit); return hit.value; }
+        // The promise is kept, so two asks at once are one call to GitHub. A failure is not kept.
+        const value = Promise.resolve().then(load);
+        const rec = { at: Date.now(), value };
+        m.set(key, rec);
+        value.catch(() => { if (m.get(key) === rec) m.delete(key); });
+        while (m.size > max) m.delete(m.keys().next().value);
+        return value;
+      },
+      drop(prefix) { for (const k of [...m.keys()]) if (k.startsWith(prefix)) m.delete(k); },
+    };
+  }
+  const meta = cache(60, TTL), diffs = cache(12, 0), blobs = cache(80, 0);
+
+  // ---- what a request names ----
+  function target(q) {
+    const repo = String(q.repo || ''), n = Number(q.n);
+    if (!isRepo(repo)) throw fail(400, 'need repo: owner/repo');
+    if (!Number.isSafeInteger(n) || n <= 0) throw fail(400, 'need n: the number of the pull request or issue');
+    const [owner, name] = repo.split('/');
+    return { repo, n, owner, name, key: `${gh.host()}/${repo.toLowerCase()}#${n}` };
+  }
+  const words = (v, what = 'body') => {
+    const s = typeof v === 'string' ? v.trim() : '';
+    if (!s) throw fail(400, `need ${what}: what to say`);
+    if (s.length > BODY_MAX) throw fail(400, `${what} is over ${BODY_MAX} characters`);
+    return s;
+  };
+  const sha = (v) => (typeof v === 'string' && /^[0-9a-f]{7,64}$/i.test(v) ? v : null);
+  // Where a line comment sits: { path, line, side, start_line?, start_side? } as GitHub's REST API names them.
+  function place(c) {
+    const file = typeof c.path === 'string' ? c.path : '';
+    const line = Number(c.line), start = c.startLine == null ? null : Number(c.startLine);
+    if (!file || file.startsWith('/') || file.split('/').includes('..')) throw fail(400, 'need path: the file the comment is on');
+    if (!Number.isSafeInteger(line) || line <= 0) throw fail(400, 'need line: the line the comment is on');
+    const side = c.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+    const at = { path: file, line, side };
+    if (start != null) {
+      if (!Number.isSafeInteger(start) || start <= 0 || start > line) throw fail(400, 'startLine: a line at or above line');
+      if (start < line) { at.start_line = start; at.start_side = side; }
+    }
+    return at;
+  }
+
+  // ---- a bare number's repository: the origin of the folder the caller is in, else of the space's ----
+  async function remoteOf(dir) {
+    if (!dir || !path.isAbsolute(dir)) return null;
+    const git = async (...a) => { try { const r = await ctx.exec('git', ['-C', dir, ...a], { timeout: 5000 }); return r.code === 0 ? r.stdout.trim() : ''; } catch { return ''; } };
+    const names = (await git('remote')).split('\n').filter(Boolean);
+    // origin first; a fork's upstream is where its pull requests usually are, but origin is what was cloned.
+    for (const name of ['origin', ...names.filter((x) => x !== 'origin')]) {
+      if (!names.includes(name)) continue;
+      const r = parseRemote(await git('remote', 'get-url', name));
+      if (r && r.host === gh.host()) return r.repo;
+    }
+    return null;
+  }
+  async function resolve(text, { cwd, who } = {}) {
+    const ref = parseRef(text);
+    if (!ref) throw fail(400, `not a pull request or issue: "${String(text).slice(0, 80)}". Give ${USAGE}`);
+    if (ref.host && ref.host !== gh.host()) throw fail(400, `${ref.host} is not the host this plugin talks to (${gh.host()}): change it in Settings → Plugins`);
+    let repo = ref.repo;
+    if (!repo) {
+      let folder = null;
+      try { folder = who && (who.space || who.terminal) ? ctx.spaceFor(who).folder : null; } catch {}
+      repo = (await remoteOf(cwd)) || (await remoteOf(folder));
+      if (!repo) throw fail(400, `#${ref.n} of which repository? No ${gh.host()} remote in ${cwd || folder || 'this space'}: give owner/repo#${ref.n} or a URL`);
+    }
+    return { kind: ref.kind, repo, n: ref.n, url: `https://${gh.host()}/${repo}/${ref.kind === 'issue' ? 'issues' : 'pull'}/${ref.n}` };
+  }
+
+  // ---- reads ----
+  // gh answers the same for a repository that is not there and for one it may not see.
+  const ask = async (query, t) => {
+    const data = await gh.graphql(query, { owner: t.owner, name: t.name, n: t.n });
+    if (!data.repository) throw fail(404, `no repository ${t.repo} on ${gh.host()}, or gh has no access to it`);
+    return data;
+  };
+  const getPr = (t, fresh) => meta.get(`pr ${t.key}`, fresh, async () => {
+    const pr = shape.pr(await ask(Q.PR, t));
+    if (!pr) throw fail(404, `${t.repo} has no pull request #${t.n}`);
+    return pr;
+  });
+  const getIssue = (t, fresh) => meta.get(`issue ${t.key}`, fresh, async () => {
+    const issue = shape.issue(await ask(Q.ISSUE, t));
+    if (!issue) throw fail(404, `${t.repo} has no issue #${t.n}`);
+    return issue;
+  });
+  // The whole diff in one call. Past GitHub's limit for that (20 000 lines, 300 files) it refuses, and the diff
+  // is put together from the files' own patches instead; a file too big for a patch then has none.
+  async function loadDiff(t) {
+    try { return { source: 'diff', diff: await gh.rest(`repos/${t.repo}/pulls/${t.n}`, { accept: 'application/vnd.github.diff' }) }; }
+    catch (e) { if (![406, 422, 500, 503].includes(e.status)) throw e; }
+    const lines = (await gh.rest(`repos/${t.repo}/pulls/${t.n}/files?per_page=100`, { paginate: true, jq: '.[] | {filename, previous_filename, status, patch}' })).split('\n').filter(Boolean);
+    let diff = '';
+    for (const l of lines) {
+      const f = JSON.parse(l), from = f.previous_filename || f.filename;
+      diff += `diff --git a/${from} b/${f.filename}\n`;
+      if (f.status === 'added') diff += 'new file mode 100644\n';
+      if (f.status === 'removed') diff += 'deleted file mode 100644\n';
+      if (f.status === 'renamed') diff += `rename from ${from}\nrename to ${f.filename}\n`;
+      if (!f.patch) continue;
+      diff += `--- ${f.status === 'added' ? '/dev/null' : `a/${from}`}\n+++ ${f.status === 'removed' ? '/dev/null' : `b/${f.filename}`}\n${f.patch}\n`;
+    }
+    return { source: 'files', diff };
+  }
+
+  // ---- what this machine remembers of a pull request: the files marked viewed, the comments not yet sent ----
+  const localFile = () => path.join(ctx.dataDir, 'local.json');
+  const readLocal = () => { try { const v = JSON.parse(fs.readFileSync(localFile(), 'utf8')); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+  function writeLocal(all) {
+    const keys = Object.keys(all);
+    // The 300 pull requests touched last.
+    for (const k of keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, Math.max(0, keys.length - 300))) delete all[k];
+    const tmp = `${localFile()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(all));
+    fs.renameSync(tmp, localFile());
+  }
+  const localOf = (t) => { const v = readLocal()[t.key] || {}; return { viewed: v.viewed && typeof v.viewed === 'object' ? v.viewed : {}, drafts: Array.isArray(v.drafts) ? v.drafts : [] }; };
+
+  const post = (t, route, body) => gh.json(`repos/${t.repo}/${route}`, { method: 'POST', body }).then((r) => { meta.drop(`pr ${t.key}`); meta.drop(`issue ${t.key}`); return r; });
+  const said = (r) => ({ ok: true, id: r.id || null, url: r.html_url || null });
+
+  return {
+    resolve, status: gh.status, hint: gh.hint,
+    routes(router) {
+      // Is gh there and logged in? The views ask first, and say what to run when it is not.
+      router.get('/status', async ({ query }) => { const s = await gh.status(!!query.fresh); return { ...s, hint: s.loggedIn ? null : s.installed ? gh.hint() : 'https://cli.github.com' }; });
+      router.get('/resolve', async ({ query }) => resolve(query.ref, { cwd: query.cwd, who: { space: query.space, terminal: query.terminal } }));
+
+      router.get('/pr', async ({ query }) => getPr(target(query), !!query.fresh));
+      router.get('/pr/diff', async ({ query }) => {
+        const t = target(query);
+        // A diff belongs to a pair of commits: asked again only when the head or the base moved.
+        const at = sha(query.sha) && sha(query.base) ? `${query.sha}..${query.base}` : null;
+        const pr = at ? null : await getPr(t);
+        const key = `${t.key}@${at || `${pr.headSha}..${pr.baseSha}`}`;
+        return diffs.get(key, false, () => loadDiff(t));
+      });
+      // A file as it is at a commit: the lines between two hunks, when the user unfolds them.
+      router.get('/pr/file', async ({ query }) => {
+        const t = target({ ...query, n: query.n || 1 });
+        const ref = sha(query.ref), file = String(query.path || '');
+        if (!ref) throw fail(400, 'need ref: a commit');
+        if (!file || file.startsWith('/') || file.split('/').includes('..')) throw fail(400, 'need path: a file of the repository');
+        return blobs.get(`${gh.host()}/${t.repo}@${ref}:${file}`, false, async () => {
+          const text = await gh.rest(`repos/${t.repo}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`, { accept: 'application/vnd.github.raw+json' });
+          if (text.length > FILE_MAX) throw fail(413, 'the file is too big to unfold here');
+          return { path: file, ref, text };
+        });
+      });
+      router.get('/pr/local', ({ query }) => localOf(target(query)));
+      // { viewed?: {path: mark | null}, drafts?: [...] }: marks are merged (null forgets one), drafts replaced.
+      router.post('/pr/local', ({ body }) => {
+        const t = target(body), all = readLocal(), mine = localOf(t);
+        if (body.viewed && typeof body.viewed === 'object') {
+          for (const [k, v] of Object.entries(body.viewed)) { if (v == null || v === false) delete mine.viewed[k]; else mine.viewed[k] = String(v).slice(0, 80); }
+        }
+        if (Array.isArray(body.drafts)) mine.drafts = body.drafts.slice(0, 200).map((d) => ({ ...place(d), startLine: d.startLine == null ? undefined : Number(d.startLine), body: String(d.body || '').slice(0, BODY_MAX), at: Number(d.at) || Date.now() }));
+        if (!Object.keys(mine.viewed).length && !mine.drafts.length) delete all[t.key];
+        else all[t.key] = { ...mine, at: Date.now() };
+        writeLocal(all);
+        return mine;
+      });
+
+      router.get('/issue', async ({ query }) => getIssue(target(query), !!query.fresh));
+
+      // Open pull requests: mine, the ones asked of me, and the repository's (one named, or the space folder's).
+      router.get('/prs', async ({ query }) => {
+        let repo = isRepo(query.repo) ? query.repo : null;
+        if (!repo && (query.space || query.terminal)) { try { repo = await remoteOf(ctx.spaceFor({ space: query.space, terminal: query.terminal }).folder); } catch {} }
+        // Three lists, three calls at once, each kept on its own: one that fails or is slow costs only itself.
+        const open = 'is:pr is:open archived:false sort:updated-desc';
+        const list = (name, q, first) => meta.get(`prs ${gh.host()} ${q}`, !!query.fresh, async () => shape.rows((await gh.graphql(Q.SEARCH, { q, first })).search))
+          .then((rows) => ({ name, rows }), (error) => ({ name, error }));
+        const got = await Promise.all([list('mine', `${open} author:@me`, 30), list('asked', `${open} review-requested:@me`, 30), ...(repo ? [list('here', `${open} repo:${repo}`, 50)] : [])]);
+        const failed = got.filter((g) => g.error);
+        // Not logged in, or nothing came at all: that is the answer. One list missing: the others still show.
+        if (failed.length && (failed.length === got.length || failed[0].error.reason !== 'github')) throw failed[0].error;
+        const out = { repo, viewer: (await gh.status()).user, mine: [], asked: [], here: [], failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
+        for (const g of got) if (!g.error) out[g.name] = g.rows;
+        return out;
+      });
+
+      // ---- writes: each one posts to GitHub as the user gh is logged in as ----
+      // One comment on a line, sent at once.
+      router.post('/pr/comment', async ({ body }) => {
+        const t = target(body), commit = sha(body.commit);
+        if (!commit) throw fail(400, 'need commit: the head commit the diff was read at');
+        return said(await post(t, `pulls/${t.n}/comments`, { body: words(body.body), commit_id: commit, ...place(body) }));
+      });
+      router.post('/pr/reply', async ({ body }) => {
+        const t = target(body), to = Number(body.to);
+        if (!Number.isSafeInteger(to) || to <= 0) throw fail(400, 'need to: the id of the comment to answer');
+        return said(await post(t, `pulls/${t.n}/comments/${to}/replies`, { body: words(body.body) }));
+      });
+      // A review with its line comments. It is the one write that cannot be taken back, so the view has to say
+      // the user confirmed it: without `confirm: true` nothing is sent.
+      router.post('/pr/review', async ({ body }) => {
+        const t = target(body), event = String(body.event || '').toUpperCase();
+        if (!EVENTS.has(event)) throw fail(400, 'need event: COMMENT, APPROVE or REQUEST_CHANGES');
+        const comments = (Array.isArray(body.comments) ? body.comments : []).map((c) => ({ ...place(c), body: words(c.body, 'a comment') }));
+        const text = typeof body.body === 'string' ? body.body.trim() : '';
+        if (text.length > BODY_MAX) throw fail(400, `body is over ${BODY_MAX} characters`);
+        if (event !== 'APPROVE' && !text && !comments.length) throw fail(400, event === 'COMMENT' ? 'a comment review needs words or line comments' : 'say what should change');
+        if (event === 'REQUEST_CHANGES' && !text) throw fail(400, 'say what should change');
+        if (body.confirm !== true) throw fail(428, 'not sent: a review is submitted only after the user confirmed it');
+        const send = { event, comments };
+        if (text) send.body = text;
+        if (sha(body.commit)) send.commit_id = body.commit;
+        const r = await post(t, `pulls/${t.n}/reviews`, send);
+        // What was sent is no longer waiting here.
+        const all = readLocal();
+        if (all[t.key] && all[t.key].drafts) { all[t.key].drafts = []; writeLocal(all); }
+        return said(r);
+      });
+      // A comment on the conversation of an issue or of a pull request.
+      router.post('/issue/comment', async ({ body }) => { const t = target(body); return said(await post(t, `issues/${t.n}/comments`, { body: words(body.body) })); });
+    },
+  };
+}
+
+let live = null;
+exports.routes = (router, ctx) => { live = make(ctx); live.routes(router); };
+exports.dispose = () => { live = null; };
+
+// aimeros gh pr <ref> | issue <ref> | prs [owner/repo]. A number alone is a pull request or issue of the
+// repository the caller's folder (else the space's) was cloned from. A URL says itself which of the two it is.
+exports.cli = async (verb, { args, cwd, who }, ctx) => {
+  if (verb === 'prs') {
+    if (args.length > 1 || (args[0] && !isRepo(args[0]))) throw ctx.fail(400, 'aimeros gh prs [owner/repo]');
+    return { open: { view: 'prs', params: args[0] ? { repo: args[0] } : {} } };
+  }
+  if (verb !== 'pr' && verb !== 'issue') return undefined;
+  if (args.length !== 1) throw ctx.fail(400, `aimeros gh ${verb} <${USAGE}>`);
+  const r = await live.resolve(args[0], { cwd, who });
+  return { open: { view: r.kind || verb, params: { repo: r.repo, n: r.n }, title: `${r.repo}#${r.n}` } };
+};
+
+// Settings → Plugins: is gh there, and who is it logged in as.
+exports.status = async () => {
+  const s = await live.status(true);
+  if (s.loggedIn) return { ok: true, text: `gh is logged in to ${s.host} as ${s.user}` };
+  if (!s.installed) return { ok: false, text: 'gh, the GitHub CLI, is not installed', hint: 'https://cli.github.com' };
+  if (s.loggedIn === false) return { ok: false, text: `gh is not logged in to ${s.host}`, hint: live.hint() };
+  return { ok: false, text: s.error || 'gh did not answer' };
+};
