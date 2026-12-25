@@ -161,6 +161,15 @@ body.picking #view .pane.on * { cursor: crosshair !important; }
 .pickveil { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: color-mix(in srgb, var(--acc) 10%, transparent); border: 2px dashed var(--acc); cursor: crosshair; }
 .pickveil span { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 99px; background: var(--surface); color: var(--fg); font-weight: 600; box-shadow: 0 8px 24px var(--shadow); }
 .pickveil svg { width: 18px; height: 18px; color: var(--acc); }
+/* A finger aims, then chooses (pick-in.js): the pane holds still under it, and the choice waits in a bar for Use. */
+body.picking #view .pane.on, body.picking #view .pane.on * { touch-action: none; }
+.pickbar { position: absolute; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 6; max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: 0 10px 30px var(--shadow); }
+.pickbar > div { flex: 1; min-width: 0; }
+.pickbar small { display: block; color: var(--fg-3); font-size: 11px; }
+.pickbar span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: var(--fg); }
+.pickbar button { flex: none; min-width: 44px; border-radius: 11px; padding: 10px 14px; font: 600 14px var(--sans); color: var(--fg); background: var(--surface-3); }
+.pickbar [data-use] { background: var(--acc); color: var(--acc-ink); }
+.pickhint { position: absolute; left: 12px; right: 12px; top: 10px; z-index: 6; max-width: 520px; margin: 0 auto; pointer-events: none; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--acc-line); color: var(--fg); font-size: 13px; text-align: center; box-shadow: 0 8px 24px var(--shadow); }
 
 /* The kinds of pane, as tiles: in the + and on an empty right side. */
 .ptiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

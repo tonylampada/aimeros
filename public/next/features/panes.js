@@ -266,7 +266,8 @@ export function mount(AM) {
   // ---------- the target: point at a thing in the pane, and a reference to it lands in the chat's tray ----------
   // What aimeros draws itself (markdown, code, tables, images, PDF) is picked here. An html pane is a sandbox
   // aimeros cannot see into: its page carries pick-in.js and posts back what was clicked. A site in a frame
-  // shows nothing to anyone, so the reference is the page itself.
+  // shows nothing to anyone, so the reference is the page itself: one button over the pane, the same for a
+  // mouse and a finger (a plugin's view and a diagram too).
   const P = () => window.aimerosPick;
   // Only plain strings of a sane size come back from a page.
   const clean = (r) => { const o = {}; for (const k of ['kind', 'at', 'text', 'id']) if (r && typeof r[k] === 'string' && r[k]) o[k] = r[k].slice(0, 300); return o; };
@@ -297,7 +298,7 @@ export function mount(AM) {
     return { line: before.split('\n').length, text: all.slice(start, end), range };
   }
   // What a point in a pane aimeros drew refers to: { box (anything with a rect), ref }.
-  function pointAt(n, p, e) {
+  function pointAt(n, p, e, finger) {
     const el = e.target;
     if (!(el instanceof Element) || !n.contains(el) || el.closest('.tools, .vflip, .ebar, .ebanner, .cm-panels')) return null;
     if (el.tagName === 'CANVAS' && n.dataset.page) return { box: el, ref: { kind: 'page', page: n.dataset.page } };
@@ -311,7 +312,7 @@ export function mount(AM) {
     if (p.kind === 'image' && el.tagName === 'IMG') return { box: el, ref: { kind: 'image' } };
     const root = el.closest('.doc') || n;
     if (el === root) return null;
-    const d = P().describe(el, root);
+    const d = P().describe(el, root, finger);
     return { box: d.el, ref: { kind: d.kind, at: d.at, text: d.text, id: d.id } };
   }
   function startPick() {
@@ -323,6 +324,30 @@ export function mount(AM) {
       if (isPhone()) AM.phone('chat');
     };
     const key = (e) => { if (e.key === 'Escape') stopPick(); };
+    // A finger does not pick on the way down (pick-in.js, "a finger"): it aims, lets go, and what it chose waits
+    // in a bar for Use, which sends what a click would have. × lets go of it; a new touch does too.
+    let bar = null, hint = null;
+    const offer = (ref, clear) => {
+      if (hint) { hint.remove(); hint = null; }
+      if (bar) { bar.remove(); bar = null; }
+      if (!ref || !ref.kind) return;
+      const s = P().says(ref);
+      bar = document.createElement('div');
+      bar.className = 'pickbar';
+      bar.innerHTML = `<div><small>${esc(s.kind)}</small><span>${esc(s.text || p.title)}</span></div><button data-no aria-label="Clear">×</button><button data-use>Use</button>`;
+      bar.onclick = (e) => {
+        if (e.target.closest('[data-use]')) done(ref);
+        else if (e.target.closest('[data-no]')) { offer(null); clear(); }
+      };
+      view.appendChild(bar);
+    };
+    const fingerHint = () => {
+      if (!matchMedia('(hover: none) and (pointer: coarse)').matches) return;
+      hint = document.createElement('div');
+      hint.className = 'pickhint';
+      hint.textContent = 'Touch and drag: the dot above your finger aims. Let go to choose.';
+      view.appendChild(hint);
+    };
     let stop;
     if (n.dataset.shape === 'html' && $(':scope > iframe', n)) { // an html page, not its source in the editor
       const f = $(':scope > iframe', n);
@@ -330,8 +355,10 @@ export function mount(AM) {
         if (e.source !== f.contentWindow || !e.data) return;
         if (e.data.aimeros === 'picked') done(clean(e.data.ref));
         else if (e.data.aimeros === 'pick-cancel') stopPick();
+        else if (e.data.aimeros === 'pick-lock') offer(clean(e.data.ref), () => f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick-clear' }, '*'));
       };
       addEventListener('message', msg);
+      fingerHint();
       f.contentWindow.postMessage({ aimeros: 'pick', on: true }, '*');
       stop = () => { removeEventListener('message', msg); f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick', on: false }, '*'); };
     } else if (n.dataset.shape === 'drawing' && n.drawing) {
@@ -352,21 +379,29 @@ export function mount(AM) {
       stop = () => veil.remove();
     } else {
       const box = P().boxer(document);
-      const over = (e) => { const h = pointAt(n, p, e); if (h) box.show(h.box); else box.hide(); };
-      const click = (e) => { e.preventDefault(); e.stopPropagation(); const h = pointAt(n, p, e); if (h) done(h.ref); };
+      const fingers = P().touch({
+        root: n,
+        hit: (x, y) => pointAt(n, p, { target: document.elementFromPoint(x, y), clientX: x, clientY: y }, true),
+        lock: (ref) => offer(ref, () => fingers.clear()),
+        bounds: () => n.getBoundingClientRect(),
+      });
+      fingerHint();
+      const over = (e) => { if (P().finger(e)) return; const h = pointAt(n, p, e); if (h) box.show(h.box); else box.hide(); };
+      const click = (e) => { e.preventDefault(); e.stopPropagation(); if (fingers.fingered(e)) return; const h = pointAt(n, p, e); if (h) done(h.ref); };
       const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
       n.addEventListener('pointermove', over, true);
       n.addEventListener('click', click, true);
       for (const t of ['pointerdown', 'mousedown']) n.addEventListener(t, swallow, true);
       stop = () => {
         box.hide();
+        fingers.stop();
         n.removeEventListener('pointermove', over, true);
         n.removeEventListener('click', click, true);
         for (const t of ['pointerdown', 'mousedown']) n.removeEventListener(t, swallow, true);
       };
     }
     addEventListener('keydown', key, true);
-    picking = { id: p.id, stop: () => { stop(); removeEventListener('keydown', key, true); } };
+    picking = { id: p.id, stop: () => { stop(); offer(null); removeEventListener('keydown', key, true); } };
     document.body.classList.add('picking');
   }
   view.addEventListener('click', (e) => {
