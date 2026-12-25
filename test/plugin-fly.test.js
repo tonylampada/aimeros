@@ -80,7 +80,7 @@ test('tilt: gravity in the screen\'s axes, whichever way the screen is turned', 
 test('tilt: a neutral hold, a dead zone, full deflection, smoothing, recentre, invert', async () => {
   const { createTilt, curve, TILT } = await load('tilt.js');
   const rad = Math.PI / 180;
-  assert.ok(TILT.deadClimb > TILT.dead && TILT.full > TILT.deadClimb);
+  assert.ok(TILT.deadClimb > TILT.dead && TILT.full > TILT.fullClimb && TILT.fullClimb > TILT.deadClimb);
   assert.strictEqual(curve(3 * rad, TILT.dead, TILT.full), 0, 'inside the dead zone');
   assert.strictEqual(curve(-3 * rad, TILT.dead, TILT.full), 0);
   assert.ok(near(curve(15 * rad, TILT.dead, TILT.full), 0.5), 'half way between the dead zone and full');

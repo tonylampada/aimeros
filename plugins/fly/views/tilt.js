@@ -62,8 +62,9 @@ export function curve(delta, dead, full) {
 
 export const TILT = {
   dead: 4 * RAD, // a hand is never still: this much roll is nothing
-  deadClimb: 6 * RAD, // and this much lean forward or back, which a turn of the wrist also gives a little of
-  full: 26 * RAD, // this much is the whole stick
+  deadClimb: 5 * RAD, // and this much lean forward or back, which a turn of the wrist also gives a little of
+  full: 26 * RAD, // this much roll is the whole stick
+  fullClimb: 15 * RAD, // and this much lean: a wrist pitches far less comfortably than it rolls
   smooth: 0.12, // seconds, the time constant the output follows the hand with
 };
 
@@ -72,7 +73,7 @@ export const TILT = {
  * `{ turn, climb }`; `recenter()` makes the hold of this moment the neutral one. With `invert`, leaning the
  * top away dives instead of climbing.
  */
-export function createTilt({ dead = TILT.dead, deadClimb = TILT.deadClimb, full = TILT.full, smooth = TILT.smooth, invert = false } = {}) {
+export function createTilt({ dead = TILT.dead, deadClimb = TILT.deadClimb, full = TILT.full, fullClimb = TILT.fullClimb, smooth = TILT.smooth, invert = false } = {}) {
   let neutral = null,
     last = null,
     angleAt = null,
@@ -88,7 +89,9 @@ export function createTilt({ dead = TILT.dead, deadClimb = TILT.deadClimb, full 
       const l = lean(neutral, last);
       want = {
         turn: curve(l.roll, dead, full),
-        climb: curve(invert ? -l.forward : l.forward, deadClimb, full),
+        // a bank of the wrist leans the phone a little forward too (about a third of the roll): the climb's dead zone
+        // widens with the roll, so a turn stays a turn while a lean on its own answers early
+        climb: curve(invert ? -l.forward : l.forward, deadClimb + 0.4 * Math.abs(l.roll), fullClimb + 0.4 * Math.abs(l.roll)),
       };
       return true;
     },
