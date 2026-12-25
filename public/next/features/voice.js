@@ -57,9 +57,10 @@ export async function request(path, options) {
   return body;
 }
 
-let toast;
+let toast, told = () => {};
 export function initVoice(AM) {
   toast = AM.ui.toast;
+  told = () => AM.emit('speech', speech.current); // what is read aloud changed, or may have
   function update(settings) {
     revision++;
     globalVoice = settings.voice;
@@ -97,6 +98,8 @@ async function play(job) {
 export const speech = {
   // Something is being read aloud, or waits to be.
   get active() { return !!current; },
+  // What is being read aloud: {key, text}, the text as it is spoken. null when nothing is.
+  get current() { return current ? { key: current.key, text: current.text } : null; },
   get auto() { return localStorage.autoRead === '1'; },
   set auto(on) {
     localStorage.autoRead = on ? '1' : '0';
@@ -116,6 +119,7 @@ export const speech = {
         b.setAttribute('aria-label', on ? 'Stop reading' : 'Read aloud');
       }
     }
+    told();
   },
   stop() {
     queue.length = 0;

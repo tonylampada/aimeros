@@ -600,6 +600,7 @@ export function mount(AM) {
       noteSticky = true; note(e.message, 'bad', { label: 'Dismiss', run: () => { noteSticky = false; note(null); } });
     }
     renderChat();
+    return l.state !== 'failed';
   }
 
   // ---------- voice ----------
@@ -656,6 +657,7 @@ export function mount(AM) {
     return tts ? `<button data-speak="${esc(key)}" aria-label="Read aloud">🔊</button>` : '';
   }
   function autoRead(key, text) {
+    AM.emit('chat.reply', { key, text }); // a new reply or say, read aloud or not (the voice island's caption)
     if (tts && cur.mode === 'chat' && speech.auto) speech.enqueue(key, text, cur.space);
   }
 
@@ -996,6 +998,13 @@ export function mount(AM) {
     if (!tts) { toast('Read-aloud is not set up: Settings → Voice'); return; }
     $('#autoread').click();
   });
+  // What the voice island (features/island.js) borrows, so that it sends and stops the way the composer does:
+  // send(text, refs) is the composer's send with those references in place of the tray's, true when it went.
+  AM.chat = {
+    send: (text, refs = []) => (cur ? send(text, { files: refs.map((ref) => ({ ref })) }) : Promise.resolve(false)),
+    interrupt: () => { if (cur) interrupt(cur.t); },
+    who: () => { const t = cur && findT(cur.t); return !t ? '' : AGENT[t.agent] ? AGENT[t.agent][3] : label(t); },
+  };
   syncSend(); dockHeight();
   onSelect();
 }

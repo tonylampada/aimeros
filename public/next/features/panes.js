@@ -283,6 +283,7 @@ export function mount(AM) {
     const p = picking; picking = null;
     p.stop();
     document.body.classList.remove('picking');
+    AM.emit('panes.picking', false);
   }
   // The line of a source file under a point: its number, its text, and a range to outline.
   function lineAt(code, x, y) {
@@ -326,8 +327,11 @@ export function mount(AM) {
     const c = cur(), p = c && c.panes.find((x) => x.id === c.active), n = p && nodes.get(p.id);
     if (!n) return;
     const done = (ref) => {
+      const take = picking && picking.take;
       stopPick();
-      AM.emit('pane.ref', { pane: p.title, src: p.kind === 'url' ? p.url : p.path || (plugin(p) ? p.url : undefined), ...ref });
+      const r = { pane: p.title, src: p.kind === 'url' ? p.url : p.path || (plugin(p) ? p.url : undefined), ...ref };
+      if (take) return take(r); // whoever asked for it keeps it ('panes.pick', below), and the pane stays on screen
+      AM.emit('pane.ref', r);
       if (isPhone()) AM.phone('chat');
     };
     const key = (e) => { if (e.key === 'Escape') stopPick(); };
@@ -414,7 +418,17 @@ export function mount(AM) {
     addEventListener('keydown', key, true);
     picking = { id: p.id, stop: () => { stop(); offer(null); removeEventListener('keydown', key, true); } };
     document.body.classList.add('picking');
+    AM.emit('panes.picking', true);
   }
+  // For another feature that wants the reference itself (features/island.js): AM.emit('panes.pick', take) starts
+  // the picker on the active pane, if its address line offers the target, and take(ref) gets what was pointed at
+  // in place of the chat's tray. With nothing it stops the picker. `panes.picking` says when it is on.
+  AM.on('panes.pick', (take) => {
+    stopPick();
+    if (!take || !$('[data-target]', addr)) return;
+    startPick();
+    if (picking) picking.take = take;
+  });
   view.addEventListener('click', (e) => {
     if (e.target.closest('[data-add]')) return openAdder();
     const tile = e.target.closest('.pempty [data-kind]');
