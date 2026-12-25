@@ -1,0 +1,47 @@
+diff --git a/web/src/features/workspace/components/BillingSettings/InvoiceTable/InvoiceTableRowWithInlineActions.tsx b/web/src/features/workspace/components/BillingSettings/InvoiceTable/InvoiceTableRowWithInlineActions.tsx
+new file mode 100644
+--- /dev/null
++++ b/web/src/features/workspace/components/BillingSettings/InvoiceTable/InvoiceTableRowWithInlineActions.tsx
+@@ -0,0 +1,9 @@
++import { useState } from "react";
++import type { Invoice } from "./types";
++
++export function InvoiceTableRowWithInlineActions({ invoice }: { invoice: Invoice }) {
++  const [open, setOpen] = useState(false);
++  return (
++    <tr onClick={() => setOpen(!open)}><td>{invoice.number}</td><td>{open ? invoice.note : invoice.total}</td></tr>
++  );
++}
+diff --git a/web/src/features/workspace/components/BillingSettings/InvoiceTable/WorkspaceBillingSettingsPage.integration.test.tsx b/web/src/features/workspace/components/BillingSettings/InvoiceTable/WorkspaceBillingSettingsPage.integration.test.tsx
+index 3333333..4444444 100644
+--- a/web/src/features/workspace/components/BillingSettings/InvoiceTable/WorkspaceBillingSettingsPage.integration.test.tsx
++++ b/web/src/features/workspace/components/BillingSettings/InvoiceTable/WorkspaceBillingSettingsPage.integration.test.tsx
+@@ -12,6 +12,9 @@ describe("BillingSettingsPage", () => {
+   it("lists the invoices of the workspace", async () => {
+     render(<BillingSettingsPage workspace="acme" />);
+     expect(await screen.findAllByRole("row")).toHaveLength(4);
++    expect(props).toMatchObject({
++      canEditInvoices: false,
++    });
+   });
+ 
+   it("opens a row", async () => {
+diff --git a/web/src/features/workspace/components/BillingSettings/InvoiceTable/index.tsx b/web/src/features/workspace/components/BillingSettings/InvoiceTable/index.tsx
+index 5555555..6666666 100644
+--- a/web/src/features/workspace/components/BillingSettings/InvoiceTable/index.tsx
++++ b/web/src/features/workspace/components/BillingSettings/InvoiceTable/index.tsx
+@@ -1,4 +1,5 @@
+ import { InvoiceTable } from "./InvoiceTable";
+-export { InvoiceTable };
++import { InvoiceTableRowWithInlineActions } from "./InvoiceTableRowWithInlineActions";
++export { InvoiceTable, InvoiceTableRowWithInlineActions };
+ export type { Invoice } from "./types";
+ export default InvoiceTable;
+diff --git a/tools/release-scripts/generate_invoice_number_sequence-for-legacy-accounts.py b/tools/release-scripts/generate_invoice_number_sequence-for-legacy-accounts.py
+new file mode 100644
+--- /dev/null
++++ b/tools/release-scripts/generate_invoice_number_sequence-for-legacy-accounts.py
+@@ -0,0 +1,3 @@
++def sequence(start):
++    """The invoice numbers a legacy account gets, in order."""
++    return (f"INV-{n:06d}" for n in range(start, start + 1000))

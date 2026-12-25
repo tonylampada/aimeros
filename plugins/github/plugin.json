@@ -7,8 +7,8 @@
   "settings": {
     "layout": {
       "type": "select",
-      "label": "Diff layout on the desktop",
-      "description": "The phone always shows one file, unified and wrapped",
+      "label": "Diff layout when the pane is wide",
+      "description": "Narrow panes always show unified",
       "options": [
         {
           "value": "unified",

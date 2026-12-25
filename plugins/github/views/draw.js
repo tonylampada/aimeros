@@ -1,7 +1,7 @@
 // The state → HTML. Every function here reads S (what the user is looking at) and D (what GitHub said), both
 // declared in app.js, and returns a string; nothing here touches the DOM or the network. Text that came from
 // GitHub goes through esc(); the bodies of comments arrive as HTML GitHub already rendered and cleaned.
-/* global S, D, DEV, isViewed, isOpen, threadsOf, pendCount, canReview, checkKey */
+/* global S, D, DEV, WIDE, isViewed, isOpen, threadsOf, pendCount, canReview, checkKey */
 const { esc, nf, plural, ago, rangeLabel } = GH;
 
 /* ---------- icons (the app's stroke style) ---------- */
@@ -45,6 +45,12 @@ function av(p, cls = '', st = '') {
 // A comment's words on one line, still safe to put in the page (tags gone, entities kept).
 const plain = (html) => String(html || '').replace(/<(style|script)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const FL = () => (D.files.length ? D.files : D.pre);
+// A path that wraps where it reads well: a folder after a "/", a name at a ".", "-", "_" or a capital.
+const dirHtml = (dir) => GH.dirParts(dir).map((x) => `<span class="ps">${esc(x)}</span>`).join('<wbr>');
+const nameHtml = (name) => GH.nameParts(name).map(esc).join('<wbr>');
+const pathHtml = (f) => `${f.dir ? `<span class="dir">${dirHtml(f.dir + '/')}</span><wbr>` : ''}<b>${nameHtml(f.name)}</b>`;
+// The diff is in two columns when the user asked for it and the pane has the room (app.js, layout).
+const isSplit = () => S.dview === 'split' && WIDE;
 const KIND = { lock: ['Lock file', 'lock'], gen: ['Generated', 'gear'], large: ['Large', 'file'] };
 const short = (repo) => String(repo || '').split('/').pop();
 const pm = (f) => `<span class="pm num"><span class="a">+${nf(f.add)}</span><span class="d">−${nf(f.del)}</span></span>`;
@@ -149,8 +155,8 @@ function conv() {
 /* ---------- files list ---------- */
 function fileRow(fi, flat) {
   const f = D.files[fi], th = threadsOf(fi), nc = th.reduce((s, t) => s + t.comments.length, 0), pend = th.some((t) => t.comments.some((c) => c.pend));
-  return `<div class="fr${isViewed(fi) ? ' viewed' : ''}${fi === S.file && S.sub === 'diff' ? ' cur' : ''}" data-a="open-file" data-f="${fi}" role="button" tabindex="0"><span class="gst ${f.st}">${f.st}</span>
-    <span class="fn">${flat && f.dir ? `<span class="dir">${esc(f.dir)}/</span>` : ''}<b>${esc(f.name)}</b></span>${f.kind ? `<span class="tagk">${KIND[f.kind][0]}</span>` : ''}
+  return `<div class="fr${isViewed(fi) ? ' viewed' : ''}${fi === S.file && S.sub === 'diff' ? ' cur' : ''}" data-a="open-file" data-f="${fi}" role="button" tabindex="0" title="${esc(f.p)}"><span class="gst ${f.st}">${f.st}</span>
+    <span class="fn">${flat ? pathHtml(f) : `<b>${nameHtml(f.name)}</b>`}</span>${f.kind ? `<span class="tagk">${KIND[f.kind][0]}</span>` : ''}
     ${nc ? `<span class="cc${pend ? ' pend' : ''}" title="${plural(nc, 'comment')}${pend ? ', some pending' : ''}">${ic('comment')}${nc}</span>` : ''}${pm(f)}${bars5(f)}${vbox(fi)}</div>`;
 }
 function fileGroups(compact) {
@@ -159,7 +165,7 @@ function fileGroups(compact) {
   let h = '';
   if (S.fview === 'tree' || compact) {
     const dirs = []; for (const i of code) { const d = D.files[i].dir; let g = dirs.find((x) => x.d === d); if (!g) dirs.push((g = { d, list: [] })); g.list.push(i); }
-    h += dirs.map((g) => `<div class="flh">${esc(g.d)}/</div><div class="flist">${g.list.map((i) => fileRow(i, false)).join('')}</div>`).join('');
+    h += dirs.map((g) => `<div class="flh">${dirHtml(g.d + '/')}</div><div class="flist">${g.list.map((i) => fileRow(i, false)).join('')}</div>`).join('');
   } else if (code.length) h += `<div class="flist" style="margin-top:4px">${code.map((i) => fileRow(i, true)).join('')}</div>`;
   if (bulk.length) h += `<div class="genl"><div class="flh gen">${compact ? 'Generated and large' : 'Generated, lock and large files'} · ${bulk.length}</div><div class="flist">${bulk.map((i) => fileRow(i, true)).join('')}</div></div>`;
   return h || `<div class="empty">${S.ffilter === 'cm' ? 'No file has comments.' : 'Nothing left here. Every file is viewed.'}</div>`;
@@ -198,7 +204,7 @@ function fileBody(fi, dev) {
     return hold(KIND[f.kind][1], m[0], m[1], `<button class="btn" data-a="load" data-f="${fi}">Load diff</button>`);
   }
   const all = GH.nodes(f, S.exp, D.texts[fi] == null ? null : D.texts[fi], String(fi)), limit = S.more[fi] || (f.kind ? PAGE : 1500), list = all.slice(0, limit);
-  const split = dev === 'desk' && S.dview === 'split', tmap = {}, mine = threadsOf(fi), put = new Set(), can = !!D.viewer;
+  const split = isSplit(), tmap = {}, mine = threadsOf(fi), put = new Set(), can = !!D.viewer;
   for (const t of mine) if (t.n && !t.loose) (tmap[t.s + t.n] = tmap[t.s + t.n] || []).push(t);
   const after = (s, n) => (tmap[s + n] || []).map((t) => { put.add(t.id); return thread(t, dev); }).join('') + (dev === 'desk' && S.compose && S.compose.f === fi && S.compose.s === s && S.compose.b === n ? composer() : '');
   let h = '';
@@ -216,7 +222,7 @@ function fileBody(fi, dev) {
     const half = (it, side) => {
       if (!it) return '<div class="half none"></div>';
       const n = side === 'o' ? it.o : it.n, s = it.t === ' ' ? 'n' : side, sn = it.t === ' ' ? it.n : n, ok = can && !it.ex;
-      return `<div class="half${it.t === '+' ? ' add' : it.t === '-' ? ' del' : ''}${inSel(fi, s, sn) ? ' sel' : ''}" data-f="${fi}" data-s="${s}" data-n="${sn}"${it.ex ? '' : ` data-h="${it.h}"`}><span class="no num"${ok ? ' data-gut' : ''}>${n}</span><span class="cd" style="--i:${GH.indent(it.s)}">${GH.paint(it.s, f.lang, it.hi)}</span></div>`;
+      return `<div class="half${it.t === '+' ? ' add' : it.t === '-' ? ' del' : ''}${inSel(fi, s, sn) ? ' sel' : ''}"${dev === 'phone' && ok ? ' data-a="line"' : ''} data-f="${fi}" data-s="${s}" data-n="${sn}"${it.ex ? '' : ` data-h="${it.h}"`}><span class="no num"${ok ? ' data-gut' : ''}>${n}</span><span class="cd" style="--i:${GH.indent(it.s)}">${GH.paint(it.s, f.lang, it.hi)}</span></div>`;
     };
     for (const r of GH.pairs(list)) {
       if (r.gap || r.band) { h += gapRow(r, dev); continue; }
@@ -252,30 +258,40 @@ function thread(t, dev) {
   }
   return `<div class="th ${t.state}${onlyPend ? ' pending' : ''}${shut ? ' shut' : ''}${S.focus === t.id ? ' focus' : ''}" data-thread="${id}"><div class="thh"${shut ? ` data-a="toggle-thread" data-t="${id}"` : ''}>${head}</div>${body}</div>`;
 }
+// A file's path on one line. It is drawn whole; app.js cuts what does not fit (the folder at its start, then
+// the name in its middle) and a click shows all of it.
+function fitPath(fi, cls) {
+  const f = D.files[fi];
+  return `<span class="${cls} fit" data-a="path" data-f="${fi}" role="button" title="${esc(f.p)}">${f.dir ? `<span class="dir" data-dir="${esc(f.dir)}/">${esc(f.dir)}/</span>` : ''}<b data-name="${esc(f.name)}">${esc(f.name)}</b></span>`;
+}
 const staleTag = (fi) => { const f = D.files[fi], m = D.local.viewed[f.p]; return m && m !== f.sig ? '<span class="stale">Changed since you viewed it</span>' : ''; };
 function fileCard(fi) {
   const f = D.files[fi], open = isOpen(fi), nc = threadsOf(fi).reduce((s, t) => s + t.comments.length, 0);
   return `<section class="df${open ? '' : ' shut'}${f.kind ? ' gen' : ''}" data-file="${fi}">
-    <div class="dfh" data-a="fold" data-f="${fi}">${ic('chevD', 'chev')}<span class="gst ${f.st}">${f.st}</span><span class="fn"><bdi>${f.dir ? `<span class="dir">${esc(f.dir)}/</span>` : ''}<b>${esc(f.name)}</b></bdi></span>${f.kind ? `<span class="chip">${KIND[f.kind][0]}</span>` : ''}${staleTag(fi)}${nc ? `<span class="chip">${ic('comment')}${nc}</span>` : ''}${pm(f)}
+    <div class="dfh" data-a="fold" data-f="${fi}">${ic('chevD', 'chev')}<span class="gst ${f.st}">${f.st}</span>${fitPath(fi, 'fn')}<span class="grow"></span>${f.kind ? `<span class="chip">${KIND[f.kind][0]}</span>` : ''}${staleTag(fi)}${nc ? `<span class="chip">${ic('comment')}${nc}</span>` : ''}${pm(f)}
     <span class="vlab" data-a="viewed" data-f="${fi}" role="button">Viewed${vbox(fi)}</span></div>${open ? `<div class="dfb">${fileBody(fi, 'desk')}</div>` : ''}</section>`;
 }
 const dbar = () => `<div class="dbar"><div class="wrap"><button class="btn ghost allf" data-a="tolist">${ic('chevL')}All files</button>${progress()}<span class="grow"></span>
-    <span class="seg"><button class="${S.dview === 'unified' ? 'on' : ''}" data-a="dview" data-v="unified">${ic('rows')}Unified</button><button class="${S.dview === 'split' ? 'on' : ''}" data-a="dview" data-v="split">${ic('cols')}Split</button></span></div></div>`;
+    <span class="seg"><button class="${isSplit() ? '' : 'on'}" data-a="dview" data-v="unified">${ic('rows')}Unified</button><button class="${isSplit() ? 'on' : ''}" data-a="dview" data-v="split"${WIDE ? '' : ' disabled title="This pane is too narrow for two columns"'}>${ic('cols')}Split</button></span></div></div>`;
 const KEYS = '<div class="keys"><span><kbd>j</kbd><kbd>k</kbd> file</span><span><kbd>n</kbd><kbd>p</kbd> comment</span><span><kbd>v</kbd> viewed</span><span><kbd>u</kbd><kbd>s</kbd> unified, split</span><span><kbd>r</kbd> review</span><span class="grow"></span><span>Click a line number to comment, drag for a range</span></div>';
 function phoneDiff() {
-  const fi = S.file, f = D.files[fi], n = pendCount(), N = D.files.length;
-  return `<div class="pfh"><div class="r1"><button class="ib" data-a="tolist" aria-label="Back to the files list">${ic('chevL')}</button><div class="nm"><small>${f.dir ? esc(f.dir) + '/' : 'repository root'}</small><b><span class="gst ${f.st}">${f.st}</span><span>${esc(f.name)}</span></b></div>${pm(f)}
-    ${canReview() ? `<button class="btn${n ? ' pri' : ''}" data-a="review">Review${n ? `<span class="n num">${n}</span>` : ''}</button>` : ''}</div>
+  const fi = S.file, f = D.files[fi], N = D.files.length;
+  // Always two lines, so the code under it does not move from file to file: the folder with the status and the
+  // counts, then the name alone. A tap shows the whole path.
+  return `<div class="pfh"><div class="hd" data-a="path" data-f="${fi}" role="button" tabindex="0" aria-label="${esc(f.p)}. Show the full path">
+      <div class="r1"><span class="pth fit">${f.dir ? `<span data-dir="${esc(f.dir)}/">${esc(f.dir)}/</span>` : 'repository root'}</span><span class="gst ${f.st}">${f.st}</span>${pm(f)}</div>
+      <div class="pnm fit"><b data-name="${esc(f.name)}">${esc(f.name)}</b></div></div>
     <div class="segs">${D.files.map((x, i) => `<i class="${i === fi ? 'cur' : isViewed(i) ? 'v' : ''}"></i>`).join('')}</div></div>
     <div class="pbody ${S.slide}" data-swipe>${fileBody(fi, 'phone')}<div class="empty" style="padding:22px 16px 30px">${fi === N - 1 ? `End of ${esc(f.name)}, the last file.` : `End of ${esc(f.name)}. Swipe left for the next file.`}</div></div>`;
 }
 function phoneFoot() {
-  const fi = S.file, N = D.files.length;
+  const fi = S.file, N = D.files.length, n = pendCount();
   if (S.sel && !S.compose) return `<div class="selbar"><span class="grow"><b>${rangeLabel(S.sel.a, S.sel.b, 1)}</b><small>Tap another line to select a range</small></span><button class="btn ghost" data-a="sel-cancel">Cancel</button><button class="btn pri" data-a="sel-comment">${ic('comment')}Comment</button></div>`;
-  return `<div class="pnav"><button data-a="prev" ${fi === 0 ? 'disabled' : ''} aria-label="Previous file">${ic('chevL')}</button>
-    <button data-a="sheet-files">${ic('files')}Files <small class="num">${fi + 1} of ${N}</small></button>
-    <button class="vbtn${isViewed(fi) ? ' on' : ''}" data-a="viewed" data-f="${fi}">${ic('check')}${isViewed(fi) ? 'Viewed' : 'Mark viewed'}</button>
-    <button data-a="next" ${fi === N - 1 ? 'disabled' : ''} aria-label="Next file">${ic('chevR')}</button></div>`;
+  return `<div class="pnav"><button class="ar" data-a="prev" ${fi === 0 ? 'disabled' : ''} aria-label="Previous file">${ic('chevL')}</button>
+    <button data-a="sheet-files" aria-label="Files, ${fi + 1} of ${N}">${ic('files')}Files <small class="num">${fi + 1}/${N}</small></button>
+    <button class="vbtn${isViewed(fi) ? ' on' : ''}" data-a="viewed" data-f="${fi}" aria-pressed="${isViewed(fi)}">${ic('check')}Viewed</button>
+    ${canReview() ? `<button class="rvb" data-a="review">Review${n ? `<span class="n num">${n}</span>` : ''}</button>` : ''}
+    <button class="ar" data-a="next" ${fi === N - 1 ? 'disabled' : ''} aria-label="Next file">${ic('chevR')}</button></div>`;
 }
 
 /* ---------- checks ---------- */
@@ -388,7 +404,12 @@ function overlays(dev) {
       <div class="shb"><div class="comp"><div class="quote">${quote}</div><textarea data-a="draft" placeholder="Leave a comment. Markdown works." style="min-height:110px">${esc(S.draft)}</textarea></div><div style="font-size:12.5px;color:var(--fg-3)">${esc(f.name)} · stays in your pending review until you submit</div></div>
       <div class="shf"><button class="btn" data-a="comp-now"${S.busy ? ' disabled' : ''}>Comment now</button><button class="btn pri" data-a="comp-add" style="flex:1.4">Add to review</button></div></div>`;
   } else if (dev === 'phone' && S.sheet === 'files') {
-    h += `<div class="scrim" data-a="sheet-close"></div><div class="sheet"><div class="shh"><h2>Files</h2>${progress()}<button class="ib" data-a="sheet-close" aria-label="Close">${ic('x')}</button></div><div class="shb" style="padding:0 12px 16px;display:block">${fileGroups(true)}</div></div>`;
+    h += `<div class="scrim" data-a="sheet-close"></div><div class="sheet"><div class="shh"><h2>Files</h2>${progress()}<button class="ib" data-a="sheet-close" aria-label="Close">${ic('x')}</button></div><div class="shb" style="padding:0 12px 16px;display:block"><button class="btn ghost topr" data-a="tolist">${ic('chevL')}Pull request</button>${fileGroups(true)}</div></div>`;
+  } else if (S.sheet === 'path' && D.files[S.pathf]) {
+    const f = D.files[S.pathf], meta = D.pr.files.find((x) => x.path === f.p), url = `${D.pr.url}/files${meta && meta.anchor ? `#diff-${meta.anchor}` : ''}`;
+    h += `<div class="scrim" data-a="sheet-close"></div><div class="sheet pathsh" role="dialog" aria-label="File path"><div class="shh"><h2>File path</h2><button class="ib" data-a="sheet-close" aria-label="Close">${ic('x')}</button></div>
+      <div class="shb"><div class="full">${pathHtml(f)}</div>${f.st === 'R' && f.old && f.old !== f.p ? `<div class="was">Renamed from ${esc(f.old)}</div>` : ''}</div>
+      <div class="shf"><button class="btn" data-a="path-copy" data-text="${esc(f.p)}" data-what="Path">Copy path</button><button class="btn" data-a="path-copy" data-text="${esc(f.name)}" data-what="Name">Copy name</button><button class="btn" data-a="path-open" data-url="${esc(url)}">Open on GitHub</button></div></div>`;
   }
   return h;
 }

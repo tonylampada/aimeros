@@ -218,6 +218,33 @@
   }
   const indent = (s) => { const m = /^[ \t]*/.exec(s)[0]; let n = 0; for (const c of m) n += c === '\t' ? 4 : 1; return Math.min(n, 40); };
 
+  // ---------- long names ----------
+  // Where a path may go to the next line. A folder: only after a "/". A name: before a ".", after a "-" or a
+  // "_", and where a lower-case letter or a digit meets a capital; never inside a word, and the last
+  // extension stays with what is before it. → the pieces, in order.
+  const dirParts = (dir) => String(dir || '').match(/[^/]*\/|[^/]+$/g) || [];
+  function nameParts(name) {
+    const s = String(name || ''), dot = s.lastIndexOf('.'), ext = dot > 0 && s.length - dot <= 7 ? s.slice(dot) : '';
+    const body = ext ? s.slice(0, dot) : s, out = [];
+    let a = 0;
+    for (let i = 1; i < body.length; i++) {
+      const p = body[i - 1], c = body[i];
+      if (c === '.' || p === '-' || p === '_' || (/[a-z0-9]/.test(p) && /[A-Z]/.test(c))) { out.push(body.slice(a, i)); a = i; }
+    }
+    out.push(body.slice(a) + ext);
+    return out.filter(Boolean);
+  }
+  // A name too long for its one line, cut in the middle: `k` of its letters stay, and the end is among them
+  // with its whole extension, ".test.tsx" too. A folder is cut at its start: its last `k` letters stay.
+  function midCut(name, k) {
+    const n = String(name || '');
+    if (k >= n.length) return n;
+    const parts = n.split('.'), ext = parts.length > 2 ? parts.slice(-2).join('.').length + 1 : parts.length > 1 ? parts[parts.length - 1].length + 1 : 4;
+    const tail = Math.max(0, Math.min(Math.max(Math.ceil(k * 0.4), Math.min(ext, k - 3)), k - 1));
+    return n.slice(0, Math.max(0, k - tail)) + '…' + n.slice(n.length - tail);
+  }
+  const startCut = (dir, k) => { const d = String(dir || ''); return k >= d.length ? d : '…' + d.slice(d.length - Math.max(0, k)); };
+
   // ---------- threads ----------
   // Where a review thread sits: { s: 'n' | 'o', a, n } (the side, its first and last line), or null when
   // GitHub no longer says. An outdated thread has only the lines it had when it was written.
@@ -322,5 +349,5 @@
   const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
 
   Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
-    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, draftHtml });
+    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, draftHtml, dirParts, nameParts, midCut, startCut });
 })(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));

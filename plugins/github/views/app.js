@@ -5,13 +5,13 @@
 const A = window.aimeros;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-let DEV = 'desk';
+let DEV = 'desk', WIDE = false;
 
 const S = {
   tab: 'conv', sub: 'list', file: 0,
   fopen: {}, exp: {}, loaded: {}, more: {}, fview: 'tree', ffilter: 'all', dview: 'unified',
   sel: null, compose: null, draft: '', cdraft: '', reply: null, open: {}, focus: null,
-  rv: null, submitted: null, sheet: null, toast: null, toastWarn: false, slide: '', ck: {}, bot: {},
+  rv: null, submitted: null, sheet: null, pathf: 0, toast: null, toastWarn: false, slide: '', ck: {}, bot: {},
   lseg: 'req', lscope: 'all', goto: null, busy: false, loading: false, expanding: null,
 };
 const D = {
@@ -181,6 +181,7 @@ function render(reset) {
     if (last.toast !== v.toast) $('.ovl.tst', root).innerHTML = v.toast;
   }
   last = v;
+  fitAll();
   scr.style.scrollBehavior = 'auto';
   scr.scrollTop = reset ? 0 : top;
   scr.style.setProperty('--scrh', scr.clientHeight + 'px');
@@ -200,21 +201,61 @@ function say(msg, warn) {
   S.toast = msg; S.toastWarn = !!warn; clearTimeout(toastT);
   toastT = setTimeout(() => { S.toast = null; const t = $('.ovl.tst'); if (t) t.innerHTML = ''; if (last) last.toast = ''; }, warn ? 4200 : 2400);
 }
+// Which screen, and whether the diff has room for two columns. Both come from the pane's width, so a phone on
+// its side and a tablet get the split diff, and dragging the pane's edge changes it as it goes. The diff's room
+// is the pane, less the files rail (from 1000px) and the cards' own edges on the desktop.
 function layout() {
   const dev = innerWidth < 600 || A.phone ? 'phone' : 'desk';
+  const wide = (dev === 'phone' ? innerWidth : innerWidth - (innerWidth >= 1000 ? 268 : 0) - 30) >= 760;
+  const changed = dev !== DEV || wide !== WIDE;
   document.body.className = `dev ${dev}`;
-  if (dev !== DEV) { DEV = dev; Object.assign(S, { sel: null, compose: null, sheet: null }); if (last) render(); }
+  if (dev !== DEV) { DEV = dev; Object.assign(S, { sel: null, compose: null, sheet: null }); }
+  WIDE = wide;
+  if (changed && last) render(); else fitAll();
   $$('.scr').forEach((s) => s.style.setProperty('--scrh', s.clientHeight + 'px'));
 }
+
+/* ---------- a path on one line that does not fit ----------
+   The folder gives way first, from its start; then the name, in its middle, so that its end stays (".test.tsx").
+   It is measured: the text is drawn whole, then cut until the line holds it. Done again when the width or the
+   font changes, and kept per text and width so a redraw costs nothing. */
+let fitGen = 0;
+const fitC = new Map();
+function fitAll() {
+  const todo = $$('.fit').map((b) => [b, `${b.parentElement.clientWidth}|${fitGen}`]).filter(([b, k]) => b.dataset.fit !== k);
+  if (!todo.length) return;
+  const els = (b) => [$('[data-dir]', b), $('[data-name]', b)];
+  const put = (b, d, n) => { const [de, ne] = els(b); if (de && de.textContent !== d) de.textContent = d; if (ne && ne.textContent !== n) ne.textContent = n; };
+  for (const [b] of todo) { const [de, ne] = els(b); put(b, de ? de.dataset.dir : '', ne ? ne.dataset.name : ''); }
+  for (const [b, k] of todo) {
+    const [de, ne] = els(b), dir = de ? de.dataset.dir : '', name = ne ? ne.dataset.name : '', ok = () => b.scrollWidth <= b.clientWidth;
+    b.dataset.fit = k;
+    if (ok()) continue;
+    const key = `${dir}\n${name}\n${b.clientWidth}`;
+    let hit = fitC.get(key);
+    if (!hit) {
+      const most = (len, cut, draw) => { let lo = 1, hi = len - 1, best = 1; while (lo <= hi) { const m = (lo + hi) >> 1; draw(cut(m)); if (ok()) { best = m; lo = m + 1; } else hi = m - 1; } return cut(best); };
+      let d = dir, n = name;
+      if (de) { d = most(dir.length, (m) => GH.startCut(dir, m), (x) => put(b, x, name)); put(b, d, name); }
+      if (ne && !ok()) n = most(name.length, (m) => GH.midCut(name, m), (x) => put(b, d, x));
+      fitC.set(key, (hit = [d, n]));
+    }
+    put(b, hit[0], hit[1]);
+  }
+}
+const refit = () => { fitGen++; fitC.clear(); fitAll(); };
 
 /* ---------- actions ---------- */
 function setFile(fi, dir) { S.file = Math.max(0, Math.min(D.files.length - 1, fi)); S.sel = null; S.slide = dir > 0 ? 'slideL' : dir < 0 ? 'slideR' : ''; S.goto = { file: S.file }; }
 const openUrl = (url) => { if (/^https?:\/\//.test(url || '')) window.open(url, '_blank', 'noopener'); };
+// The pane is a sandbox, where the page's own copy works and the Clipboard API is refused: that one is the way
+// only when the first did not take.
 async function copy(text) {
-  try { await navigator.clipboard.writeText(text); } catch {
-    const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select();
-    try { document.execCommand('copy'); } finally { t.remove(); }
-  }
+  const t = document.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(t); t.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {} finally { t.remove(); }
+  if (!ok) { try { await navigator.clipboard.writeText(text); } catch {} }
 }
 // One write to GitHub at a time, with the buttons that would send it twice held meanwhile.
 async function send(fn, done) {
@@ -283,7 +324,7 @@ const ACT = {
   tab: (d) => { S.tab = d.t; if (d.t === 'files') S.sub = 'list'; return true; },
   'open-list': () => pane('prs'), 'open-pr': (d) => pane('pr', d), 'open-issue': (d) => pane('issue', d),
   'open-file': (d) => { S.sheet = null; S.sub = 'diff'; setFile(+d.f, 0); S.fopen[+d.f] = true; },
-  tolist: () => { S.sub = 'list'; S.sel = null; S.compose = null; return true; },
+  tolist: () => { S.sub = 'list'; S.sel = null; S.compose = null; S.sheet = null; return true; },
   viewed: (d, e, dev) => toggleViewed(+d.f, dev),
   fold: (d) => { S.fopen[+d.f] = !isOpen(+d.f); S.file = +d.f; },
   fview: (d) => { S.fview = d.v; }, ffilter: (d) => { S.ffilter = d.v; }, dview: (d) => { S.dview = d.v; },
@@ -311,7 +352,7 @@ const ACT = {
     Object.assign(S, { tab: 'files', sub: 'diff', file: t.f, focus: t.id, goto: { thread: t.id } }); S.fopen[t.f] = true; S.loaded[t.f] = true; S.open[t.id] = true;
   },
   'jump-line': (d) => { const f = +d.f, n = +d.n; Object.assign(S, { tab: 'files', sub: 'diff', file: f, sel: null, goto: { file: f, line: n } }); S.fopen[f] = true; S.loaded[f] = true; },
-  review: () => { if (canReview()) S.rv = { step: 1, kind: 'comment', body: '' }; }, 'rv-close': () => { if (!S.busy) S.rv = null; }, 'rv-kind': (d) => { S.rv.kind = d.v; },
+  review: () => { if (canReview()) { S.rv = { step: 1, kind: 'comment', body: '' }; S.sheet = null; } }, 'rv-close': () => { if (!S.busy) S.rv = null; }, 'rv-kind': (d) => { S.rv.kind = d.v; },
   'rv-next': () => {
     if (S.rv.kind === 'changes' && !S.rv.body.trim()) return say('Say what has to change first', 1);
     if (S.rv.kind === 'comment' && !S.rv.body.trim() && !pendCount()) return say('Write a summary or comment on a line first', 1);
@@ -319,6 +360,9 @@ const ACT = {
   },
   'rv-back': () => { S.rv.step = 1; }, 'rv-submit': () => submitReview(),
   'sheet-files': () => { S.sheet = 'files'; }, 'sheet-close': () => { S.sheet = null; },
+  path: (d) => { S.sheet = 'path'; S.pathf = +d.f; },
+  'path-copy': (d) => { copy(d.text); S.sheet = null; say(`${d.what} copied`); },
+  'path-open': (d) => { S.sheet = null; openUrl(d.url); },
   prev: () => setFile(S.file - 1, -1), next: () => setFile(S.file + 1, 1),
   ck: (d) => { S.ck[d.id] = !S.ck[d.id]; }, bot: (d) => { S.bot[d.id] = !S.bot[d.id]; },
   'ck-chat': (d) => { const c = D.pr.checks.items.find((x) => checkKey(x) === d.id); A.sendToConversation(GH.chatCheck({ repo: D.repo, n: D.n }, c, D.checks[d.id])); say('Sent the failing log to the chat'); },
@@ -424,6 +468,7 @@ addEventListener('resize', layout);
   D.origin = `https://${String((A.settings || {}).host || 'github.com').trim() || 'github.com'}`;
   D.want = A.link || null;
   A.on('link', (d) => { D.want = d && d.url; applyLink(); });
+  if (document.fonts) { document.fonts.ready.then(refit); if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit); }
   // The plugin's settings changed: what counts as generated or large may have, and so the order of the files.
   A.on('settings', () => {
     S.dview = (A.settings || {}).layout === 'split' ? 'split' : 'unified';

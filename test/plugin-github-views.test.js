@@ -132,3 +132,24 @@ test('Send to chat: a thread with its code and who said what; a failing check wi
   assert.strictEqual(G.chatCheck(pr, { name: 'lint' }, null), 'The check "lint" is failing on kestrel-labs/courier#482.');
   assert.strictEqual(G.draftHtml('Use `x` <now>\nok'), '<p>Use <code>x</code> &lt;now&gt;<br>ok</p>');
 });
+
+test('long names: where a folder and a name may wrap, and how a name is cut in the middle', () => {
+  assert.deepStrictEqual(G.dirParts('web/src/dead-letter/'), ['web/', 'src/', 'dead-letter/'], 'a folder only after a slash');
+  assert.deepStrictEqual(G.dirParts('/'), ['/']);
+  assert.deepStrictEqual(G.nameParts('InvoiceTableRowWithInlineActions.tsx'), ['Invoice', 'Table', 'Row', 'With', 'Inline', 'Actions.tsx'], 'at a capital, and the extension stays with the last word');
+  assert.deepStrictEqual(G.nameParts('WorkspaceBillingSettingsPage.integration.test.tsx'), ['Workspace', 'Billing', 'Settings', 'Page', '.integration', '.test.tsx'], 'before a dot');
+  assert.deepStrictEqual(G.nameParts('generate_invoice-numbers.py'), ['generate_', 'invoice-', 'numbers.py'], 'after an underscore and a hyphen');
+  for (const n of ['index.tsx', '.gitignore', 'Makefile', 'README']) assert.deepStrictEqual(G.nameParts(n), [n]);
+  for (const n of ['a.b-c_dE.f', 'x', '']) assert.strictEqual(G.nameParts(n).join(''), n, 'nothing is lost');
+
+  const n = 'WorkspaceBillingSettingsPage.integration.test.tsx';
+  assert.strictEqual(G.midCut(n, 99), n);
+  assert.strictEqual(G.midCut(n, 30), 'WorkspaceBillingSe…ion.test.tsx');
+  assert.strictEqual(G.midCut(n, 14), 'Works….test.tsx', 'the two extensions are the last to go');
+  assert.strictEqual(G.midCut('generate_invoice_number_sequence.py', 12), 'generat…ce.py');
+  assert.strictEqual(G.midCut('Makefile', 5), 'Mak…le');
+  for (let k = 1; k < n.length; k++) { const c = G.midCut(n, k); assert.strictEqual(c.length, k + 1, `${k} letters and the mark`); assert.ok(n.startsWith(c.split('…')[0]) && n.endsWith(c.split('…')[1])); }
+  assert.strictEqual(G.startCut('web/src/features/', 9), '…features/');
+  assert.strictEqual(G.startCut('web/', 9), 'web/');
+});
+

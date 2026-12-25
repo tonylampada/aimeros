@@ -100,9 +100,20 @@ test('the diff: unified and split, folded lines that open, a lock file and a lar
   const card = '.df[data-file="0"]';
   assert.ok(await count(`${card} .ln.add`) >= 30 && await count(`${card} .ln.del`) >= 9);
   assert.ok(await count(`${card} .ln .cd [class^="y-"]`) > 20, 'coloured as code');
-  await frame().locator('[data-a=dview][data-v=split]').click();
+  // Two columns need the room: not in a pane this narrow, where Split says so; in the whole window, yes.
+  const split = frame().locator('[data-a=dview][data-v=split]');
+  assert.ok(await split.isDisabled(), 'the pane beside the chat is too narrow for two columns');
+  await page.click('#lay-maxr');
+  await until(async () => !(await split.isDisabled()), 'the pane is the whole window: Split can be picked');
+  await split.click();
   await frame().locator(`${card} .ln2`).first().waitFor();
   assert.strictEqual(await count(`${card} .ln`), 0);
+  // The pane narrowed while split: unified on its own, and two columns again when the room is back.
+  await page.click('#lay-maxr');
+  await frame().locator(`${card} .ln`).first().waitFor();
+  assert.strictEqual(await count(`${card} .ln2`), 0);
+  await page.click('#lay-maxr');
+  await frame().locator(`${card} .ln2`).first().waitFor();
   await page.locator('#view .pane.on.plugin iframe').focus();
   await frame().locator('body').press('u');
   await frame().locator(`${card} .ln`).first().waitFor();
@@ -110,6 +121,8 @@ test('the diff: unified and split, folded lines that open, a lock file and a lar
   await frame().locator(`${card} .ln2`).first().waitFor();
   await frame().locator('body').press('u');
   await frame().locator(`${card} .ln`).first().waitFor();
+  await page.click('#lay-maxr');
+  await until(() => split.isDisabled(), 'the pane is beside the chat again');
 
   const lines = await count(`${card} .ln`);
   const gap = frame().locator(`${card} [data-a=expand]`).first();
@@ -308,8 +321,16 @@ test('a phone: the files, a diff a file at a time, a tap to comment, and Mark vi
   await F.locator('.fr[data-f="0"]').click();
   await F.locator('.pfh').waitFor();
   assert.match(await tx('.pfh'), /src\/queue\/[\s\S]*retry\.ts/);
-  assert.match(await tx('.pnav'), /Files\s*1 of 12[\s\S]*Mark viewed/);
+  assert.match(await tx('.pnav'), /Files\s*1\/12[\s\S]*Viewed[\s\S]*Review/);
   assert.strictEqual(await count('.df', phone), 0, 'one file at a time');
+  assert.strictEqual(await count('.pfh [data-a=tolist], .pfh [data-a=review]', phone), 0, 'the header is the path alone: no arrow, no button');
+  // A tap on the header shows the whole path, with what to do with it.
+  await F.locator('.pfh [data-a=path]').click();
+  assert.strictEqual(await tx('.sheet.pathsh .full'), 'src/queue/retry.ts');
+  assert.match(await tx('.sheet.pathsh .shf'), /Copy path[\s\S]*Copy name[\s\S]*Open on GitHub/);
+  assert.match(await F.locator('.sheet.pathsh [data-a=path-open]').getAttribute('data-url'), /^https:\/\/github\.com\/kestrel-labs\/courier\/pull\/482\/files#diff-[0-9a-f]{64}$/);
+  await F.locator('.sheet.pathsh [data-a=sheet-close]').click();
+  await F.locator('.sheet').waitFor({ state: 'detached' });
 
   // Tap a line, then another for a range, and comment from the sheet.
   await F.locator('.ln[data-s="n"][data-n="6"]').click();
@@ -321,13 +342,13 @@ test('a phone: the files, a diff a file at a time, a tap to comment, and Mark vi
   await F.locator('.sheet textarea').fill('From the phone.');
   await F.locator('.sheet [data-a=comp-add]').click();
   await F.locator('.th.pending').waitFor();
-  assert.match(await tx('.pfh [data-a=review]'), /Review\s*1/);
+  assert.match(await tx('.pnav [data-a=review]'), /Review\s*1/, 'the review is in the bar at the bottom, with what waits for it');
 
   // Mark viewed: this file is done, the next one that is not viewed takes its place.
   await F.locator('.pnav [data-a=viewed]').click();
   await until(async () => /backoff\.ts/.test(await tx('.pfh')), 'the next unviewed file is shown');
   await toast(/Viewed\. Next: backoff\.ts/, phone);
-  assert.match(await tx('.pnav'), /Files\s*2 of 12/);
+  assert.match(await tx('.pnav'), /Files\s*2\/12/);
   await F.locator('.pnav [data-a=next]').click();
   await until(async () => /worker\.ts/.test(await tx('.pfh')), 'next');
   await F.locator('.pnav [data-a=prev]').click();
@@ -348,7 +369,7 @@ test('a phone: the files, a diff a file at a time, a tap to comment, and Mark vi
   await until(async () => /retry\.ts/.test(await tx('.pfh')), 'the sheet opens a file');
 
   // The review, from the phone, with its pending comment; it asks first.
-  await F.locator('.pfh [data-a=review]').click();
+  await F.locator('.pnav [data-a=review]').click();
   await F.locator('.sheet [data-a=rv-next]').click();
   assert.match(await tx('.sheet'), /Confirm your review[\s\S]*Comment: courier #482[\s\S]*1 inline comment goes out with it/);
   const before = (posted().reviews || []).length;
@@ -356,10 +377,168 @@ test('a phone: the files, a diff a file at a time, a tap to comment, and Mark vi
   await until(() => (posted().reviews || []).length === before + 1, 'the review reached GitHub');
   assert.deepStrictEqual(posted().reviews.at(-1).comments.map((c) => [c.path, c.start_line, c.line, c.body]), [['src/queue/retry.ts', 6, 8, 'From the phone.']]);
 
-  await F.locator('[data-a=tolist]').click();
+  // Back to the pull request: from the files, where the header's arrow used to be.
+  await F.locator('.sheet').waitFor({ state: 'detached' });
+  await F.locator('.pnav [data-a=sheet-files]').click();
+  await F.locator('.sheet [data-a=tolist]').click();
   await F.locator('.tab[data-t=checks]').click();
   await F.locator('.ckd pre.log').waitFor();
   assert.strictEqual(await count('.ph [data-a=ext]', phone), 1, 'Open on GitHub, on the phone too');
   await phone.context().close();
   clean();
 });
+
+// acme/rocket#31: made-up folders and names too long for a line.
+const LONG = 'plugin:github/pr?n=31&repo=acme/rocket';
+const DIR = 'web/src/features/workspace/components/BillingSettings/InvoiceTable/', TEST = 'WorkspaceBillingSettingsPage.integration.test.tsx', PY = 'generate_invoice_number_sequence-for-legacy-accounts.py';
+// What a row or a header shows: its words, whether they hold in their box, and how tall it is.
+const box = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return { text: e.innerText, fits: e.scrollWidth <= e.clientWidth, top: r.top, h: r.height, mid: r.top + r.height / 2, right: r.right, cut: getComputedStyle(e).textOverflow }; });
+
+test('long names in the list: the folder wraps after a slash, the name at a dot or a capital, and nothing is cut', async () => {
+  const phone = await t.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true }), F = frame(phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await t.api('/api/pane/open', { space: S, target: LONG });
+  await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request with the long names');
+  await F.locator('.tab[data-t=files]').click();
+  await F.locator('.fr[data-f="1"]').waitFor();
+  for (const [f, name] of [[0, 'InvoiceTableRowWithInlineActions.tsx'], [1, TEST], [3, PY]]) {
+    const fn = await box(F.locator(`.fr[data-f="${f}"] .fn`));
+    assert.strictEqual(fn.text, name, 'the whole name, with no mark in it');
+    assert.ok(fn.fits && fn.cut !== 'ellipsis' && fn.h >= 40, `${name} is on ${fn.h / 20} lines, inside its row`);
+    // Each piece between two places where it may wrap is on one line: a word is never broken.
+    const pieces = await F.locator(`.fr[data-f="${f}"] .fn b`).evaluate((b) => [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => { const r = document.createRange(); r.selectNodeContents(n); return [n.data, r.getClientRects().length]; }));
+    assert.ok(pieces.length > 2 && pieces.every(([, lines]) => lines === 1), JSON.stringify(pieces));
+    // The status, the counts and the box stay with the first line.
+    for (const sel of ['.gst', '.pm', '.vw']) assert.ok(Math.abs((await box(F.locator(`.fr[data-f="${f}"] ${sel}`))).mid - (fn.top + 10)) <= 2, `${sel} is level with the first line of ${name}`);
+  }
+  const one = await box(F.locator('.fr[data-f="2"] .fn'));
+  assert.deepStrictEqual([one.text, one.h], ['index.tsx', 20], 'a short name is one line, as before');
+  const dir = await box(F.locator('.flh').first());
+  assert.strictEqual(dir.text, DIR);
+  assert.ok(dir.fits && dir.h > 30, 'the folder is on two lines');
+  assert.ok((await F.locator('.flh').first().locator('.ps').evaluateAll((l) => l.map((e) => e.getClientRects().length))).every((n) => n === 1), 'and breaks only after a slash');
+  const sizes = await F.locator('.fr[data-f="1"]').evaluate((r) => [getComputedStyle(r.querySelector('.fn')).fontSize, getComputedStyle(document.querySelector('.flh')).fontSize]);
+  assert.strictEqual(sizes[0], sizes[1], 'the name is the size of its folder');
+  await phone.context().close();
+});
+
+test('a long name in the diff\'s header: two lines, the folder cut at its start, the name in its middle, the whole path a tap away', async () => {
+  const phone = await t.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true }), F = frame(phone);
+  await phone.context().grantPermissions(['clipboard-read']).catch(() => {});
+  await phone.evaluate(() => AM.phone('panes'));
+  await t.api('/api/pane/open', { space: S, target: LONG });
+  await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request with the long names');
+  await F.locator('.tab[data-t=files]').click();
+  await F.locator('.fr[data-f="1"]').click();
+  await F.locator('.pfh').waitFor();
+  const name = () => box(F.locator('.pfh .pnm')), dir = () => box(F.locator('.pfh .pth'));
+  await until(async () => /…/.test((await name()).text), 'the name is cut to fit');
+  let n = await name(), d = await dir();
+  assert.match(n.text, /^Workspace\S*….*\.test\.tsx$/, `the start and both extensions stay: ${n.text}`);
+  assert.ok(n.fits && n.text.length > 30, 'as much of it as the line holds');
+  assert.match(d.text, /^…\S*BillingSettings\/InvoiceTable\/$/, `the folder keeps its end: ${d.text}`);
+  assert.ok(d.fits);
+  assert.match(await text('.pfh .r1', phone), /InvoiceTable\/\s*M\s*\+3\s*−0/, 'the status and the counts are on the folder\'s line');
+  assert.ok(d.top < n.top && n.right > 340, 'the name has a line of its own, as wide as the pane');
+  const tall = (await box(F.locator('.pfh'))).h;
+  // The bar at the bottom holds in 360px, the review in it.
+  const bar = await F.locator('.pnav').evaluate((e) => ({ fits: e.scrollWidth <= e.clientWidth, right: Math.max(...[...e.children].map((b) => b.getBoundingClientRect().right)), words: [...e.children].map((b) => b.innerText.replace(/\s+/g, ' ').trim()), wraps: [...e.children].some((b) => b.getBoundingClientRect().height > 50) }));
+  assert.deepStrictEqual(bar.words, ['', 'Files 2/4', 'Viewed', 'Review', '']);
+  assert.ok(bar.fits && bar.right <= 360 && !bar.wraps, JSON.stringify(bar));
+  // The header is as tall for a short name as for a long one.
+  await F.locator('.pnav [data-a=next]').click();
+  await until(async () => (await name()).text === 'index.tsx', 'the next file');
+  assert.strictEqual((await box(F.locator('.pfh'))).h, tall);
+  await F.locator('.pnav [data-a=next]').click();
+  await until(async () => /^generate_\S*…\S*accounts\.py$/.test((await name()).text), 'a name with no capitals is cut the same way');
+  assert.strictEqual((await dir()).text, 'tools/release-scripts/', 'a folder that fits is whole');
+  assert.strictEqual((await box(F.locator('.pfh'))).h, tall);
+
+  // A tap on the path or on the name: all of it, and what to do with it.
+  await F.locator('.pfh .pnm').click();
+  await F.locator('.sheet.pathsh').waitFor();
+  assert.strictEqual(await text('.sheet.pathsh .full', phone), `tools/release-scripts/${PY}`);
+  assert.strictEqual(await text('.sheet.pathsh .full b', phone), PY, 'the name stands out');
+  const btns = await F.locator('.sheet.pathsh .shf .btn').evaluateAll((l) => l.map((b) => [b.innerText.trim(), b.scrollWidth <= b.clientWidth, b.getBoundingClientRect().right <= 360]));
+  assert.deepStrictEqual(btns, [['Copy path', true, true], ['Copy name', true, true], ['Open on GitHub', true, true]]);
+  await F.locator('.sheet.pathsh [data-a=path-copy]').first().click();
+  await toast(/Path copied/, phone);
+  assert.strictEqual(await count('.sheet', phone), 0, 'the sheet is gone once it is copied');
+  const got = await phone.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+  if (got != null) assert.strictEqual(got, `tools/release-scripts/${PY}`, 'the path is on the clipboard');
+  await F.locator('.pfh .pth').click();
+  await F.locator('.sheet.pathsh [data-a=path-copy]').nth(1).click();
+  await toast(/Name copied/, phone);
+
+  // The phone turned on its side: the name is measured again, and now it fits.
+  await phone.setViewportSize({ width: 740, height: 360 });
+  await until(async () => (await name()).text === PY, 'the whole name, on a wider line');
+  await phone.setViewportSize({ width: 360, height: 740 });
+  await until(async () => /…/.test((await name()).text), 'and cut again when it is narrow');
+  await phone.context().close();
+  clean();
+});
+
+test('a long name on the desk: the folder gives way first, then the name in its middle, and a click shows the path', async () => {
+  await t.api('/api/pane/open', { space: S, target: LONG });
+  await until(async () => /#31/.test(await text('.ph h1')), 'the pull request with the long names');
+  await frame().locator('.tab[data-t=files]').click();
+  await frame().locator('.fr[data-f="0"]').click();
+  const fn = (f) => frame().locator(`.df[data-file="${f}"] .dfh .fn`), ROW = 'InvoiceTableRowWithInlineActions.tsx';
+  await until(async () => /^…/.test(await fn(0).innerText()), 'the folder is cut at its start');
+  const whole = await box(fn(0));
+  assert.match(whole.text, /^…\S*Table\/InvoiceTableRowWithInlineActions\.tsx$/, `the name is whole and the folder keeps its end: ${whole.text}`);
+  assert.ok(whole.fits && whole.cut !== 'ellipsis');
+  assert.strictEqual(await fn(0).getAttribute('title'), DIR + ROW, 'the path under the pointer');
+  // A name longer than the header: the folder is down to a mark, and the name is cut in its middle.
+  const cut = await box(fn(1));
+  assert.match(cut.text, /^…\/Workspace\S*…\S*\.test\.tsx$/, `its start and both extensions stay: ${cut.text}`);
+  assert.ok(cut.fits);
+  assert.strictEqual((await box(fn(2))).text.split('/').pop(), 'index.tsx');
+  await fn(0).click();
+  await frame().locator('.sheet.pathsh').waitFor();
+  assert.strictEqual(await text('.sheet.pathsh .full'), DIR + ROW);
+  assert.match(await text('.sheet.pathsh .shf'), /Copy path[\s\S]*Copy name[\s\S]*Open on GitHub/);
+  assert.strictEqual(await count('.df.shut[data-file="0"]'), 0, 'a click on the name does not fold the file');
+  await page.locator('#view .pane.on.plugin iframe').focus();
+  await frame().locator('body').press('Escape');
+  await frame().locator('.sheet').waitFor({ state: 'detached' });
+  // With the whole window to itself the path is whole.
+  await page.click('#lay-maxr');
+  await until(async () => (await fn(1).innerText()) === DIR + TEST, 'measured again when the pane is wider');
+  await page.click('#lay-maxr');
+  await until(async () => /^…\/Workspace/.test(await fn(1).innerText()), 'and when it is narrow again');
+});
+
+test('split or unified by the pane\'s width: a phone on its side shows two columns, upright it shows one', async () => {
+  const patch = (settings) => fetch(`${t.url}/api/plugin/settings`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'github', settings }) });
+  await patch({ layout: 'split' });
+  const phone = await t.newPage({ viewport: { width: 852, height: 393 }, hasTouch: true }), F = frame(phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await t.api('/api/pane/open', { space: S, target: LONG });
+  await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request');
+  await F.locator('.tab[data-t=files]').click();
+  await F.locator('.fr[data-f="1"]').click();
+  await F.locator('body.phone .pfh').waitFor();
+  await F.locator('.ln2').first().waitFor();
+  assert.strictEqual(await count('.ln', phone), 0, 'two columns in a pane 852px wide');
+  assert.strictEqual(await count('.pnav [data-a=review]', phone), 1, 'still a file at a time, with its bar');
+  assert.strictEqual((await box(F.locator('.pfh .pnm'))).text, TEST, 'and the name whole');
+  // A line is tapped to comment there, as in one column.
+  await F.locator('.half[data-s="n"][data-n="16"]').last().click();
+  assert.match(await text('.selbar', phone), /Line 16/);
+  await F.locator('[data-a=sel-cancel]').click();
+  // Upright: one column, while the pane is open.
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await F.locator('.ln').first().waitFor();
+  assert.strictEqual(await count('.ln2', phone), 0, 'one column at 390px, whatever the setting');
+  await phone.setViewportSize({ width: 852, height: 393 });
+  await F.locator('.ln2').first().waitFor();
+  await phone.context().close();
+  await patch({ layout: 'unified' });
+  // The setting says what it is for.
+  const pl = (await t.get('/api/plugins')).plugins.find((p) => p.id === 'github');
+  assert.match(JSON.stringify(pl), /Diff layout when the pane is wide[\s\S]*Narrow panes always show unified/);
+  clean();
+});
+

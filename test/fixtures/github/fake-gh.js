@@ -78,7 +78,7 @@ if (route === 'graphql') {
     process.stdout.write(JSON.stringify({ data: { search: story('list.json').data[which] } }));
   } else if (q.includes('pullRequest(number')) {
     if (f.name === 'nowhere') die(1, "gh: Could not resolve to a Repository with the name 'acme/nowhere'.", JSON.stringify({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'acme/nowhere'." }] }));
-    else if (f.owner === 'acme' && f.name === 'rocket' && ['12', '99'].includes(f.n)) process.stdout.write(read('pr-12.json').replace(/"number": 12/, `"number": ${f.n}`));
+    else if (f.owner === 'acme' && f.name === 'rocket' && ['12', '31', '99'].includes(f.n)) process.stdout.write(read('pr-12.json').replace(/"number": 12/, `"number": ${f.n}`));
     else die(1, `gh: Could not resolve to a PullRequest with the number of ${f.n}.`, JSON.stringify({ data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${f.n}.` }] }));
   } else if (q.includes('issueOrPullRequest')) {
     if (f.n === '7') process.stdout.write(read('issue-7.json'));
@@ -112,6 +112,8 @@ else if (method === 'POST' && route.startsWith(`${CR}/`)) {
   made(id);
 }
 else if (/^repos\/acme\/rocket\/pulls\/12$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-12.diff'));
+// #31: the same pull request with other files, whose folders and names are too long for a line.
+else if (/^repos\/acme\/rocket\/pulls\/31$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-31.diff'));
 else if (/^repos\/acme\/rocket\/pulls\/99$/.test(route) && /diff/.test(accept)) die(1, 'gh: Sorry, the diff exceeded the maximum number of lines (20000) (HTTP 406)', JSON.stringify({ message: 'Sorry, the diff exceeded the maximum number of lines (20000)' }));
 else if (/^repos\/acme\/rocket\/pulls\/99\/files/.test(route)) {
   process.stdout.write([
