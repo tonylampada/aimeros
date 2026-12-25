@@ -20,6 +20,7 @@ Prioridade sugerida: compartilhar no iOS e busca, nessa ordem.
 
 ## Feito
 
+- [x] **O plugin avisa o agente** (`ctx.tell`, `ctx.agent`): o backend de um plugin digita uma linha na conversa do agente que abriu o painel ou rodou o verbo, e sabe quem ele é. Com isso dá para jogar xadrez contra o agente da conversa: você joga no tabuleiro, ele é avisado e responde pela CLI (`aimeros chess move`), sem ninguém digitar "sua vez". O plugin de xadrez fica em `~/.aimeros/plugins/chess/` (fora do repositório) e foi feito seguindo só o guia. `aimeros skill install` passou a instalar as notas de cada plugin ligado como uma skill própria (`aimeros-chess`), para o agente achar o plugin pelo que você pede.
 - [x] **Telas do plugin GitHub**: a tela de PR (visão geral, arquivos, diff unificado ou lado a lado, threads, review com confirmação, checks com o log do passo que falhou), a de issue e a lista, no desktop e no celular, com atalhos de teclado e "Send to chat". Links do github.com abrem aqui dentro (`contributes.links`, um mecanismo de qualquer plugin).
 - [x] **Plugins**: uma pasta com `plugin.json` acrescenta telas (painéis em iframe isolado), rotas no servidor e verbos na CLI; liga e desliga em Settings → Plugins; guia em `docs/plugins.md` e exemplo em `plugins/examples/hello`. O plugin GitHub embutido usa o `gh` logado na máquina (`aimeros gh pr 123`).
 - [x] **Antigravity CLI (agy)**: status, card de bloqueado, chat e troca de modelo e esforço.
@@ -34,6 +35,21 @@ Prioridade sugerida: compartilhar no iOS e busca, nessa ordem.
 - [x] **Auto-ler no composer** e **velocidade por voz**.
 - [x] **Workers e schedules quietos**: conversas filhas não notificam; schedule só avisa quando falha.
 - [x] **Tab e space fecham sozinhos** quando os terminais terminam.
+
+## Lacunas do sistema de plugins
+
+Achadas ao fazer o plugin de xadrez só com o guia. As que foram resolvidas estão em "Feito"; estas ficaram abertas.
+
+- [ ] **Skills dos plugins seguem o liga e desliga sozinhas**: hoje é preciso rodar `aimeros skill install` de novo depois de ligar um plugin (e a skill instalada do próprio AimerOS fica velha do mesmo jeito). O servidor poderia manter as skills em dia onde a skill do AimerOS está instalada; cuidado com dois servidores na mesma máquina. Só cobre `~/.claude/skills` por padrão: Codex e agy precisam de `--dir`.
+- [ ] **O backend fala com as suas telas** (`ctx.emit` → `A.on`): não há empurrão do servidor para a tela. O tabuleiro espera numa rota (`/told`) e pergunta de novo a cada 4 s para saber se o agente está pensando.
+- [ ] **Plugin como visualizador de um tipo de arquivo** (`contributes.files: ["*.pgn"]`): um `.pgn` aberto pelo painel Files ou por `aimeros pane open` abre como texto; só o verbo do plugin abre o tabuleiro.
+- [ ] **Tela de arquivo no "+" dos painéis**: `launcher: true` não vale para tela de arquivo, então não há como começar uma partida pela interface; só o agente (ou a CLI) começa.
+- [ ] **O backend não sabe o arquivo de um painel**: a tela manda o caminho (`A.pane.file`) e cada plugin confere por conta própria. Falta `ctx.pane(id)` → `{ file, space, by }`, ou rotas que já recebam o painel de quem chamou.
+- [ ] **Linha do plugin na conversa aparece como se você tivesse digitado**: o chat não marca que foi o plugin. Uma marca (`<aimeros-plugin id="chess">`) deixaria o chat desenhar diferente e o agente saber a origem.
+- [ ] **Sem `ctx.tell` em fila ou com resposta**: se o agente está num diálogo, o aviso é recusado e a tela precisa oferecer "avisar de novo"; não há como esperar o turno do agente terminar (`--wait`).
+- [ ] **Settings só globais, e sem "quem é o usuário"**: não há setting por space ou por arquivo, e o AimerOS não tem o nome do usuário; o plugin de xadrez tem um campo "Seu nome".
+- [ ] **Sem jeito de testar um plugin de fora do repositório sem saber do harness**: funciona (`test/e2e/harness.js` + link em `t.pluginsDir`), mas é um caminho interno; falta um `aimeros plugins test` ou um pacote do harness.
+- [ ] **Arquivos da tela sem cache** (`cache-control: no-store`): uma tela com muitas imagens baixa tudo de novo a cada abertura; o plugin de xadrez pôs as peças dentro de um `.js`.
 
 ## Pendente
 

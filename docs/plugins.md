@@ -27,6 +27,7 @@ Read this before enabling a plugin you did not write.
 - **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
 - **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
+- **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
 - **Secrets** stay on the server. A setting marked `"secret": true` is never sent to a browser; the backend reads it. Prefer a credential the machine already has (the GitHub plugin runs the logged-in `gh` and never sees a token).
 
 ## The folder
@@ -38,6 +39,7 @@ Read this before enabling a plugin you did not write.
     board.html
     board.js
   backend.js         optional: routes and CLI verbs
+  lib/, vendor/      optional: more code of the backend's (`require('./lib/game')`), a library copied in with its licence
   SKILL.md           optional: notes for agents
 ```
 
@@ -74,7 +76,7 @@ Read this before enabling a plugin you did not write.
 | `contributes.links` | Web addresses that are one of the plugin's views: a click on one opens the view in a pane. See "Links". |
 | `contributes.backend` | A Node module inside the folder. See "The backend". |
 | `contributes.cli` | `command`: the word after `aimeros` (default: the id; not one of aimeros's own commands). `verbs`: each has `description`, and either `view` (+ `args`: the names its words take as the view's params) or is answered by the backend's `cli()`. `usage` overrides the line shown in help. |
-| `contributes.skill` | A Markdown file for agents: when to use the plugin and its commands. `aimeros plugins skill <id>` prints it. |
+| `contributes.skill` | A Markdown file for agents: when to use the plugin and its commands. `aimeros plugins skill <id>` prints it, and `aimeros skill install` makes it a skill of the agent's own. See "The skill". |
 
 A manifest that does not hold is listed in Settings → Plugins with what is wrong, and cannot be enabled. AimerOS reads `plugin.json` again each time the list is shown, so fix it and look again.
 
@@ -131,7 +133,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 
 Rules for a view that feels part of the app:
 
-- **Colours are the theme's.** Use the CSS variables, never a literal colour: `--bg`, `--bg-2`, `--surface`, `--surface-2`, `--surface-3`, `--fg`, `--fg-2`, `--fg-3`, `--hi`, `--acc`, `--acc-ink`, `--acc-soft`, `--acc-line`, `--ok`, `--warn`, `--bad`, `--line`, `--line-2`. They change when the user changes theme, with no reload.
+- **Colours are the theme's.** Use the CSS variables, not a literal colour: `--bg`, `--bg-2`, `--surface`, `--surface-2`, `--surface-3`, `--fg`, `--fg-2`, `--fg-3`, `--hi`, `--acc`, `--acc-ink`, `--acc-soft`, `--acc-line`, `--ok`, `--warn`, `--bad`, `--line`, `--line-2`. They change when the user changes theme, with no reload. The one exception is a thing that has its colour by nature (a chess piece is black or white in every theme): keep that literal, and mix what surrounds it from the variables (`color-mix(in oklab, var(--acc) 15%, #f1eee4)`), so it reads in a light theme and in a dark one.
 - `/assets/aimeros-plugin.css` gives the base: the app's font, headings, links, `button`, `button.pri` and `button.bad`, inputs, `code` and `pre`, and `.card`, `.row`, `.pill` (`.ok`, `.warn`, `.bad`, `.acc`), `.dim`.
 - **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
 - The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.
@@ -176,6 +178,8 @@ load();
 - Say in `SKILL.md` what the file holds and what the agent may change. That file is the agent's whole knowledge of your format.
 - `plugins/examples/hello/views/counter.html` is this pattern in 40 lines.
 
+**When the file has rules** (a game: only legal moves, whose turn it is), let the backend be its only writer. The view sends the move to a route with the file's path (`A.post('/move', { file: A.pane.file, from, to })`), the agent sends its move with a verb (`aimeros chess move game.pgn Nf3`), and both go through the same check. The view draws what `GET /game?file=…` returns and asks again on the `file` event; it never calls `A.file.write`. A route that takes a path takes it from anyone who can open the app, so check it: absolute, the extension you expect, a file that already is one of yours or is empty. Tell the agent in `SKILL.md` not to edit the file by hand.
+
 ## The backend
 
 Optional. A CommonJS module, loaded with `require` when the plugin is enabled and let go when it is turned off.
@@ -191,7 +195,7 @@ exports.routes = (router, ctx) => {
   router.post('/games', ({ body }) => ({ made: body.name }));
 };
 
-// cli(verb, { args, cwd, who }, ctx): what `aimeros <command> <verb> …` does.
+// cli(verb, { args, cwd, who }, ctx): what `aimeros <command> <verb> …` does. It may be async.
 exports.cli = (verb, { args }) => {
   if (verb === 'play') return { open: { view: 'board', params: { file: args[0] }, title: 'Chess' }, out: 'your move' };
 };
@@ -216,12 +220,59 @@ exports.dispose = () => {};
 | `await ctx.exec(cmd, args, { cwd, timeout, input, env })` | Runs a program with its arguments, never a shell → `{ code, stdout, stderr }`. It rejects when the program is not there (`.code === 'ENOENT'`) or ran past `timeout` (default 30 s). |
 | `ctx.fail(status, message)` | An error to throw. |
 | `ctx.spaceFor(who)` | The space of a caller (`who` is what `cli()` gets) → `{ id, name, folder, … }`. |
-| `ctx.openPane(who, view, params, { title, background })` | Opens one of the plugin's views in the caller's space. |
+| `await ctx.openPane(who, view, params, { title, background })` | Opens one of the plugin's views in the caller's space → `{ id, existed }`, the pane. `who` is what `cli()` gets, or `{ space: <id> }` (a view sends its `A.space.id`). |
+| `await ctx.agent(who)` | The agent behind a caller → `{ terminal, name, title, agent, status }` (`name`: "Claude Code"; `title`: the conversation's; `agent`: `claude-code`, `codex`, `antigravity`…; `status`: `idle`, `working`, `blocked` or `null`), or `null` when there is none. `who` is what `cli()` gets (`{ terminal }`), or `{ pane: <id> }`: one of this plugin's panes, which stands for the agent that opened it. |
+| `await ctx.tell(who, text)` | Types the text into that agent's conversation and sends it → the agent, as `ctx.agent` gives it. See "Telling the agent". |
 
-- **`cli()`** returns `{ open: { view, params, title } }` to open a view in the caller's space, `{ out }` to print a line or lines, both, or nothing to let the manifest's verb do its default (its words become the params named in `args`). `cwd` is where the command ran. Throw `ctx.fail(400, 'aimeros chess play <file>')` for wrong words.
+- **`cli()`** returns `{ open: { view, params, title } }` to open a view in the caller's space, `{ out }` to print a line or lines, both, or nothing to let the manifest's verb do its default (its words become the params named in `args`). It may return a promise. `cwd` is where the command ran; `who` is the caller: `{ terminal }` (the terminal the command ran in, when it ran in one) and `{ space }` when `--space` named one. Throw `ctx.fail(400, 'aimeros chess play <file>')` for wrong words: the command prints the message (it may have several lines) and exits 1, which is how an agent learns to try again.
 - **After you change a backend**, run `aimeros plugins reload <id>` (or Reload in Settings → Plugins): the module is read again. A view file needs nothing: reload the pane.
 - A backend that throws while loading shows its error in Settings → Plugins, and the plugin's routes answer 503 until it is fixed and reloaded.
-- No `npm install`: AimerOS has no dependencies to lend and a plugin folder has none. Use Node's standard library, `ctx.exec` and plain `fetch`.
+- No `npm install`: AimerOS has no dependencies to lend and a plugin folder has none. Use Node's standard library, `ctx.exec` and plain `fetch`. A library you need is copied into the folder, one file where it can be, with its licence beside it (`vendor/chess.js`, `vendor/LICENSE-chess.js.txt`), and the backend requires it by relative path. Everything the backend requires from its own folder is read again on a reload. Only `views/` reaches the browser: a library the page needs sits there.
+
+### Telling the agent
+
+A view is where the user acts; the agent is in the conversation beside it. `ctx.tell` joins the two: the user does something in the pane, and the agent is told, with no "your turn" typed by anyone.
+
+```js
+// The agent ran `aimeros chess new`: cli() got it as `who`. Keep who plays this file.
+exports.cli = async (verb, { args, who }, ctx) => {
+  if (verb === 'new') { remember(args[0], who.terminal); return { open: { view: 'board', params: { file: args[0] } } }; }
+};
+// The user moved on the board: the view posted here. Write the move, then tell that agent.
+exports.routes = (router, ctx) => {
+  router.post('/move', async ({ body }) => {
+    const san = play(body.file, body.from, body.to);
+    ctx.tell({ terminal: playerOf(body.file) }, `♟ The user played ${san} (game ${body.file}). Your move: aimeros chess move ${body.file} <move>`)
+      .catch((e) => ctx.log.warn(e.message));          // not awaited: see below
+    return position(body.file);
+  });
+};
+```
+
+- **Who is told.** `{ terminal }` from `cli()`'s `who`, kept by the backend (in `ctx.dataDir`, so a restart does not lose it), or `{ pane }`: the id the view sends (`A.pane.id`), which stands for the agent whose command opened that pane. A pane the user opened has nobody behind it.
+- **It is refused**, with a message to show the user, when there is no agent to tell (`409`: a shell, a conversation that ended, a pane the user opened), when the agent is showing a dialog or a menu (`409`: the user answers it first), when the pane is another plugin's (`404`), and for an empty text or one past 4000 characters (`400`).
+- **It can take a while.** The line is typed the way `hc send` types it: it waits while a person has an unfinished draft in that terminal (up to a minute). An agent in the middle of a turn takes the line when the turn ends. So do not make the user's own action wait for it: answer the route, tell in the background, and give the view a way to learn how it went (a second route it awaits).
+- **Write the line for an agent that knows nothing**: what happened, and the exact command to answer with. It arrives as a message of the user's, so it works with any agent, with or without the plugin's skill.
+- **`ctx.agent(who)`** says who would be told without telling: use it to name the agent in the view ("waiting for Claude Code…") and to see whether it is `working`.
+
+## The skill
+
+`SKILL.md` is what an agent knows of the plugin: when to use it, its commands, the format of a file it may touch. An agent meets it in two ways.
+
+- `aimeros plugins skill <id>` prints it. An agent runs that when it already suspects a plugin can help.
+- **`aimeros skill install`** makes it a skill of the agent's own: beside the `aimeros` skill it writes `aimeros-<id>/SKILL.md` for each enabled plugin that has notes. The agent then finds the plugin by what the user asks for ("let's play chess"), without the user naming it. Run it again after a plugin is turned on or off, or its `SKILL.md` changes; `--dir <skills directory>` is for an agent that keeps its skills elsewhere (default `~/.claude/skills`).
+
+Open the file with front matter that says **when to reach for the plugin**, in the user's own words; without it the manifest's `description` is used, which is written for a person choosing a plugin and matches worse.
+
+```md
+---
+description: Play chess against the user on a board in a pane. Use when the user wants to play chess ("let's play chess", "vamos jogar xadrez"). Do not draw a board in text: run `aimeros chess new`.
+---
+
+# Chess
+
+`aimeros chess new` starts a game and opens the board. …
+```
 
 ## Panes and the CLI
 
@@ -278,11 +329,29 @@ A plugin can say that some web addresses are its views. While it is on, a plain 
 2. Write the view in `views/`. Include the stylesheet and the bridge. Use the theme's variables.
 3. If the state can be a file, make it a view of a file and skip the backend.
 4. Add a backend only for what a page cannot do: a credential, a program to run, data shared by all devices.
-5. Write `SKILL.md`: when an agent should use the plugin, its commands, and the format of any file it may edit.
-6. Ask the user to turn it on in Settings → Plugins. You cannot do this for them.
+5. Write `SKILL.md`: front matter with when an agent should use the plugin, then its commands, and the format of any file it may edit.
+6. Ask the user to turn it on in Settings → Plugins. You cannot do this for them. Then run `aimeros skill install`, so agents find the plugin by what the user asks for.
 7. Check it: `aimeros plugins` lists it as enabled with no error; open a view (`aimeros <id> <verb>` or `aimeros pane open "plugin:<id>/<view>"`); look at it narrow and wide, and in a light theme.
 
 When something is wrong: Settings → Plugins shows a manifest's errors and a backend's load error; the browser's console shows a view's; the server's log has what `ctx.log` wrote.
+
+## Testing one
+
+A plugin's rules are plain Node: keep them in a file of their own (`lib/game.js`) and test them with `node --test`, with no AimerOS.
+
+The whole plugin is tested on AimerOS's own harness, which starts a scratch herdr-core and a server of its own (nothing of the user's is touched) and a headless Chrome (`test/e2e/harness.js` in the AimerOS repository; `test/e2e/plugin-tell.e2e.js` is a short example):
+
+```js
+const { open, PHONE } = require('/path/to/aimeros/test/e2e/harness');
+const t = await open({ spaces: [{ name: 'Games', tabs: 1, argv: [process.execPath, '/path/to/standin/claude', out] }] });
+fs.symlinkSync(myPluginFolder, path.join(t.pluginsDir, 'chess'));    // the server's plugins folder is t.pluginsDir
+await t.api('/api/plugin/enable', { id: 'chess' });                  // a test may; an agent, on the user's server, may not
+const frame = t.page.frameLocator('#view .pane.on.plugin iframe');   // the view
+```
+
+- Run the plugin's verbs as the agent would: `bin/aimeros` with `env: { ...t.env, HC_TERMINAL_ID: t.spaces[0].tabs[0].terminal }` and `cwd: t.folder`.
+- **A stand-in agent** is a script whose file is named `claude` (that name is how AimerOS knows a terminal runs an agent): it reads the lines typed into it, which is what `ctx.tell` sends, and answers by running the plugin's verb. `test/fixtures/plugins/claude` only records them.
+- Inside a view on an emulated phone, a synthesized `click` lands off target: use pointer events in the view for anything fine (a board's squares), and `locator.click()` on its buttons.
 
 ## The example
 
@@ -303,6 +372,15 @@ aimeros hello greet Ann
 aimeros hello counter count.json     # then edit count.json and watch the pane
 ```
 
+## A plugin of the user's: chess
+
+Not in this repository: it was built in `~/.aimeros/plugins/chess/` by following this page, and it is the pattern for anything the user does in a pane while an agent answers in the conversation.
+
+- The game is a `.pgn` file; `aimeros chess new` (run by the agent) makes it and opens the board, `aimeros chess show <file>` prints the position for an agent that cannot see the board, `aimeros chess move <file> <move>` plays the agent's move and refuses an illegal one with the legal ones.
+- The backend is the file's only writer ("When the file has rules"); the rules are a library copied into `vendor/`.
+- The user's move on the board is told to the agent by `ctx.tell`, with the command to answer with; the board says "waiting for Claude…" from `ctx.agent`, and follows the agent's move through the `file` event.
+- Its `SKILL.md` has the front matter above, so "let's play chess" finds it once `aimeros skill install` ran.
+
 ## The GitHub plugin
 
 Built in, off by default. It reads and writes GitHub through the `gh` CLI that is logged in on the machine that runs AimerOS, so there is no login to do in AimerOS and no token in its hands. Settings → Plugins says who `gh` is logged in as, or the command to run when it is not (`gh auth login`).
@@ -318,7 +396,7 @@ aimeros gh prs                          # yours, the ones waiting for your revie
 The views (`plugins/github/views`, one page for the three):
 
 - **A pull request**: the header (state, branches, `+` and `−` counting only the files written by hand; lock files, generated files and large ones are counted apart), checks and reviewers at a glance, then three tabs. *Conversation*: commits, comments, reviews with their threads, a box to comment. *Files*: the list as a tree or flat, with what is left to view; the diff, unified or split, folded lines that open, lock, generated and large files that load when asked; a comment on a line or a dragged range, kept pending for the review or posted now; replies; resolve; "Mark viewed". *Checks*: the failing ones open on the step that broke, with the end of its log.
-- **Send to chat** on a thread or a failing check puts it, with its code or its log, in the composer of the conversation: the user sends it to the agent.
+- **Send to chat** on a thread or a failing check puts it, with its code or its log, in the composer of the conversation: the user sends it to the agent. It is `A.sendToConversation`, not `ctx.tell`, on purpose: the user adds what they want done before it goes.
 - **The review** asks before it is sent: it says who it posts as, how many comments go with it, and that it cannot be unsent.
 - **On a phone** the diff is one file at a time: swipe or the arrows for the next, tap a line (and another for a range) to comment, and "Mark viewed" moves on to the next file not viewed.
 - **Keys** in the diff: `j` `k` file, `n` `p` comment, `v` viewed, `u` `s` unified or split, `r` review, `Esc` closes.

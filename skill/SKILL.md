@@ -1,6 +1,6 @@
 ---
 name: aimeros
-description: Use inside AimerOS to set up voice, fix dictation or spoken replies, change global or space settings, show a file or page beside chat, highlight a message for the user, or create and manage scheduled tasks (scripts or prompts that run on their own).
+description: Use inside AimerOS to set up voice, fix dictation or spoken replies, change global or space settings, show a file or page beside chat, highlight a message for the user, create and manage scheduled tasks (scripts or prompts that run on their own), or use or build a plugin (a pull request view, a board game, a dashboard in a pane).
 ---
 
 # AimerOS
