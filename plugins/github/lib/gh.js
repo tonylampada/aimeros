@@ -48,9 +48,10 @@ module.exports = (ctx) => {
   }
   const json = async (path, opts) => JSON.parse(await rest(path, opts));
   // Strings go raw (-f); numbers and booleans typed (-F). -F would read "@file" and "true" out of a string.
+  // A variable that is null or undefined is left out: GitHub then takes it as not given.
   async function graphql(query, vars = {}) {
     const args = ['api', 'graphql', ...hostArgs(), '-f', `query=${query}`];
-    for (const [k, v] of Object.entries(vars)) args.push(typeof v === 'string' ? '-f' : '-F', `${k}=${v}`);
+    for (const [k, v] of Object.entries(vars)) if (v != null) args.push(typeof v === 'string' ? '-f' : '-F', `${k}=${v}`);
     let out;
     try { out = JSON.parse(await gh(args)); }
     catch (e) { if (e.status === 404 && e.data) return e.data; throw e; }

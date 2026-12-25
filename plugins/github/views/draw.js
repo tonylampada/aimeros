@@ -1,7 +1,7 @@
 // The state → HTML. Every function here reads S (what the user is looking at) and D (what GitHub said), both
 // declared in app.js, and returns a string; nothing here touches the DOM or the network. Text that came from
 // GitHub goes through esc(); the bodies of comments arrive as HTML GitHub already rendered and cleaned.
-/* global S, D, DEV, WIDE, isViewed, isOpen, threadsOf, pendCount, canReview, checkKey */
+/* global S, D, DEV, WIDE, isViewed, isOpen, threadsOf, pendCount, canReview, checkKey, mergeFits, mergeAsks */
 const { esc, nf, plural, ago, rangeLabel } = GH;
 
 /* ---------- icons (the app's stroke style) ---------- */
@@ -32,6 +32,7 @@ const I = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   tree: '<path d="M6 4.5v11.5a2 2 0 0 0 2 2h3M6 9.5h5"/><path d="M14 9.5h5M14 18h5"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  merge: '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M6 8.5v7M6 8.5c0 3 3 3.5 9.5 3.5"/>',
 };
 const ic = (n, cls = '') => `<svg viewBox="0 0 24 24"${cls ? ` class="${cls}"` : ''}>${I[n] || ''}</svg>`;
 
@@ -93,6 +94,17 @@ function reviewers() {
   return { html: list.length ? `<span class="avs">${list.slice(0, 6).map(([p, st]) => av(p, 'lg', st)).join('')}</span>` : '', line: GH.reviewLine(r.reviewers) || (list.length ? 'Waiting for review' : 'No reviews yet'), text };
 }
 function checkBar(c) { return `<span class="cbar">${c.items.slice(0, 60).map((x) => `<i class="${x.state === 'fail' ? 'bad' : x.state === 'pending' ? 'run' : ''}"></i>`).join('')}</span>`; }
+// Where the pull request stands with merging, and the one thing to do about it. The button only opens the
+// sheet that asks: nothing is merged, made ready or set to merge by itself before the user confirms there.
+const MG_ICON = { ready: 'check', unstable: 'warn', draft: 'pr', auto: 'clock', conflicts: 'x', checks: 'x', changes: 'x', review: 'eye', running: 'clock', behind: 'warn', blocked: 'lock', checking: 'spin', queue: 'clock' };
+const MG_BTN = { merge: ['okb', 'Merge…'], ready: ['pri', 'Ready for review…'], auto: ['', 'Enable auto-merge…'], 'auto-off': ['', 'Disable auto-merge…'], github: ['', 'Open on GitHub'] };
+function mergeTile() {
+  const st = GH.mergeState(D.pr);
+  if (!st || !D.viewer) return '';
+  const b = MG_BTN[st.act];
+  const btn = !b ? '' : st.act === 'github' ? `<button class="btn" data-a="ext" data-url="${esc(D.pr.url)}">${ic('ext')}${b[1]}</button>` : `<button class="btn ${b[0]}" data-a="merge" data-m="${st.act}">${st.act === 'merge' ? ic('merge') : ''}${b[1]}</button>`;
+  return `<div class="tile mg ${st.tone}" data-mg="${st.kind}"><span class="tl1">Merge</span><span class="mgr"><span class="mgi${st.kind === 'checking' && mergeAsks < 5 ? ' spinning' : ''}">${ic(MG_ICON[st.kind] || 'merge')}</span><span class="mgt"><b>${esc(st.title)}</b><small>${esc(st.text)}</small></span>${btn}</span></div>`;
+}
 function prHeader(dev) {
   const p = D.pr, r = reviewers(), c = p.checks, all = FL(), code = all.filter((f) => !f.kind), bulk = all.length - code.length;
   const sum = (k) => code.reduce((s, f) => s + f[k], 0);
@@ -102,9 +114,11 @@ function prHeader(dev) {
     <h1>${esc(p.title)} <span class="hn">#${p.n}</span></h1>
     <div class="meta">${pill(p.state)}${av(p.author)}<b>${esc(p.author.login)}</b><span class="brs"><span class="br">${esc(p.head)}</span><span class="arr">→</span><span class="br base">${esc(p.base)}</span></span>
       <span class="pm num"><span class="a">+${nf(sum('add'))}</span><span class="d">−${nf(sum('del'))}</span></span><span class="sep xs-hide">in ${plural(code.length, 'file')}${bulk ? `, plus ${bulk} generated or large` : ''}</span></div>
+    ${p.labels.length ? `<div class="labs">${p.labels.map((l) => lab(l)).join('')}</div>` : ''}
     <div class="tiles">
       <button class="tile" data-a="tab" data-t="checks"><span class="tl1">Checks</span><span class="tl2">${chips || '<span>No checks on this commit</span>'}</span>${c.total ? checkBar(c) : ''}</button>
       <div class="tile"><span class="tl1">Reviews</span><span class="tl2">${r.html}<span>${r.line}</span></span>${r.text ? `<span class="tl3">${r.text}</span>` : ''}</div>
+      ${mergeTile()}
     </div></div></header>`;
 }
 function tabs(dev) {
@@ -342,11 +356,11 @@ function issue() {
     else if (t.type === 'closed') out.push(evRow('check', 'ok', `<b>${who(t.actor)}</b> closed this ${when(t.at)}`));
     else if (t.type === 'reopened') out.push(evRow('issue', '', `<b>${who(t.actor)}</b> reopened this ${when(t.at)}`));
   }
-  const labs = p.labels.map((l) => `<span class="lb" style="--c:#${/^[0-9a-f]{6}$/i.test(l.color) ? l.color : '999999'}">${esc(l.name)}</span>`).join('');
+  const labs = p.labels.map((l) => lab(l, l.description ? ` title="${esc(l.description)}"` : '')).join('');
   return `<header class="ph"><div class="wrap"><div class="crumb"><button class="back" data-a="open-list">${ic('chevL')}Pull requests</button><span class="rp grow">${esc(p.repo)}</span><button class="ib" data-a="ext" data-url="${esc(p.url)}" title="Open on GitHub" aria-label="Open on GitHub">${ic('ext')}</button></div>
     <h1>${esc(p.title)} <span class="hn">#${p.n}</span></h1>
     <div class="meta">${pill(p.state, p.state === 'closed' ? 'check' : 'issue')}${av(p.author)}<b>${esc(p.author.login)}</b><span class="sep">opened ${ago(p.createdAt)} · ${plural(n, 'comment')}</span></div>
-    ${labs || p.assignees.length ? `<div class="labs" style="margin-top:10px">${labs}${p.assignees.length ? `<span class="sep" style="color:var(--fg-3);font-size:calc(12.5px * var(--ts))">Assigned to</span>${p.assignees.map((a) => av(a)).join('')}` : ''}</div>` : ''}
+    ${labs || p.assignees.length ? `<div class="labs">${labs}${p.assignees.length ? `<span class="sep" style="color:var(--fg-3);font-size:calc(12.5px * var(--ts))">Assigned to</span>${p.assignees.map((a) => av(a)).join('')}` : ''}</div>` : ''}
     ${p.linked.map((r) => linkedCard(r, r.state === 'merged' ? ' fixed this' : ' fixes this')).join('')}</div></header>
   <div class="wrap"><div class="sec"><div class="card desc"><div class="by">${av(p.author)}<span class="grow"><b>${who(p.author)}</b> opened this ${ago(p.createdAt)}</span></div><div class="md">${p.html || '<p style="color:var(--fg-3)">No description.</p>'}</div></div></div>
   <div class="tl">${out.join('')}</div>${composer0('Add a comment') || '<div style="height:40px"></div>'}</div>`;
@@ -415,9 +429,57 @@ function reviewSheet() {
       <div class="progline" style="font-size:calc(12.5px * var(--ts));color:var(--fg-3)">You have viewed ${D.files.filter((f, i) => isViewed(i)).length} of ${plural(D.files.length, 'file')}.</div></div>
     <div class="shf"><button class="btn" data-a="rv-close">Keep reviewing</button><button class="btn pri" data-a="rv-next" style="flex:1.6">Continue ${ic('chevR')}</button></div></div>`;
 }
+// The merge, asked before it is done, in the review's own two steps: what to merge with (the method, the
+// commit's words, the branch), then what will happen, said in full, with the button that does it. A draft made
+// ready and auto-merge turned on or off are asked the same way. mergeFits (app.js): GitHub still says what the
+// sheet was opened for; when it does not, the sheet says what changed and its button waits.
+const MG = {
+  merge: { head: 'Merge pull request', kc: 'ok', icon: 'merge', btn: 'okb', go: 'Merge pull request', busy: 'Merging…' },
+  auto: { head: 'Enable auto-merge', kc: 'acc', icon: 'clock', btn: 'pri', go: 'Enable auto-merge', busy: 'Enabling…' },
+  ready: { head: 'Ready for review', kc: 'acc', icon: 'eye', btn: 'pri', go: 'Mark ready for review', busy: 'Marking…' },
+  'auto-off': { head: 'Disable auto-merge', kc: 'warn', icon: 'x', btn: 'pri', go: 'Disable auto-merge', busy: 'Disabling…' },
+};
+function mergeSheet() {
+  const g = S.mg, p = D.pr, m = p.merge, k = MG[g.mode], name = `${esc(short(p.repo))} #${p.n}`, words = g.method !== 'rebase' && g.texts[g.method];
+  const shell = (title, body, foot) => `<div class="sheet mgs" role="dialog" aria-label="${title}"><div class="shh"><h2>${title}</h2><button class="ib" data-a="mg-close" aria-label="Close">${ic('x')}</button></div><div class="shb">${body}</div><div class="shf">${foot}</div></div>`;
+  const li = (icon, html) => `<li>${ic(icon)}<span>${html}</span></li>`;
+  const fits = mergeFits(), st = GH.mergeState(p);
+  // GitHub refused, or what the sheet was opened for is no longer so: said here, where the user is looking.
+  const moved = p.headSha !== g.sha, why = [g.error ? `GitHub refused: ${esc(g.error)}` : '', moved ? 'New commits were pushed since you opened this. Close it and look at them first.' : !fits ? `This changed on GitHub${st ? `: ${esc(st.title.toLowerCase())}` : ''}. Close this and look again.` : ''].filter(Boolean);
+  const note = why.length ? `<div class="note">${ic('warn')}<span>${why.join(' ')}</span></div>` : '';
+  const go = `<button class="btn ${k.btn}" data-a="mg-submit" style="flex:1.6"${S.busy || !fits ? ' disabled' : ''}>${S.busy ? k.busy : k.go}</button>`;
+  if (g.mode === 'ready' || g.mode === 'auto-off') {
+    const asked = p.review.requested, lines = g.mode === 'ready'
+      ? li('eye', `Marks it as <b>${esc(D.viewer)}</b>: it stops being a draft, for everyone on ${esc(p.repo)}`) + li('comment', asked.length ? `<b>${esc(asked.slice(0, 4).join(', '))}</b>${asked.length > 4 ? ` and ${asked.length - 4} more` : ''} ${asked.length === 1 ? 'is' : 'are'} told it waits for review` : 'Whoever is asked to review it is told') + li('warn', 'Nothing is merged. It can be made a draft again on GitHub.')
+      : li('eye', `Turns it off as <b>${esc(D.viewer)}</b>${m.auto && m.auto.by && m.auto.by !== D.viewer ? `: it was set by ${esc(m.auto.by)}` : ''}`) + li('clock', 'It no longer merges by itself once its checks and reviews are in') + li('warn', 'Nothing is merged. It can be turned on again.');
+    return shell(k.head, `<div class="confirm" style="--kc:var(--${k.kc})"><div class="big"><span class="ki">${ic(k.icon)}</span><div><b>${k.head}: ${name}</b><span>${esc(p.title)}</span></div></div><ul>${lines}</ul>${note}</div>`,
+      `<button class="btn" data-a="mg-close"${S.busy ? ' disabled' : ''}>Cancel</button>${go}`);
+  }
+  const auto = g.mode === 'auto', del = !auto && (m.deletes || (g.del && m.branch));
+  if (g.step === 2) {
+    const failing = p.checks.failed + p.checks.pending;
+    return shell(`Confirm: ${k.head.toLowerCase()}`, `<div class="confirm" style="--kc:var(--${k.kc})"><div class="big"><span class="ki">${ic(k.icon)}</span><div><b>${auto ? 'Auto-merge' : GH.methodName(g.method)}: ${name}</b><span>${esc(p.title)}</span></div></div>
+      <ul>${auto ? li('clock', `GitHub merges it as <b>${esc(D.viewer)}</b> into <b>${esc(p.base)}</b> by itself, once its reviews and required checks are in. Not now.`) + li('merge', `${GH.methodName(g.method)}: ${esc(GH.methodHint(g.method, m.commits, p.base).toLowerCase())}`)
+        : li('eye', `Merges as <b>${esc(D.viewer)}</b> into <b>${esc(p.base)}</b> of ${esc(p.repo)}, now`) + li('merge', esc(GH.methodHint(g.method, m.commits, p.base)))}
+        ${auto ? '' : li('trash', del ? `The branch <b>${esc(m.branch || p.head)}</b> is deleted${m.deletes ? ': the repository does it after every merge' : ''}` : `The branch <b>${esc(p.head)}</b> stays`)}
+        ${!auto && failing ? li('warn', `<b>${plural(failing, 'check')}</b> ${failing === 1 ? 'is' : 'are'} not passing. ${esc(p.base)} does not require ${failing === 1 ? 'it' : 'them'}.`) : ''}
+        ${li('warn', auto ? 'You can turn it off until it merges. Once merged it cannot be undone from here.' : 'A merge cannot be undone from here. It can be reverted on GitHub.')}</ul>
+      ${words ? `<div class="qt"><b>${esc(words.title.trim()) || '<span style="color:var(--fg-3)">GitHub\'s own title</span>'}</b>${words.body.trim() ? `\n\n${esc(words.body.trim())}` : ''}</div>` : '<div class="qt" style="color:var(--fg-3)">The commits keep their own messages</div>'}${note}</div>`,
+      `<button class="btn" data-a="mg-back"${S.busy ? ' disabled' : ''}>Back</button>${go}`);
+  }
+  const kind = (id) => `<button class="kind${g.method === id ? ' on' : ''}" data-a="mg-method" data-v="${id}" role="radio" aria-checked="${g.method === id}"><span class="ki">${ic('merge')}</span><span><b>${GH.methodName(id)}</b><small>${esc(GH.methodHint(id, m.commits, p.base))}</small></span><span class="rd"></span></button>`;
+  return shell(k.head, `${auto ? `<div class="mgsay">GitHub merges <b>${name}</b> by itself once its reviews and required checks are in. You choose now how.</div>` : ''}
+    <div><div class="lab" style="margin-bottom:6px">${m.methods.length > 1 ? 'How' : `How · the only way ${esc(short(p.repo))} allows`}</div><div class="kinds" role="radiogroup" style="--kc:var(--${k.kc})">${m.methods.map(kind).join('')}</div></div>
+    ${words ? `<div><div class="lab" style="margin-bottom:6px">Commit</div><div class="comp"><input class="ct" data-a="mg-title" value="${esc(words.title)}" placeholder="Title" aria-label="Commit title" autocomplete="off" spellcheck="false"><textarea data-a="mg-body" placeholder="No message" aria-label="Commit message" style="min-height:96px">${esc(words.body)}</textarea></div></div>` : '<div class="mgsay">A rebase keeps each commit with its own message: there is nothing to write.</div>'}
+    ${auto ? '' : m.deletes ? `<div class="opt on off">${'<i>' + ic('check') + '</i>'}<span><b>Delete the branch</b><small>${esc(short(p.repo))} deletes ${esc(m.branch || p.head)} after every merge</small></span></div>`
+      : m.branch ? `<button class="opt${g.del ? ' on' : ''}" data-a="mg-del" role="checkbox" aria-checked="${!!g.del}"><i>${ic('check')}</i><span><b>Delete the branch</b><small>${esc(m.branch)}, after the merge</small></span></button>`
+      : `<div class="mgsay">The branch ${esc(p.head)} is in a fork: it stays.</div>`}`,
+    `<button class="btn" data-a="mg-close">Cancel</button><button class="btn pri" data-a="mg-next" style="flex:1.6">Continue ${ic('chevR')}</button>`);
+}
 function overlays(dev) {
   let h = '';
-  if (S.rv) h += `<div class="scrim" data-a="rv-close"></div>${reviewSheet()}`;
+  if (S.mg && D.pr) h += `<div class="scrim" data-a="mg-close"></div>${mergeSheet()}`;
+  else if (S.rv) h += `<div class="scrim" data-a="rv-close"></div>${reviewSheet()}`;
   else if (dev === 'phone' && S.compose) {
     const c = S.compose, f = D.files[c.f], lines = f.items.filter((x) => { if (x.t === '@') return false; const [s, n] = sideOf(x); return s === c.s && n >= c.a && n <= c.b; }).map((x) => x.s);
     const ind = Math.min(...lines.map((l) => (l.trim() ? l.length - l.trimStart().length : 99))), quote = lines.slice(0, 3).map((l) => `<div>${esc(l.slice(Math.min(ind, l.length))) || '&nbsp;'}</div>`).join('') + (lines.length > 3 ? `<small>and ${plural(lines.length - 3, 'more line')}</small>` : '');

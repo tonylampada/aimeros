@@ -404,6 +404,107 @@ test('backend', async (h) => {
     assert.ok(p.review.reviewers.some((x) => x.login === 'octo-tester' && x.state === 'commented') && !p.review.requested.includes('octo-tester'));
   });
 
+  // acme/rocket #40 to #48 are made up (fake-gh.js): one pull request in the states a merge meets.
+  await h.test('what a merge would take: the repository\'s methods, the commit GitHub would write, and where it stands', async () => {
+    const at = async (n) => (await t.get(`${G}/pr?repo=acme/rocket&n=${n}`)).merge;
+    const clean = await at(43);
+    assert.deepStrictEqual([clean.status, clean.methods, clean.method, clean.commits, clean.deletes, clean.branch, clean.auto, clean.canAuto, clean.queue], ['clean', ['merge', 'squash'], 'squash', 2, false, 'rocket/change-43', null, false, false]);
+    assert.deepStrictEqual(clean.texts, { squash: { title: 'Name the thrust constant (#43)', body: '* Double the thrust\n\n* Say why' }, merge: { title: 'Merge pull request #43 from acme/rocket/change-43', body: 'Name the thrust constant' } });
+    assert.deepStrictEqual(await Promise.all([40, 41, 42, 44, 45, 47, 48].map(async (n) => (await at(n)).status)), ['draft', 'dirty', 'blocked', 'blocked', 'blocked', 'behind', 'unstable']);
+    assert.deepStrictEqual([(await at(44)).canAuto, (await at(42)).canAuto], [true, false]);
+    const only = await at(46);
+    assert.deepStrictEqual([only.methods, only.method, only.deletes, only.canAuto], [['squash'], 'squash', true, false], 'a repository that only squashes, and deletes the branch itself');
+    const p = await t.get(`${G}/pr?repo=acme/rocket&n=42`);
+    assert.deepStrictEqual(p.checks.items.map((c) => [c.name, c.state, !!c.required]), [['lint', 'fail', true], ['docs', 'pass', false], ['unit', 'pass', true]], 'which checks the branch requires');
+    const old = (await t.get(`${G}/pr?${PR}`)).merge;
+    assert.deepStrictEqual([old.status, old.methods, old.method, old.branch], ['blocked', ['merge', 'squash', 'rebase'], 'merge', null], 'the viewer\'s usual method; a fork\'s branch is not ours to delete');
+  });
+
+  await h.test('a merge is the user\'s: from the pane, confirmed, by the method and with the words they saw', async () => {
+    const R = { repo: 'acme/rocket' }, HEAD = 'a'.repeat(40), sent = () => calls().filter((c) => c.args.some((a) => /^query=mutation/.test(a)));
+    // The pane's request comes from a browser, which says where from (Origin); the `aimeros` command and a script do not.
+    const pane = (route, body, headers = { origin: t.url }) => fetch(t.url + G + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => { const o = await r.json(); if (!r.ok) throw Object.assign(new Error(o.error), { status: r.status }); return o; });
+    const merge = { ...R, n: 43, method: 'squash', title: 'Name the thrust constant (#43)', body: 'Why: it was a bare 2.', sha: HEAD, confirm: true };
+    reset();
+    await assert.rejects(() => pane('/pr/merge', { ...merge, confirm: undefined }), { status: 428, message: /a pull request is merged only after the user confirmed it/ });
+    await assert.rejects(() => pane('/pr/merge', { ...merge, confirm: 'true' }), { status: 428 });
+    await assert.rejects(() => t.api(`${G}/pr/merge`, merge), { status: 403, message: /merged from the pane, by the user/ }, 'no Origin: a script or the CLI');
+    await assert.rejects(() => pane('/pr/merge', merge, { origin: 'https://elsewhere.example' }), { status: 403, message: /foreign origin/ }, 'another site\'s page');
+    for (const [patch, said] of [[{ method: 'fast-forward' }, /need method/], [{ method: undefined }, /need method/], [{ sha: 'main' }, /need sha/], [{ sha: undefined }, /need sha/], [{ title: 'x'.repeat(257) }, /title is over 256/], [{ title: 'two\nlines' }, /title: one line/], [{ title: 7 }, /title: text/], [{ body: 'x'.repeat(65537) }, /body is over 65536/], [{ repo: 'acme' }, /need repo/], [{ n: 0 }, /need n/]]) {
+      await assert.rejects(() => pane('/pr/merge', { ...merge, ...patch }), { status: 400, message: said }, JSON.stringify(patch).slice(0, 40));
+    }
+    assert.deepStrictEqual(calls(), [], 'nothing was asked of GitHub for what was refused');
+
+    // What GitHub refuses is said as it said it, and nothing is remembered as merged.
+    await assert.rejects(() => pane('/pr/merge', { ...merge, n: 41 }), { message: 'Pull request is not mergeable' });
+    await assert.rejects(() => pane('/pr/merge', { ...merge, n: 40 }), { message: 'Pull request is in draft state' });
+    await assert.rejects(() => pane('/pr/merge', { ...merge, sha: 'b'.repeat(40) }), { message: 'Head branch was modified. Review and try the merge again.' }, 'a push since the user looked');
+    await assert.rejects(() => pane('/pr/merge', { ...merge, n: 46, method: 'merge' }), { message: 'Merge merges are not allowed on this repository.' });
+    assert.strictEqual((await t.get(`${G}/pr?repo=acme/rocket&n=43`)).state, 'open');
+
+    // The merge: the pull request is read fresh for its id, then one mutation with what the user saw.
+    reset();
+    assert.deepStrictEqual(await pane('/pr/merge', merge), { ok: true, merged: true, sha: 'd'.repeat(40), deleted: false, kept: null });
+    const m = sent();
+    assert.strictEqual(m.length, 1);
+    assert.match(m[0].args.find((a) => a.startsWith('query=')), /mergePullRequest\(input:\{pullRequestId:\$id,mergeMethod:\$method,commitHeadline:\$title,commitBody:\$body,expectedHeadOid:\$sha\}\)/);
+    assert.ok(m[0].args.join(' ').includes(`-f id=PR_rocket_43 -f method=SQUASH -f sha=${HEAD} -f title=Name the thrust constant (#43) -f body=Why: it was a bare 2.`), 'every word raw (-f): none is read as a file or a flag');
+    assert.ok(!calls().some((c) => c.args.includes('DELETE')), 'the branch was not asked for: it stays');
+    const after = await t.get(`${G}/pr?repo=acme/rocket&n=43`);
+    assert.deepStrictEqual([after.state, after.timeline.at(-1).type, after.timeline.at(-1).actor.login], ['merged', 'merged', 'octo-tester'], 'read again, not from what was kept');
+    await assert.rejects(() => pane('/pr/merge', merge), { message: 'Pull request is already merged' });
+
+    // Delete the branch: the repository's own goes after the merge; one that cannot go is said, and the merge stands.
+    reset();
+    const gone = await pane('/pr/merge', { ...R, n: 48, method: 'merge', title: '', body: '', sha: HEAD, deleteBranch: true, confirm: true });
+    assert.deepStrictEqual([gone.merged, gone.deleted, gone.kept], [true, false, 'Cannot delete a protected branch']);
+    assert.ok(sent()[0].args.join(' ').includes('-f method=MERGE') && sent()[0].args.includes('body=') && !sent()[0].args.some((a) => a.startsWith('title=')), 'an empty message is an empty message; an empty title is GitHub\'s own');
+    assert.deepStrictEqual(calls().filter((c) => c.args.includes('DELETE')).map(routeOf), ['repos/acme/rocket/git/refs/heads/rocket/change-48']);
+    assert.strictEqual((await t.get(`${G}/pr?repo=acme/rocket&n=48`)).state, 'merged');
+    // A branch GitHub already took (the repository deletes them itself) is gone, which is what was asked.
+    assert.deepStrictEqual((await pane('/pr/merge', { ...merge, n: 46, deleteBranch: true })).deleted, true);
+
+    // The lists: GitHub's search still says "open" for a while; what was merged here says so already.
+    const list = await t.get(`${G}/prs?repo=acme/rocket&scope=repo&q=${encodeURIComponent('head:rocket/')}`);
+    assert.deepStrictEqual(list.here.map((r) => [r.n, r.state]), [[40, 'draft'], [41, 'open'], [42, 'open'], [43, 'merged'], [44, 'open'], [45, 'open'], [46, 'merged'], [47, 'open'], [48, 'merged']]);
+    assert.ok(list.stamp > 0 && (await t.get(`${G}/changed`)).stamp === list.stamp, 'a list knows whether something was merged since it was read');
+  });
+
+  await h.test('a draft made ready, and auto-merge on and off: the user\'s too', async () => {
+    const R = { repo: 'acme/rocket' }, HEAD = 'a'.repeat(40), sent = () => calls().filter((c) => c.args.some((a) => /^query=mutation/.test(a))).map((c) => c.args.join(' '));
+    const pane = (route, body, headers = { origin: t.url }) => fetch(t.url + G + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => { const o = await r.json(); if (!r.ok) throw Object.assign(new Error(o.error), { status: r.status }); return o; });
+    reset();
+    await assert.rejects(() => pane('/pr/ready', { ...R, n: 40 }), { status: 428, message: /a draft is made ready for review only after the user confirmed it/ });
+    await assert.rejects(() => t.api(`${G}/pr/ready`, { ...R, n: 40, confirm: true }), { status: 403 });
+    await assert.rejects(() => pane('/pr/automerge', { ...R, n: 44, enabled: true, method: 'squash', sha: HEAD }), { status: 428, message: /auto-merge is turned on only after the user confirmed it/ });
+    await assert.rejects(() => t.api(`${G}/pr/automerge`, { ...R, n: 44, enabled: true, method: 'squash', sha: HEAD, confirm: true }), { status: 403 });
+    await assert.rejects(() => t.api(`${G}/pr/automerge`, { ...R, n: 44, enabled: false, confirm: true }), { status: 403 });
+    await assert.rejects(() => pane('/pr/automerge', { ...R, n: 44, confirm: true }), { status: 400, message: /need enabled/ });
+    await assert.rejects(() => pane('/pr/automerge', { ...R, n: 44, enabled: true, confirm: true }), { status: 400, message: /need method/ });
+    assert.deepStrictEqual(calls(), [], 'nothing reached GitHub');
+
+    const stamp = (await t.get(`${G}/changed`)).stamp;
+    assert.deepStrictEqual(await pane('/pr/ready', { ...R, n: 40, confirm: true }), { ok: true });
+    assert.match(sent()[0], /markPullRequestReadyForReview\(input:\{pullRequestId:\$id\}\).* -f id=PR_rocket_40$/);
+    const ready = await t.get(`${G}/pr?repo=acme/rocket&n=40`);
+    assert.deepStrictEqual([ready.state, ready.merge.status], ['open', 'clean']);
+    assert.strictEqual((await t.get(`${G}/prs?repo=acme/rocket&scope=repo&q=${encodeURIComponent('head:rocket/')}`)).here[0].state, 'open', 'the list says so before GitHub\'s search does');
+    assert.ok((await t.get(`${G}/changed`)).stamp > stamp);
+
+    // Auto-merge: with the method and the words, as a merge; GitHub does it later, by itself.
+    reset();
+    assert.deepStrictEqual(await pane('/pr/automerge', { ...R, n: 44, enabled: true, method: 'squash', title: 'Log every stage separation (#44)', body: '', sha: HEAD, confirm: true }), { ok: true, enabled: true });
+    assert.match(sent()[0], /enablePullRequestAutoMerge\(input:.* -f id=PR_rocket_44 -f method=SQUASH -f sha=a{40} -f title=Log every stage separation \(#44\) -f body=$/);
+    let auto = await t.get(`${G}/pr?repo=acme/rocket&n=44`);
+    assert.deepStrictEqual([auto.state, auto.merge.auto.method, auto.merge.auto.by, auto.merge.canAutoOff, auto.merge.canAuto], ['open', 'squash', 'octo-tester', true, false], 'not merged: set to merge');
+    await assert.rejects(() => pane('/pr/automerge', { ...R, n: 43, enabled: true, method: 'squash', sha: HEAD, confirm: true }), { message: /already merged|clean status/ });
+    reset();
+    assert.deepStrictEqual(await pane('/pr/automerge', { ...R, n: 44, enabled: false, confirm: true }), { ok: true, enabled: false });
+    assert.match(sent()[0], /disablePullRequestAutoMerge\(input:\{pullRequestId:\$id\}\).* -f id=PR_rocket_44$/);
+    auto = await t.get(`${G}/pr?repo=acme/rocket&n=44`);
+    assert.deepStrictEqual([auto.merge.auto, auto.merge.canAuto], [null, true]);
+  });
+
   await h.test('resolve and the CLI: a URL, owner/repo#n, and a number from the git remote of where it ran', async () => {
     assert.deepStrictEqual(await t.get(`${G}/resolve?ref=${encodeURIComponent('https://github.com/acme/rocket/issues/7')}`), { kind: 'issue', repo: 'acme/rocket', n: 7, url: 'https://github.com/acme/rocket/issues/7' });
     await assert.rejects(() => t.get(`${G}/resolve?ref=${encodeURIComponent('https://git.corp.example/a/b/pull/1')}`), { status: 400, message: /git\.corp\.example is not the host this plugin talks to \(github\.com\)/ });
@@ -463,7 +564,9 @@ test('backend', async (h) => {
     assert.deepStrictEqual((await open(['gh', 'pr', '2'], tmp))[2], 'plugin:github/pr?n=2&repo=acme/launchpad');
     assert.deepStrictEqual((await t.get(`${G}/prs?space=${space}`)).repo, 'acme/launchpad');
 
-    for (const [args, said] of [[['gh', 'pr'], /aimeros gh pr <a URL, owner\/repo#123 or a number>/], [['gh', 'pr', '1', '2'], /aimeros gh pr </], [['gh', 'prs', 'nope'], /aimeros gh prs \[owner\/repo\]/], [['gh', 'merge', '1'], /gh merge: no such verb/]]) {
+    for (const [args, said] of [[['gh', 'pr'], /aimeros gh pr <a URL, owner\/repo#123 or a number>/], [['gh', 'pr', '1', '2'], /aimeros gh pr </], [['gh', 'prs', 'nope'], /aimeros gh prs \[owner\/repo\]/],
+      // Nothing an agent can type merges, marks ready or sets auto-merge: those are buttons of the pane.
+      [['gh', 'merge', '1'], /gh merge: no such verb/], [['gh', 'ready', '1'], /gh ready: no such verb/], [['gh', 'automerge', '1'], /gh automerge: no such verb/]]) {
       const r = await run(args);
       assert.strictEqual(r.code, 1, args.join(' '));
       assert.match(r.stderr, said);

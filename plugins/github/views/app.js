@@ -11,7 +11,7 @@ const S = {
   tab: 'conv', sub: 'list', file: 0,
   fopen: {}, exp: {}, loaded: {}, more: {}, fview: 'tree', ffilter: 'all', dview: 'unified',
   sel: null, compose: null, draft: '', cdraft: '', reply: null, open: {}, focus: null,
-  rv: null, submitted: null, sheet: null, pathf: 0, toast: null, toastWarn: false, slide: '', ck: {}, bot: {},
+  rv: null, mg: null, submitted: null, sheet: null, pathf: 0, toast: null, toastWarn: false, slide: '', ck: {}, bot: {},
   lseg: 'req', lscope: 'all', lq: '', lmore: null, goto: null, busy: false, loading: false, expanding: null,
 };
 const D = {
@@ -28,6 +28,9 @@ const threadsOf = (fi) => D.threads.filter((t) => t.f === fi);
 const pendCount = () => D.local.drafts.length;
 const canReview = () => !!(D.pr && D.viewer && (D.pr.state === 'open' || D.pr.state === 'draft'));
 const checkKey = (c) => String(c.id || `${c.workflow || ''}/${c.name}`);
+// The merge sheet was opened for one thing (S.mg.mode), on one head commit (S.mg.sha): does GitHub still say
+// that is what can be done, of the commits the user saw? A push since then and the sheet's button waits.
+const mergeFits = () => { const st = D.pr && GH.mergeState(D.pr); return !!(S.mg && st && st.act === S.mg.mode && D.pr.headSha === S.mg.sha); };
 
 /* ---------- the theme: always the app's, as the bridge hands it over ---------- */
 function applyTheme(t) {
@@ -135,6 +138,7 @@ function applyLink() {
 }
 
 /* ---------- loading ---------- */
+let mergeT = null, mergeAsks = 0;
 async function loadPr(fresh) {
   S.loading = true;
   try {
@@ -147,6 +151,12 @@ async function loadPr(fresh) {
     const bad = pr.checks.items.find((c) => c.state === 'fail');
     if (bad && !Object.keys(S.ck).length) S.ck[checkKey(bad)] = true;
     buildThreads(); S.loading = false; render(); applyLink();
+    // GitHub works out whether a pull request can merge when it is first asked, and answers "unknown" meanwhile:
+    // it is asked again a few times, a little later each.
+    const st = GH.mergeState(pr);
+    clearTimeout(mergeT);
+    if (st && st.kind === 'checking' && mergeAsks < 5) mergeT = setTimeout(() => { mergeAsks++; if (!S.busy && !S.mg && !S.rv) loadPr(true); }, 2000 + mergeAsks * 1500);
+    else if (!st || st.kind !== 'checking') mergeAsks = 0;
     const at = `${pr.headSha}..${pr.baseSha}`;
     if (D.diffAt !== at) await loadDiff(at);
   } catch (e) { S.loading = false; if (D.pr) say(e.message, 1); else D.err = e; render(); }
@@ -356,6 +366,42 @@ function submitReview() {
     await loadPr(true);
   });
 }
+// The merge sheet: what it is opened for is what GitHub says can be done now (lib.js, mergeState).
+function openMerge(mode) {
+  const p = D.pr, st = p && GH.mergeState(p), m = p && p.merge;
+  if (!st || st.act !== mode || !D.viewer) return;
+  const texts = { squash: { ...m.texts.squash }, merge: { ...m.texts.merge } };
+  S.mg = { mode, step: 1, method: (m.auto && m.auto.method) || m.method, texts, del: m.deletes, sha: p.headSha, error: null };
+  S.rv = null; S.sheet = null;
+}
+// Only here is anything merged, made ready or set to merge by itself: the last button of the sheet, after the
+// user read what it does. The head commit the sheet was opened on goes with it: a push since then and GitHub
+// refuses, and the sheet does not offer to merge commits the user has not seen.
+function submitMerge() {
+  const g = S.mg, p = D.pr; if (!g || !mergeFits()) return;
+  const w = g.method === 'rebase' ? {} : { title: g.texts[g.method].title.trim(), body: g.texts[g.method].body.trim() };
+  g.error = null;
+  send(async () => {
+    let said, warn = false;
+    try {
+      if (g.mode === 'ready') { await A.post('/pr/ready', { ...Q(), confirm: true }); said = 'Ready for review'; }
+      else if (g.mode === 'auto-off') { await A.post('/pr/automerge', { ...Q(), enabled: false, confirm: true }); said = 'Auto-merge is off'; }
+      else if (g.mode === 'auto') { await A.post('/pr/automerge', { ...Q(), enabled: true, method: g.method, ...w, sha: g.sha, confirm: true }); said = 'Auto-merge is on'; }
+      else {
+        const out = await A.post('/pr/merge', { ...Q(), method: g.method, ...w, sha: g.sha, deleteBranch: !!(g.del && !p.merge.deletes && p.merge.branch), confirm: true });
+        warn = !!out.kept;
+        said = out.kept ? `Merged. The branch stayed: ${out.kept}` : out.deleted || p.merge.deletes ? 'Merged, and the branch is deleted' : `Merged into ${p.base}`;
+      }
+    } catch (e) {
+      // What GitHub said stays in the sheet, and the pull request is read again: its state may be why.
+      g.error = e.message; S.busy = false; render();
+      await loadPr(true).catch(() => {});
+      return;
+    }
+    S.mg = null; S.submitted = null; say(said, warn);
+    await loadPr(true);
+  });
+}
 function toggleViewed(fi, dev) {
   const f = D.files[fi];
   if (isViewed(fi)) { delete D.local.viewed[f.p]; S.fopen[fi] = true; saveLocal({ viewed: { [f.p]: null } }); return; }
@@ -419,6 +465,14 @@ const ACT = {
     S.rv.step = 2;
   },
   'rv-back': () => { S.rv.step = 1; }, 'rv-submit': () => submitReview(),
+  merge: (d) => openMerge(d.m), 'mg-close': () => { if (!S.busy) S.mg = null; },
+  'mg-method': (d) => { if (D.pr.merge.methods.includes(d.v)) S.mg.method = d.v; }, 'mg-del': () => { S.mg.del = !S.mg.del; },
+  'mg-next': () => {
+    const g = S.mg, w = g.method !== 'rebase' && g.texts[g.method];
+    if (w && w.title.trim().length > 256) return say('The title is over 256 characters', 1);
+    g.step = 2; g.error = null;
+  },
+  'mg-back': () => { if (!S.busy) { S.mg.step = 1; S.mg.error = null; } }, 'mg-submit': () => submitMerge(),
   'sheet-files': () => { S.sheet = 'files'; }, 'sheet-close': () => { S.sheet = null; },
   path: (d) => { S.sheet = 'path'; S.pathf = +d.f; },
   'path-copy': (d) => { copy(d.text); S.sheet = null; say(`${d.what} copied`); },
@@ -458,9 +512,14 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const a = e.target.dataset && e.target.dataset.a;
   if (a === 'draft') S.draft = e.target.value; else if (a === 'cdraft') S.cdraft = e.target.value; else if (a === 'rv-body' && S.rv) S.rv.body = e.target.value;
+  else if ((a === 'mg-title' || a === 'mg-body') && S.mg && S.mg.texts[S.mg.method]) S.mg.texts[S.mg.method][a === 'mg-title' ? 'title' : 'body'] = e.target.value;
   else if (a === 'lq') { S.lq = e.target.value; clearTimeout(lqT); lqT = setTimeout(searchNow, 400); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.a === 'lq') { e.preventDefault(); searchNow(); } });
+document.addEventListener('keydown', (e) => {
+  const a = e.key === 'Enter' && e.target.dataset && e.target.dataset.a;
+  if (a === 'lq') { e.preventDefault(); searchNow(); }
+  else if (a === 'mg-title') e.preventDefault(); // a title is one line; Enter never merges
+});
 // A broken avatar gives way to the initials under it.
 document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.av')) e.target.remove(); }, true);
 
@@ -500,8 +559,8 @@ document.addEventListener('pointercancel', () => { sw = null; });
 /* keys */
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('textarea, input, select') || e.metaKey || e.ctrlKey || e.altKey) { if (e.key === 'Escape') e.target.blur(); return; }
-  if (e.key === 'Escape') { if (S.busy) return; Object.assign(S, { rv: null, compose: null, sel: null, sheet: null, reply: null }); return render(); }
-  if (D.kind !== 'pr' || !D.pr || S.rv) return;
+  if (e.key === 'Escape') { if (S.busy) return; Object.assign(S, { rv: null, mg: null, compose: null, sel: null, sheet: null, reply: null }); return render(); }
+  if (D.kind !== 'pr' || !D.pr || S.rv || S.mg) return;
   const k = e.key, diff = S.tab === 'files' && S.sub === 'diff' && D.files.length > 0;
   if (k === 'r' && canReview()) { e.preventDefault(); ACT.review(); render(); const ta = $('.ovl textarea'); if (ta && DEV === 'desk') ta.focus(); return; }
   if (!diff) return;
@@ -551,7 +610,12 @@ addEventListener('resize', layout);
   // Checks that are still running are asked again while the pane is the one showing and nobody is writing.
   // Not either while a list has more than its first page on screen or is being searched: a refresh starts it over.
   const paged = () => D.kind === 'prs' && D.list && (S.lmore || ['mine', 'asked', 'here', 'found'].some((k) => D.list.pages && D.list.pages[k] && D.list[k].length > 50));
-  const idle = () => !S.busy && !S.rv && !S.compose && !S.reply && !S.sel && !drag && !paged() && !(document.activeElement && document.activeElement.matches('textarea, input'));
+  const idle = () => !S.busy && !S.rv && !S.mg && !S.compose && !S.reply && !S.sel && !drag && !paged() && !(document.activeElement && document.activeElement.matches('textarea, input'));
   setInterval(() => { if (A.visible !== false && D.kind === 'pr' && D.pr && D.pr.checks.pending && idle()) loadPr(true); }, 30000);
-  A.on('visible', (v) => { if (v && D.at && Date.now() - D.at > 60000 && idle()) load(); });
+  A.on('visible', (v) => {
+    if (!v || !D.at || !idle()) return;
+    if (Date.now() - D.at > 60000) return load();
+    // A list shown again: a pull request merged or made ready from its own pane since is no longer what it says.
+    if (D.kind === 'prs' && D.list) A.get('/changed').then((c) => { if (D.list && c.stamp !== D.list.stamp && idle()) load(true); }, () => {});
+  });
 })();

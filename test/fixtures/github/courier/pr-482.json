@@ -6,6 +6,12 @@
   "repository": {
    "nameWithOwner": "kestrel-labs/courier",
    "viewerPermission": "WRITE",
+   "mergeCommitAllowed": true,
+   "squashMergeAllowed": true,
+   "rebaseMergeAllowed": false,
+   "autoMergeAllowed": true,
+   "deleteBranchOnMerge": true,
+   "viewerDefaultMergeMethod": "SQUASH",
    "pullRequest": {
     "id": "PR_made_up_482",
     "number": 482,
@@ -36,6 +42,16 @@
     "changedFiles": 12,
     "mergeable": "MERGEABLE",
     "reviewDecision": "CHANGES_REQUESTED",
+    "mergeStateStatus": "BLOCKED",
+    "isMergeQueueEnabled": false,
+    "isInMergeQueue": false,
+    "viewerCanEnableAutoMerge": false,
+    "viewerCanDisableAutoMerge": false,
+    "autoMergeRequest": null,
+    "squashTitle": "Retry with jittered backoff, and stop retrying poison jobs (#482)",
+    "squashBody": "",
+    "mergeTitle": "Merge pull request #482 from kestrel-labs/retry-jitter",
+    "mergeBody": "Retry with jittered backoff, and stop retrying poison jobs",
     "viewerDidAuthor": false,
     "bodyHTML": "<h2>Why</h2>\n<p>Failed jobs were retried after <code>500ms * 2^n</code> by sleeping inside the worker. That hurt twice:</p>\n<ul><li>After an outage every failed job came back in the same second.</li><li>A job that can never succeed, like a payload that fails validation, burned all five attempts and held a worker slot each time. Fixes <a href=\"https://github.com/kestrel-labs/courier/issues/467\">#467</a>.</li></ul>\n<h2>What changed</h2>\n<ul><li><code>backoffDelay()</code> with full jitter and a cap, in <code>src/queue/backoff.ts</code></li><li>Retries are scheduled with <code>notBefore</code>, so the worker slot is free at once</li><li>Poison and exhausted jobs go to the dead-letter table with a <code>reason</code></li><li>Config: <code>retry.{maxAttempts, baseMs, capMs, jitter}</code> replaces <code>maxAttempts</code> and <code>retryDelayMs</code></li></ul>\n<table><thead><tr><th>30 s outage, 2,000 jobs</th><th>before</th><th>after</th></tr></thead><tbody><tr><td>Retries in the first second back</td><td align=\"right\">1,912</td><td align=\"right\">64</td></tr><tr><td>Worker slots held by sleeping retries</td><td align=\"right\">8 of 8</td><td align=\"right\">0</td></tr></tbody></table>\n<h2>Try it</h2>\n<pre><code>pnpm test queue\npnpm tsx scripts/chaos.ts --fail-rate 0.3 --jobs 2000</code></pre>\n<h2>Checklist</h2>\n<ul class=\"contains-task-list\"><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled checked> Unit tests for backoff and the scheduler</li><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled checked> Docs: <code>docs/retries.md</code></li><li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled> Migration for <code>dead_jobs.reason</code> on sqlite</li></ul>",
     "labels": {
@@ -47,6 +63,7 @@
      ]
     },
     "commits": {
+     "totalCount": 5,
      "nodes": [
       {
        "commit": {

@@ -23,10 +23,11 @@ function checks(rollup) {
       const took = c.startedAt && c.completedAt ? Math.max(0, Math.round((Date.parse(c.completedAt) - Date.parse(c.startedAt)) / 1000)) : null;
       const wf = c.checkSuite && c.checkSuite.workflowRun && c.checkSuite.workflowRun.workflow, app = c.checkSuite && c.checkSuite.app;
       // `id` and `actions`: a job of GitHub Actions has steps and a log to ask for (GET /pr/check).
-      return { id: c.databaseId || null, actions: !!(app && app.slug === 'github-actions'), name: c.name, workflow: (wf && wf.name) || (app && app.name) || null, state, detail: lower(done ? c.conclusion : c.status), title: c.title || null, url: c.detailsUrl || null, seconds: took, startedAt: c.startedAt || null, completedAt: c.completedAt || null };
+      // `required`: the base branch's rules ask for this check before a merge. Said only when it is so.
+      return { id: c.databaseId || null, actions: !!(app && app.slug === 'github-actions'), name: c.name, workflow: (wf && wf.name) || (app && app.name) || null, state, detail: lower(done ? c.conclusion : c.status), title: c.title || null, url: c.detailsUrl || null, seconds: took, startedAt: c.startedAt || null, completedAt: c.completedAt || null, ...(c.isRequired ? { required: true } : {}) };
     }
     const state = { SUCCESS: 'pass', FAILURE: 'fail', ERROR: 'fail', PENDING: 'pending', EXPECTED: 'pending' }[c.state] || 'neutral';
-    return { id: null, actions: false, name: c.context, workflow: null, state, detail: c.description || lower(c.state), title: null, url: c.targetUrl || null, seconds: null, startedAt: c.createdAt || null, completedAt: null };
+    return { id: null, actions: false, name: c.context, workflow: null, state, detail: c.description || lower(c.state), title: null, url: c.targetUrl || null, seconds: null, startedAt: c.createdAt || null, completedAt: null, ...(c.isRequired ? { required: true } : {}) };
   });
   const n = (s) => items.filter((i) => i.state === s).length;
   const order = { fail: 0, pending: 1, pass: 2, neutral: 3, skipped: 4 };
@@ -63,6 +64,24 @@ function timeline(items) {
   return out;
 }
 
+// What merging this pull request would take: the methods the repository allows (the viewer's usual one first
+// said), the commit GitHub would write for each, what GitHub says of its state (clean, blocked, behind, dirty,
+// draft, unstable, has_hooks, unknown), and whether it is set to merge by itself. The view words it (lib.js).
+const METHODS = [['merge', 'mergeCommitAllowed'], ['squash', 'squashMergeAllowed'], ['rebase', 'rebaseMergeAllowed']];
+function merging(repo, p) {
+  const methods = METHODS.filter(([, k]) => repo[k]).map(([m]) => m), usual = lower(repo.viewerDefaultMergeMethod), a = p.autoMergeRequest;
+  return {
+    status: lower(p.mergeStateStatus) || 'unknown', methods, method: methods.includes(usual) ? usual : methods[0] || null,
+    texts: { squash: { title: p.squashTitle || '', body: p.squashBody || '' }, merge: { title: p.mergeTitle || '', body: p.mergeBody || '' } },
+    commits: (p.commits && p.commits.totalCount) || 0,
+    auto: a ? { method: lower(a.mergeMethod), by: (a.enabledBy && a.enabledBy.login) || null, at: a.enabledAt || null } : null,
+    canAuto: !!(repo.autoMergeAllowed && p.viewerCanEnableAutoMerge), canAutoOff: !!p.viewerCanDisableAutoMerge,
+    // The branch goes with the merge when the repository says so; else it can, when it is the repository's own.
+    deletes: !!repo.deleteBranchOnMerge, branch: p.isCrossRepository ? null : p.headRefName || null,
+    queue: !!p.isMergeQueueEnabled, queued: !!p.isInMergeQueue,
+  };
+}
+
 // data: the answer to the PR query. → the pull request, or null when the repository has none with that number.
 function pr(data) {
   const repo = data && data.repository, p = repo && repo.pullRequest;
@@ -85,13 +104,13 @@ function pr(data) {
     // github.com names a file in a link by this: …/pull/7/files#diff-<anchor>R12
     anchor: crypto.createHash('sha256').update(f.path).digest('hex') }));
   return {
-    repo: repo.nameWithOwner, n: p.number, url: p.url, title: p.title,
+    id: p.id || null, repo: repo.nameWithOwner, n: p.number, url: p.url, title: p.title,
     state: p.merged ? 'merged' : p.closed || p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open',
     author: person(p.author), createdAt: p.createdAt, updatedAt: p.updatedAt, mergedAt: p.mergedAt || null,
     base: p.baseRefName, head: p.isCrossRepository && p.headRepositoryOwner ? `${p.headRepositoryOwner.login}:${p.headRefName}` : p.headRefName,
     headSha: p.headRefOid, baseSha: p.baseRefOid,
     additions: p.additions || 0, deletions: p.deletions || 0, changedFiles: p.changedFiles || 0,
-    mergeable: lower(p.mergeable) || null,
+    mergeable: lower(p.mergeable) || null, merge: merging(repo, p),
     html: p.bodyHTML || '',
     labels: nodes(p.labels).map((l) => ({ name: l.name, color: l.color })),
     checks: checks(last && last.commit && last.commit.statusCheckRollup),

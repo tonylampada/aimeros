@@ -4,6 +4,7 @@
     "repository": {
       "nameWithOwner": "acme/rocket",
       "viewerPermission": "WRITE",
+      "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true, "autoMergeAllowed": false, "deleteBranchOnMerge": false, "viewerDefaultMergeMethod": "MERGE",
       "pullRequest": {
         "id": "PR_made_up_12", "number": 12, "url": "https://github.com/acme/rocket/pull/12",
         "title": "Double the thrust and document the nozzle", "state": "OPEN", "isDraft": false, "merged": false, "mergedAt": null, "closed": false,
@@ -12,9 +13,11 @@
         "baseRefName": "main", "headRefName": "more-thrust", "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "baseRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "isCrossRepository": true, "headRepositoryOwner": { "login": "mona-test" },
         "additions": 41, "deletions": 7, "changedFiles": 4, "mergeable": "MERGEABLE", "reviewDecision": "CHANGES_REQUESTED", "viewerDidAuthor": false,
+        "mergeStateStatus": "BLOCKED", "isMergeQueueEnabled": false, "isInMergeQueue": false, "viewerCanEnableAutoMerge": false, "viewerCanDisableAutoMerge": false, "autoMergeRequest": null,
+        "squashTitle": "Double the thrust and document the nozzle (#12)", "squashBody": "* Double the thrust\n\n* Document the nozzle", "mergeTitle": "Merge pull request #12 from mona-test/more-thrust", "mergeBody": "Double the thrust and document the nozzle",
         "bodyHTML": "<p>Twice the thrust. See the <a href=\"https://example.com/nozzle\">nozzle notes</a>.</p>",
         "labels": { "nodes": [{ "name": "propulsion", "color": "d73a4a" }] },
-        "commits": { "nodes": [{ "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+        "commits": { "totalCount": 2, "nodes": [{ "commit": { "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
           { "__typename": "CheckRun", "name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://ci.example/unit", "startedAt": "2031-03-02T09:00:00Z", "completedAt": "2031-03-02T09:01:30Z", "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },
           { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://ci.example/lint", "startedAt": "2031-03-02T09:00:00Z", "completedAt": "2031-03-02T09:00:20Z", "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },
           { "__typename": "CheckRun", "name": "e2e", "status": "IN_PROGRESS", "conclusion": null, "detailsUrl": "https://ci.example/e2e", "startedAt": "2031-03-02T09:00:00Z", "completedAt": null, "checkSuite": { "workflowRun": { "workflow": { "name": "CI" } } } },

@@ -315,6 +315,57 @@
   }
   const checkWord = (s) => ({ pass: ['ok', 'check', 'Checks pass'], fail: ['bad', 'x', 'Failing'], pending: ['warn', 'clock', 'Running'] }[s] || null);
 
+  // ---- merging ----
+  // A method of merging, in words: its name, and what becomes of the commits.
+  const METHOD = { merge: 'Create a merge commit', squash: 'Squash and merge', rebase: 'Rebase and merge' };
+  const methodName = (m) => METHOD[m] || 'Merge';
+  function methodHint(m, commits, base) {
+    const n = commits ? plural(commits, 'commit') : 'The commits', all = commits === 1 ? 'The commit' : commits ? `All ${n}` : n;
+    if (m === 'squash') return commits === 1 ? `The commit goes onto ${base} as one` : `${commits ? `The ${n}` : n} become one on ${base}`;
+    if (m === 'rebase') return `${all} ${commits === 1 ? 'is' : 'are'} replayed onto ${base}, with no merge commit`;
+    return `${all} ${commits === 1 ? 'is' : 'are'} kept, joined to ${base} by a merge commit`;
+  }
+  // Where a pull request stands with merging, from what GitHub says of it (pr.merge.status is its
+  // mergeStateStatus): → { kind, tone, title, text, act }, or null when there is nothing to merge (merged, closed).
+  // `act` is what the button would do: 'merge', 'ready' (a draft), 'auto' (merge by itself once it can),
+  // 'auto-off', 'github' (a merge queue: not from here), or null with the reason in `title` and `text`.
+  // GitHub says "blocked" without saying by what: the reviews and the required checks are read for it. A check
+  // counts when the branch's rules require it; when none is marked required, every check does.
+  function mergeState(p) {
+    const m = p && p.merge;
+    if (!m || (p.state !== 'open' && p.state !== 'draft')) return null;
+    const base = p.base, can = !!(p.viewer && p.viewer.canWrite), items = (p.checks && p.checks.items) || [];
+    const req = items.some((c) => c.required) ? items.filter((c) => c.required) : items, word = req.length === items.length && !items.some((c) => c.required) ? '' : 'required ';
+    const failing = req.filter((c) => c.state === 'fail'), running = req.filter((c) => c.state === 'pending');
+    const names = (l) => l.slice(0, 3).map((c) => c.name).join(', ') + (l.length > 3 ? ` and ${l.length - 3} more` : '');
+    const say = (kind, tone, title, text, act) => {
+      const mine = act === 'ready' ? can || !!(p.viewer && p.viewer.isAuthor) : can;
+      return { kind, tone, title, text: act && !mine ? `You need write access to ${p.repo} to ${act === 'ready' ? 'do that' : 'merge'}` : text, act: act && mine ? act : null };
+    };
+    if (p.state === 'draft') return say('draft', '', 'This is a draft', 'Mark it ready for review before it can merge', 'ready');
+    if (m.auto) return say('auto', 'acc', 'Auto-merge is on', `${methodName(m.auto.method)}${m.auto.by ? `, set by ${m.auto.by}` : ''}: GitHub merges it once it can`, m.canAutoOff ? 'auto-off' : null);
+    if (m.queue) return say('queue', '', m.queued ? 'In the merge queue' : 'Merges through a queue', `${base} takes merges from a queue: that is done on GitHub`, 'github');
+    if (p.mergeable === 'conflicting' || m.status === 'dirty') return say('conflicts', 'bad', `Conflicts with ${base}`, 'Resolve them on the branch, then merge', null);
+    if (m.status === 'clean' || m.status === 'has_hooks') return say('ready', 'ok', 'Ready to merge', `${methodName(m.method)} into ${base}`, m.methods.length ? 'merge' : null);
+    if (m.status === 'unstable') {
+      const f = items.filter((c) => c.state === 'fail').length, r = items.filter((c) => c.state === 'pending').length;
+      return say('unstable', 'warn', 'Can merge', [f ? `${plural(f, 'check')} failing` : '', r ? `${plural(r, 'check')} still running` : ''].filter(Boolean).join(', ') + (f || r ? `: ${base} does not require ${f + r === 1 ? 'it' : 'them'}` : `${methodName(m.method)} into ${base}`), m.methods.length ? 'merge' : null);
+    }
+    const auto = m.canAuto ? 'auto' : null;
+    if (m.status === 'behind') return say('behind', 'warn', `Behind ${base}`, `${base} takes only branches that are up to date: update the branch first`, auto);
+    if (m.status === 'blocked') {
+      const why = [];
+      if (p.review && p.review.decision === 'changes_requested') why.push(['changes', 'bad', 'Changes were requested']);
+      if (failing.length) why.push(['checks', 'bad', failing.length === 1 ? `A ${word}check is failing` : `${failing.length} ${word}checks are failing`, names(failing)]);
+      if (p.review && p.review.decision === 'review_required') why.push(['review', 'warn', 'A review is required']);
+      if (running.length) why.push(['running', 'warn', running.length === 1 ? `A ${word}check is still running` : `${running.length} ${word}checks are still running`, names(running)]);
+      if (!why.length) return say('blocked', 'warn', `Blocked by the rules of ${base}`, 'GitHub does not say which: see the pull request there', auto);
+      const [kind, tone, title, detail] = why[0], rest = why.slice(1).map((w) => w[2]);
+      return say(kind, tone, title, [detail, rest.length ? `Also: ${rest.join(', ').toLowerCase()}` : ''].filter(Boolean).join('. ') || `${base} does not take it before that`, auto);
+    }
+    return say('checking', '', 'Checking whether it can merge', 'GitHub is still working it out', null);
+  }
+
   // The next file that is not viewed, after `from` and then from the top; -1 when all are.
   function nextTodo(files, viewed, from) {
     for (let i = from + 1; i < files.length; i++) if (!viewed(i)) return i;
@@ -374,5 +425,5 @@
   const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
 
   Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
-    checkLine, reviewLine, mineGroups, reviewWord, checkWord, withLabel, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
+    checkLine, reviewLine, mineGroups, reviewWord, checkWord, methodName, methodHint, mergeState, withLabel, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
 })(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));

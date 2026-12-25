@@ -181,3 +181,45 @@ test('long names: where a folder and a name may wrap, and how a name is cut in t
   assert.strictEqual(G.startCut('web/', 9), 'web/');
 });
 
+
+// Where a pull request stands with merging, in words, and the one thing its button does. GitHub says "blocked"
+// without saying by what: the reviews and the checks its branch requires are read for it.
+test('mergeState: ready, a draft, conflicts, checks, reviews, behind, auto-merge; and who may do it', () => {
+  const check = (name, state, required) => ({ name, state, ...(required ? { required: true } : {}) });
+  const pr = (status, more = {}, merge = {}) => ({ repo: 'acme/rocket', state: 'open', base: 'main', mergeable: 'mergeable', viewer: { login: 'octo-tester', canWrite: true, isAuthor: false }, review: { decision: 'approved' }, checks: { items: [check('unit', 'pass', true), check('docs', 'pass')] },
+    merge: { status, methods: ['merge', 'squash'], method: 'squash', commits: 2, auto: null, canAuto: false, canAutoOff: false, deletes: false, branch: 'more-thrust', queue: false, queued: false, ...merge }, ...more });
+  const at = (...a) => { const s = G.mergeState(pr(...a)); return [s.kind, s.tone, s.act, s.title, s.text]; };
+  assert.deepStrictEqual(at('clean'), ['ready', 'ok', 'merge', 'Ready to merge', 'Squash and merge into main']);
+  assert.deepStrictEqual(at('has_hooks').slice(0, 3), ['ready', 'ok', 'merge']);
+  assert.deepStrictEqual(at('clean', {}, { methods: [], method: null }).slice(0, 3), ['ready', 'ok', null], 'a repository that allows no method has no button');
+  assert.deepStrictEqual(at('unstable', { checks: { items: [check('unit', 'pass', true), check('docs', 'fail'), check('size', 'pending')] } }), ['unstable', 'warn', 'merge', 'Can merge', '1 check failing, 1 check still running: main does not require them']);
+  assert.deepStrictEqual(at('draft', { state: 'draft' }), ['draft', '', 'ready', 'This is a draft', 'Mark it ready for review before it can merge']);
+  assert.deepStrictEqual(at('blocked', { state: 'draft' }).slice(0, 3), ['draft', '', 'ready'], 'GitHub says "blocked" of a draft that also lacks a review: it is a draft first');
+  assert.deepStrictEqual(at('dirty', { mergeable: 'conflicting' }), ['conflicts', 'bad', null, 'Conflicts with main', 'Resolve them on the branch, then merge']);
+  assert.deepStrictEqual(at('behind'), ['behind', 'warn', null, 'Behind main', 'main takes only branches that are up to date: update the branch first']);
+  assert.deepStrictEqual(at('unknown'), ['checking', '', null, 'Checking whether it can merge', 'GitHub is still working it out']);
+  // Blocked: by what.
+  assert.deepStrictEqual(at('blocked', { review: { decision: 'review_required' } }), ['review', 'warn', null, 'A review is required', 'main does not take it before that']);
+  assert.deepStrictEqual(at('blocked', { review: { decision: 'changes_requested' } }).slice(0, 4), ['changes', 'bad', null, 'Changes were requested']);
+  assert.deepStrictEqual(at('blocked', { checks: { items: [check('unit', 'fail', true), check('docs', 'fail')] } }), ['checks', 'bad', null, 'A required check is failing', 'unit'], 'only what the branch requires counts');
+  assert.deepStrictEqual(at('blocked', { checks: { items: [check('unit', 'fail'), check('lint', 'fail'), check('docs', 'pass')] } }), ['checks', 'bad', null, '2 checks are failing', 'unit, lint'], 'none marked required: every check counts');
+  assert.deepStrictEqual(at('blocked', { checks: { items: [check('unit', 'pending', true)] } }, { canAuto: true }), ['running', 'warn', 'auto', 'A required check is still running', 'unit'], 'waiting on checks: it can be set to merge by itself');
+  assert.deepStrictEqual(at('blocked', { review: { decision: 'review_required' }, checks: { items: [check('a', 'fail', true), check('b', 'fail', true), check('c', 'fail', true), check('d', 'fail', true), check('e', 'pending', true)] } }),
+    ['checks', 'bad', null, '4 required checks are failing', 'a, b, c and 1 more. Also: a review is required, a required check is still running']);
+  assert.deepStrictEqual(at('blocked'), ['blocked', 'warn', null, 'Blocked by the rules of main', 'GitHub does not say which: see the pull request there']);
+  // Set to merge by itself, and a merge queue.
+  assert.deepStrictEqual(at('blocked', {}, { auto: { method: 'squash', by: 'mona-test' }, canAutoOff: true }), ['auto', 'acc', 'auto-off', 'Auto-merge is on', 'Squash and merge, set by mona-test: GitHub merges it once it can']);
+  assert.deepStrictEqual(at('clean', {}, { queue: true }).slice(0, 4), ['queue', '', 'github', 'Merges through a queue']);
+  // Without write access there is no button, and the reason is said; the author may still make a draft ready.
+  const read = { viewer: { login: 'octo-tester', canWrite: false, isAuthor: false } };
+  assert.deepStrictEqual(at('clean', read), ['ready', 'ok', null, 'Ready to merge', 'You need write access to acme/rocket to merge']);
+  assert.deepStrictEqual(at('draft', { state: 'draft', ...read }).slice(2), [null, 'This is a draft', 'You need write access to acme/rocket to do that']);
+  assert.strictEqual(G.mergeState(pr('draft', { state: 'draft', viewer: { login: 'mona-test', canWrite: false, isAuthor: true } })).act, 'ready');
+  // Nothing to merge.
+  for (const state of ['merged', 'closed']) assert.strictEqual(G.mergeState(pr('clean', { state })), null, state);
+  assert.strictEqual(G.mergeState({ state: 'open' }), null, 'an answer without the merge part');
+  // A method in words.
+  assert.deepStrictEqual(['merge', 'squash', 'rebase'].map(G.methodName), ['Create a merge commit', 'Squash and merge', 'Rebase and merge']);
+  assert.deepStrictEqual([G.methodHint('squash', 2, 'main'), G.methodHint('squash', 1, 'main'), G.methodHint('merge', 3, 'main'), G.methodHint('rebase', 1, 'dev')],
+    ['The 2 commits become one on main', 'The commit goes onto main as one', 'All 3 commits are kept, joined to main by a merge commit', 'The commit is replayed onto dev, with no merge commit']);
+});

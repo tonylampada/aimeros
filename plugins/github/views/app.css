@@ -612,3 +612,37 @@ body { display: flex; flex-direction: column; }
 .md .js-suggested-changes-blob .blob-code-deletion { background: var(--del); }
 .md .js-suggested-changes-blob .blob-code-addition { background: var(--add); }
 .md .js-suggested-changes-blob .x { background: var(--add-hi); } .md .js-suggested-changes-blob .blob-code-deletion .x { background: var(--del-hi); }
+
+/* ---------- merging: the tile under the checks and the reviews, and its sheet ---------- */
+.ph .labs { margin-top: 9px; }
+.tile.mg { grid-column: 1 / -1; --mc: var(--fg-3); }
+.tile.mg.ok { --mc: var(--ok); } .tile.mg.warn { --mc: var(--warn); } .tile.mg.bad { --mc: var(--bad); } .tile.mg.acc { --mc: var(--acc); }
+.tile.mg.ok { border-color: color-mix(in srgb, var(--ok) 38%, var(--line)); background: color-mix(in srgb, var(--ok) 6%, var(--surface)); }
+.mgr { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mgi { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--mc); background: color-mix(in srgb, var(--mc) 15%, transparent); }
+.mgi svg { width: 16px; height: 16px; stroke-width: 2.1; }
+.mgi.spinning svg { animation: spin 1s linear infinite; }
+.mgt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mgt b { font-size: calc(13.5px * var(--ts)); font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.mgt small { font-size: calc(12px * var(--ts)); color: var(--fg-3); line-height: 1.35; overflow-wrap: anywhere; }
+.mgr .btn { flex: none; }
+.phone .mgr .btn { height: 40px; padding: 0 12px; font-size: calc(13.5px * var(--ts)); }
+/* A narrow pane, or large text: the button goes under the words, as wide as the tile. */
+@container app (max-width: 400px) { .mgr { flex-wrap: wrap; } .mgt { flex-basis: calc(100% - 40px); } .mgr .btn { flex: 1 1 100%; } }
+.btn[disabled] { opacity: .5; cursor: default; }
+.comp input.ct { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); outline: 0; background: none; padding: 10px 12px; font-size: calc(14px * var(--ts)); font-weight: 600; color: var(--fg); }
+.phone .comp input.ct { font-size: max(16px, calc(16px * var(--ts))); }
+.mgs .comp textarea { font: calc(12.5px * var(--ts))/1.5 var(--mono); }
+.phone .mgs .comp textarea { font-size: max(16px, calc(14px * var(--ts))); }
+.mgsay { font-size: calc(13px * var(--ts)); line-height: 1.45; color: var(--fg-2); }
+.mgsay b { color: var(--fg); font-weight: 600; }
+.opt { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 10px; align-items: center; text-align: left; width: 100%; padding: 9px 12px; min-height: 50px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--bg); }
+button.opt:hover { background: var(--surface-2); }
+.opt i { width: 20px; height: 20px; border-radius: 6px; border: 1.6px solid var(--fg-3); display: grid; place-items: center; color: transparent; }
+.opt i svg { width: 13px; height: 13px; stroke-width: 3; }
+.opt.on i { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
+.opt.off { opacity: .7; }
+.opt b { display: block; font-size: calc(14px * var(--ts)); font-weight: 600; }
+.opt small { display: block; font-size: calc(12.5px * var(--ts)); color: var(--fg-3); line-height: 1.35; overflow-wrap: anywhere; }
+.confirm .qt b { color: var(--fg); font-weight: 600; }
+.confirm .note { margin: 0; }

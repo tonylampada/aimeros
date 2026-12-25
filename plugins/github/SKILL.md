@@ -15,6 +15,7 @@ aimeros gh prs --search "org:acme author:app/acme-bot"   # one list across repos
 - The same PR opened twice is one pane (`plugin:github/pr?n=123&repo=acme/rocket`).
 - `--search` takes GitHub's search syntax (`org:`, `repo:`, `author:name`, `author:app/<bot>`, `label:x`, `is:merged`, words). Open pull requests, the last updated first, unless the query says otherwise. Narrow it with one more qualifier: `aimeros gh prs --search "org:acme author:app/acme-bot label:bot-deps"`. The user can edit the search in the pane's field, and click a label to add it.
 - You read and write GitHub yourself with `gh` as usual. The pane is for the user: comments and reviews are posted from it by them, after they confirm.
+- Merging is the user's: the pane has Merge, Ready for review and auto-merge buttons, each asking before it acts. There is no `aimeros gh` verb for them, and the plugin's routes refuse a call that is not the pane's. To get a pull request merged, open it (`aimeros gh pr …`) and tell the user it is ready; do not merge it yourself unless they asked you to.
 - A link to a pull request or an issue on github.com that you write in the chat opens in this pane when the user clicks it, on the file or comment it names (`…/pull/123/files#diff-…`, `#discussion_r…`). So link to the exact place.
 - The user can hand you a review thread or a failing check with "Send to chat": it arrives as a message with the code or the log in it.
 - "gh is not logged in": the user runs `gh auth login` on that machine. The status is in Settings → Plugins.

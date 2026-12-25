@@ -695,3 +695,219 @@ test('the list is a search on GitHub: how many there are in all, the next page, 
   clean();
 });
 
+
+// ---------- labels in the header, and merging ----------
+// acme/rocket #40 to #48 (fake-gh.js): one made-up pull request in the states a merge meets. Nothing here merges
+// anything anywhere: the stand-in keeps what the pane asked for in a file, and answers from it.
+const rocket = async (n) => { await cli('gh', 'pr', `acme/rocket#${n}`); await frame().locator('.ph h1', { hasText: `#${n}` }).waitFor(); };
+const tile = async (p = page) => {
+  const el = frame(p).locator('.tile.mg'), btn = el.locator('button');
+  return [await el.getAttribute('data-mg'), (await el.locator('.mgt b').innerText()).trim(), (await el.locator('.mgt small').innerText()).trim(), (await btn.count()) ? (await btn.innerText()).trim() : null];
+};
+// What was asked of GitHub that merges, makes ready or sets auto-merge (a thread resolved earlier is not one).
+const mutations = () => { try { return fs.readFileSync(LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l).args).filter((a) => a.some((x) => /^query=mutation.*(mergePullRequest|ReadyForReview|PullRequestAutoMerge)/.test(x))).map((a) => a.join(' ')); } catch { return []; } };
+const sheet = (p = page) => frame(p).locator('.sheet.mgs');
+
+test('labels: under the title of a pull request and of an issue, in GitHub\'s colours, wrapping on a phone', async () => {
+  const labels = (p = page) => frame(p).locator('.ph .labs .lb').evaluateAll((l) => l.map((e) => [e.textContent, e.style.getPropertyValue('--c')]));
+  await rocket(43);
+  assert.deepStrictEqual(await labels(), [['propulsion', '#d73a4a'], ['bot-deps', '#0e8a16'], ['automerge', '#fbca04']]);
+  const box = (sel) => frame().locator(sel).first().boundingBox();
+  const [meta, labs, tiles] = [await box('.ph .meta'), await box('.ph .labs'), await box('.ph .tiles')];
+  assert.ok(meta.y + meta.height <= labs.y && labs.y + labs.height <= tiles.y, 'under the author line, above the checks');
+  await rocket(44);
+  assert.strictEqual(await count('.ph .labs'), 0, 'a pull request without labels has no empty line for them');
+  await cli('gh', 'pr', 'kestrel-labs/courier#482');
+  await frame().locator('.ph h1', { hasText: '#482' }).waitFor();
+  assert.deepStrictEqual(await labels(), [['queue', '#5b8def']]);
+  await cli('gh', 'issue', 'kestrel-labs/courier#467');
+  await frame().locator('.ph h1', { hasText: '#467' }).waitFor();
+  assert.deepStrictEqual(await labels(), [['bug', '#e5534b'], ['queue', '#5b8def'], ['P1', '#d9a441']]);
+
+  // A narrow phone: the labels take the lines they need and nothing scrolls sideways; with the largest text
+  // they, the tile and its button still end inside the screen.
+  await rocket(40);
+  const phone = await t.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true }), F = frame(phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await F.locator('body.phone .ph h1', { hasText: '#40' }).waitFor();
+  assert.deepStrictEqual(await labels(phone), [['propulsion', '#d73a4a'], ['needs a human', '#ededed']]);
+  const inside = () => F.locator('.scr').evaluate(() => [...document.querySelectorAll('.ph .labs, .ph .lb, .tile.mg, .tile.mg .mgt, .tile.mg .btn')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+  assert.deepStrictEqual([await F.locator('.scr').evaluate((s) => s.scrollWidth <= s.clientWidth), await inside()], [true, true]);
+  await F.locator(':root').evaluate((r) => r.style.setProperty('--ts', '1.6'));
+  assert.strictEqual(await inside(), true, 'at 160%');
+  await phone.context().close();
+  clean();
+});
+
+test('the Merge tile: what stands in the way, in words, and a button only for what can be done', async () => {
+  const states = {};
+  for (const n of [41, 42, 45, 47, 48, 44, 40, 43]) { await rocket(n); states[n] = await tile(); }
+  assert.deepStrictEqual(states, {
+    40: ['draft', 'This is a draft', 'Mark it ready for review before it can merge', 'Ready for review…'],
+    41: ['conflicts', 'Conflicts with main', 'Resolve them on the branch, then merge', null],
+    42: ['checks', 'A required check is failing', 'lint', null],
+    43: ['ready', 'Ready to merge', 'Squash and merge into main', 'Merge…'],
+    44: ['running', 'A required check is still running', 'unit', 'Enable auto-merge…'],
+    45: ['review', 'A review is required', 'main does not take it before that', 'Enable auto-merge…'],
+    47: ['behind', 'Behind main', 'main takes only branches that are up to date: update the branch first', null],
+    48: ['unstable', 'Can merge', '1 check failing: main does not require it', 'Merge…'],
+  });
+  await cli('gh', 'pr', 'kestrel-labs/courier#482');
+  await frame().locator('.ph h1', { hasText: '#482' }).waitFor();
+  assert.deepStrictEqual((await tile()).slice(0, 2), ['changes', 'Changes were requested']);
+  assert.deepStrictEqual(mutations(), [], 'looking merges nothing');
+  clean();
+});
+
+test('a merge: the repository\'s methods, the commit\'s words, a confirm that says what will happen; then Merged, here and in the list', async () => {
+  // The list first, so that it is there to be seen again: every one of them open, as GitHub's search has them.
+  await cli('gh', 'prs', 'acme/rocket', '--search', 'head:rocket/');
+  const row = (n) => frame().locator(`[data-a=open-pr][data-n="${n}"] .chips`).innerText();
+  await until(async () => (await count('[data-a=open-pr]')) === 9, 'the nine of them');
+  assert.match(await row(43), /Approved/);
+
+  await rocket(43);
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  await sheet().waitFor();
+  // The methods are the repository's: a merge commit and a squash, no rebase; the viewer's usual one is picked.
+  assert.deepStrictEqual(await sheet().locator('.kind b').allInnerTexts(), ['Create a merge commit', 'Squash and merge']);
+  assert.strictEqual(await sheet().locator('.kind.on b').innerText(), 'Squash and merge');
+  const title = sheet().locator('input[data-a=mg-title]'), body = sheet().locator('textarea[data-a=mg-body]');
+  assert.deepStrictEqual([await title.inputValue(), await body.inputValue()], ['Name the thrust constant (#43)', '* Double the thrust\n\n* Say why'], 'the commit GitHub would write, to edit');
+  // Each method keeps its own words.
+  await sheet().locator('.kind', { hasText: 'Create a merge commit' }).click();
+  assert.deepStrictEqual([await title.inputValue(), await body.inputValue()], ['Merge pull request #43 from acme/rocket/change-43', 'Name the thrust constant']);
+  await sheet().locator('.kind', { hasText: 'Squash and merge' }).click();
+  await title.fill('Name the thrust constant THRUST (#43)');
+  await title.press('Enter');
+  assert.strictEqual(await sheet().locator('[data-a=mg-submit]').count(), 0, 'Enter in the title merges nothing');
+  await body.fill('A bare 2 said nothing.');
+  await sheet().locator('[data-a=mg-del]').click();
+  assert.strictEqual(await sheet().locator('[data-a=mg-del]').getAttribute('aria-checked'), 'true');
+  assert.deepStrictEqual(mutations(), [], 'nothing yet');
+
+  // The confirm: who, into what, how, the branch, that it cannot be undone, and the commit as it will be.
+  await sheet().locator('[data-a=mg-next]').click();
+  const said = await sheet().locator('.shb').innerText();
+  assert.match(said, /Squash and merge: rocket #43/);
+  assert.match(said, /Merges as octo-tester into main of acme\/rocket, now/);
+  assert.match(said, /The 2 commits become one on main/);
+  assert.match(said, /The branch rocket\/change-43 is deleted/);
+  assert.match(said, /cannot be undone from here/);
+  assert.match(said, /Name the thrust constant THRUST \(#43\)\s+A bare 2 said nothing\./);
+  // Back keeps what was written.
+  await sheet().locator('[data-a=mg-back]').click();
+  assert.strictEqual(await title.inputValue(), 'Name the thrust constant THRUST (#43)');
+  await sheet().locator('[data-a=mg-next]').click();
+  assert.deepStrictEqual(mutations(), [], 'still nothing: only the last button merges');
+
+  // GitHub refuses (a push since the page was read): what it said stays in the sheet, nothing is merged, and
+  // the sheet does not offer to merge the commits the user has not seen.
+  fs.writeFileSync(STATE, JSON.stringify({ ...posted(), rocket: { 43: { head: 'e'.repeat(40) } } }));
+  await sheet().locator('[data-a=mg-submit]').click();
+  await until(async () => /GitHub refused: Head branch was modified\. Review and try the merge again\. New commits were pushed since you opened this/.test(await sheet().locator('.note').innerText()), 'the refusal is said in the sheet');
+  assert.strictEqual(await sheet().locator('[data-a=mg-submit]').isDisabled(), true, 'its button waits');
+  assert.strictEqual(posted().rocket[43].merged, undefined);
+  assert.strictEqual(await count('.pill.merged'), 0);
+  await page.keyboard.press('Escape');
+  await until(async () => (await sheet().count()) === 0, 'Escape closes it');
+
+  // Opened again, on the head that is there now, with the words written again: merged.
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  await title.fill('Name the thrust constant THRUST (#43)');
+  await body.fill('A bare 2 said nothing.');
+  await sheet().locator('[data-a=mg-del]').click();
+  await sheet().locator('[data-a=mg-next]').click();
+  await sheet().locator('[data-a=mg-submit]').click();
+  await until(() => !!(posted().rocket[43] || {}).merged, 'the merge reached GitHub');
+  const m = mutations().filter((x) => /mergePullRequest/.test(x));
+  assert.strictEqual(m.length, 2, 'the one refused and the one that merged');
+  assert.ok(m[1].includes(`-f id=PR_rocket_43 -f method=SQUASH -f sha=${'e'.repeat(40)} -f title=Name the thrust constant THRUST (#43) -f body=A bare 2 said nothing.`), m[1].slice(-200));
+  await until(() => (posted().deleted || []).join() === 'rocket/change-43', 'and its branch went after it');
+  await toast(/Merged, and the branch is deleted/);
+  await frame().locator('.ph .pill.merged').waitFor();
+  assert.strictEqual(await sheet().count(), 0, 'the sheet is gone');
+  assert.strictEqual(await count('.tile.mg'), 0, 'nothing left to merge');
+  assert.match(await text('.scr'), /You merged this into main/);
+  assert.strictEqual(await count('.tabs [data-a=review]'), 0, 'and nothing left to review');
+
+  // The list, shown again: it says Merged, though GitHub's search has not heard yet.
+  await cli('gh', 'prs', 'acme/rocket', '--search', 'head:rocket/');
+  await until(async () => /Merged/.test(await row(43)), 'the row of #43 says Merged');
+  assert.match(await row(41), /Approved/, 'the others are as they were');
+  clean();
+});
+
+test('a draft: Ready for review asks first; auto-merge is turned on and off the same way', async () => {
+  await rocket(40);
+  assert.strictEqual(await count('.ph .pill.draft'), 1);
+  const before = mutations().length;
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  await sheet().waitFor();
+  const said = await sheet().locator('.shb').innerText();
+  assert.match(said, /Ready for review: rocket #40/);
+  assert.match(said, /Marks it as octo-tester: it stops being a draft/);
+  assert.match(said, /Nothing is merged/);
+  await sheet().locator('.shh [data-a=mg-close]').click();
+  assert.deepStrictEqual([await sheet().count(), mutations().length], [0, before], 'closed: nothing was asked of GitHub');
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  await sheet().locator('[data-a=mg-submit]').click();
+  await until(() => !!(posted().rocket[40] || {}).ready, 'GitHub was told');
+  assert.match(mutations().at(-1), /markPullRequestReadyForReview.* -f id=PR_rocket_40$/);
+  await toast(/Ready for review/);
+  await frame().locator('.ph .pill.open').waitFor();
+  assert.deepStrictEqual(await tile(), ['ready', 'Ready to merge', 'Squash and merge into main', 'Merge…'], 'and now it can merge, when the user says so');
+  assert.strictEqual((posted().rocket[40] || {}).merged, undefined, 'making it ready merged nothing');
+
+  // Auto-merge: checks still running, and the repository allows it.
+  await rocket(44);
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  await sheet().waitFor();
+  assert.match(await sheet().locator('.shb').innerText(), /GitHub merges rocket #44 by itself once its reviews and required checks are in/);
+  assert.strictEqual(await sheet().locator('[data-a=mg-del]').count(), 0, 'the branch is the repository\'s business then');
+  await sheet().locator('[data-a=mg-next]').click();
+  assert.match(await sheet().locator('.shb').innerText(), /Auto-merge: rocket #44[\s\S]*by itself, once its reviews and required checks are in\. Not now\.[\s\S]*You can turn it off until it merges/);
+  assert.strictEqual((await sheet().locator('[data-a=mg-submit]').innerText()).trim(), 'Enable auto-merge');
+  await sheet().locator('[data-a=mg-submit]').click();
+  await until(() => !!(posted().rocket[44] || {}).auto, 'auto-merge is on at GitHub');
+  assert.match(mutations().at(-1), /enablePullRequestAutoMerge.* -f id=PR_rocket_44 -f method=SQUASH -f sha=a{40} -f title=Log every stage separation \(#44\) -f body=\* Double the thrust\n\n\* Say why$/);
+  await until(async () => (await tile())[0] === 'auto', 'the tile says it is on');
+  assert.deepStrictEqual(await tile(), ['auto', 'Auto-merge is on', 'Squash and merge, set by octo-tester: GitHub merges it once it can', 'Disable auto-merge…']);
+  assert.strictEqual(await count('.ph .pill.open'), 1, 'still open: nothing merged');
+  await frame().locator('.tile.mg [data-a=merge]').click();
+  assert.match(await sheet().locator('.shb').innerText(), /Disable auto-merge: rocket #44[\s\S]*no longer merges by itself/);
+  await sheet().locator('[data-a=mg-submit]').click();
+  await until(() => (posted().rocket[44] || {}).auto === null, 'and off again');
+  await until(async () => (await tile())[3] === 'Enable auto-merge…', 'the tile offers it again');
+  clean();
+});
+
+test('on a phone: the tile under the header, the sheet from the bottom; a repository that only squashes and deletes the branch itself', async () => {
+  await rocket(46);
+  const phone = await t.newPage({ viewport: PHONE, hasTouch: true }), F = frame(phone), sh = sheet(phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await F.locator('body.phone .ph h1', { hasText: '#46' }).waitFor();
+  assert.deepStrictEqual(await tile(phone), ['ready', 'Ready to merge', 'Squash and merge into main', 'Merge…']);
+  // Nothing scrolls sideways, every part ends inside the screen, and the sheet with its buttons is all on it.
+  const fits = () => F.locator('.scr').evaluate((s) => [s.scrollWidth <= s.clientWidth, [...document.querySelectorAll('.tile.mg, .tile.mg .btn, .sheet, .sheet .btn, .sheet .kind, .sheet .opt, .sheet .comp')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })
+    && [...document.querySelectorAll('.sheet, .sheet .shf .btn')].every((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1; })]);
+  assert.deepStrictEqual(await fits(), [true, true]);
+  assert.ok((await F.locator('.tile.mg .btn').boundingBox()).height >= 40, 'a button a thumb can hit');
+  await first(F.locator('.tile.mg [data-a=merge]'), async () => (await sh.count()) === 1, 'the sheet opens');
+  assert.deepStrictEqual(await sh.locator('.kind b').allInnerTexts(), ['Squash and merge'], 'the only method the repository allows');
+  assert.match(await sh.locator('.lab').first().innerText(), /the only way rocket allows/i);
+  assert.match(await sh.locator('.opt').innerText(), /Delete the branch\s+rocket deletes rocket\/change-46 after every merge/);
+  assert.strictEqual(await sh.locator('[data-a=mg-del]').count(), 0, 'not a choice here: the repository does it');
+  assert.strictEqual(await sh.locator('input[data-a=mg-title]').evaluate((e) => getComputedStyle(e).fontSize), '16px', 'the field does not zoom the page');
+  await until(async () => (await fits()).every(Boolean), 'the sheet, once it has come up, is all on the screen');
+  await sh.locator('[data-a=mg-next]').click();
+  assert.match(await sh.locator('.shb').innerText(), /The branch rocket\/change-46 is deleted: the repository does it after every merge/);
+  await until(async () => (await fits()).every(Boolean), 'and so is the confirm');
+  await sh.locator('[data-a=mg-submit]').click();
+  await until(() => !!(posted().rocket[46] || {}).merged, 'merged from the phone');
+  assert.ok(!(posted().deleted || []).includes('rocket/change-46'), 'the pane deleted no branch: GitHub does');
+  await F.locator('.ph .pill.merged').waitFor();
+  assert.strictEqual(await count('.tile.mg', phone), 0);
+  await phone.context().close();
+  clean();
+});

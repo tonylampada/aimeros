@@ -9,6 +9,10 @@
 // (kestrel-labs/depot, made here, has 120 open pull requests). A search that names no repository and is not
 // about the viewer is answered from the organization "acme": 64 pull requests a bot (app/acme-bot) opened across
 // four repositories, labelled by kind, and a few a person opened.
+// acme/rocket #40 to #48 are one pull request in the states a merge meets (rocket(), below): a draft, conflicts,
+// a required check failing, clean, checks still running, a review missing, a repository that only squashes and
+// deletes the branch itself, behind its base, and one whose branch cannot be deleted. What is merged, made ready or set to merge by itself is kept in
+// FAKE_GH_STATE too. Nothing here merges anything anywhere.
 const fs = require('fs');
 const path = require('path');
 
@@ -100,6 +104,78 @@ function depot(which, f) {
     repository: { nameWithOwner: 'kestrel-labs/depot' }, comments: { totalCount: i % 4 }, commits: { nodes: [{ commit: { statusCheckRollup: { state: ['SUCCESS', 'FAILURE', 'PENDING'][i % 3] } } }] }, labels: i % 10 === 0 ? ['bug'] : [], asked: i % 15 === 1 }));
   return found(all.filter((p) => (which === 'mine' ? p.author.login === 'octo-tester' : which === 'asked' ? p.asked : true)).map(({ asked, ...p }) => p), f);
 }
+// ---- acme/rocket #40 to #48: the states a merge meets ----
+// Each is pr-12.json with what GitHub would say of it: the repository's settings (merge commits and squashes,
+// no rebase, auto-merge allowed, the viewer's usual method a squash), its mergeStateStatus, and its checks.
+const HEAD = 'a'.repeat(40);
+const ROCKET = {
+  40: { title: 'Draft: a wider nozzle', isDraft: true, mergeStateStatus: 'DRAFT', reviewDecision: 'REVIEW_REQUIRED', checks: 'pass', labels: [['propulsion', 'd73a4a'], ['needs a human', 'ededed']] },
+  41: { title: 'Rework the fuel lines', mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', reviewDecision: 'APPROVED', checks: 'pass' },
+  42: { title: 'Trim the igniter delay', mergeStateStatus: 'BLOCKED', reviewDecision: 'APPROVED', checks: 'fail' },
+  43: { title: 'Name the thrust constant', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', checks: 'pass', labels: [['propulsion', 'd73a4a'], ['bot-deps', '0e8a16'], ['automerge', 'fbca04']] },
+  44: { title: 'Log every stage separation', mergeStateStatus: 'BLOCKED', reviewDecision: 'APPROVED', checks: 'pending', viewerCanEnableAutoMerge: true },
+  45: { title: 'Shorten the countdown', mergeStateStatus: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED', checks: 'pass', viewerCanEnableAutoMerge: true },
+  46: { title: 'Pin the telemetry schema', mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED', checks: 'pass', repo: { mergeCommitAllowed: false, deleteBranchOnMerge: true, autoMergeAllowed: false } },
+  47: { title: 'Bump the gimbal firmware', mergeStateStatus: 'BEHIND', reviewDecision: 'APPROVED', checks: 'pass' },
+  48: { title: 'Cut the release notes', mergeStateStatus: 'UNSTABLE', reviewDecision: null, checks: 'soft' },
+};
+const rocketState = (n) => (state().rocket || {})[n] || {};
+function rocket(n) {
+  const d = JSON.parse(read('pr-12.json')), repo = d.data.repository, p = repo.pullRequest, v = ROCKET[n], s = rocketState(n);
+  const { checks, labels, repo: settings, title, ...said } = v;
+  Object.assign(repo, { mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, autoMergeAllowed: true, deleteBranchOnMerge: false, viewerDefaultMergeMethod: 'SQUASH' }, settings);
+  const run = (name, conclusion, required) => ({ __typename: 'CheckRun', name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, detailsUrl: `https://ci.example/${name}`, startedAt: '2031-03-02T09:00:00Z', completedAt: conclusion ? '2031-03-02T09:01:00Z' : null, isRequired: required, checkSuite: { workflowRun: { workflow: { name: 'CI' } } } });
+  // unit and lint are required by main; docs is not ('soft': it alone fails, and the merge is still allowed).
+  const runs = [run('unit', checks === 'pending' ? null : 'SUCCESS', true), run('lint', checks === 'fail' ? 'FAILURE' : 'SUCCESS', true), run('docs', checks === 'soft' ? 'FAILURE' : 'SUCCESS', false)];
+  Object.assign(p, {
+    id: `PR_rocket_${n}`, number: n, url: `https://github.com/acme/rocket/pull/${n}`, title, isCrossRepository: false, headRepositoryOwner: { login: 'acme' }, headRefName: `rocket/change-${n}`, headRefOid: HEAD,
+    mergeable: 'MERGEABLE', isDraft: false, isMergeQueueEnabled: false, isInMergeQueue: false, viewerCanEnableAutoMerge: false, viewerCanDisableAutoMerge: false, autoMergeRequest: null,
+    squashTitle: `${title} (#${n})`, squashBody: '* Double the thrust\n\n* Say why', mergeTitle: `Merge pull request #${n} from acme/rocket/change-${n}`, mergeBody: title,
+    labels: { nodes: (labels || []).map(([name, color]) => ({ name, color })) }, reviewThreads: { nodes: [] }, reviewRequests: { nodes: [] },
+    latestReviews: { nodes: said.reviewDecision === 'APPROVED' ? [{ author: { login: 'hubot-test', avatarUrl: null }, state: 'APPROVED', submittedAt: '2031-03-02T08:00:00Z' }] : [] },
+    commits: { totalCount: 2, nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: { pass: 'SUCCESS', fail: 'FAILURE', soft: 'FAILURE', pending: 'PENDING' }[checks], contexts: { nodes: runs } } } }] },
+  }, said);
+  p.timelineItems.nodes = p.timelineItems.nodes.filter((t) => t.__typename === 'PullRequestCommit');
+  // A push since the page was read (a test writes `head` into the state): the head is another commit.
+  if (s.head) p.headRefOid = s.head;
+  // What the user did since, from the pane.
+  if (s.ready) Object.assign(p, { isDraft: false, mergeStateStatus: 'CLEAN', reviewDecision: 'APPROVED' });
+  if (s.auto) Object.assign(p, { autoMergeRequest: { enabledAt: s.auto.at, mergeMethod: s.auto.method, enabledBy: { login: ME.login } }, viewerCanEnableAutoMerge: false, viewerCanDisableAutoMerge: true });
+  if (s.merged) {
+    Object.assign(p, { state: 'MERGED', merged: true, closed: true, mergedAt: s.merged.at, mergeStateStatus: 'UNKNOWN', mergeable: 'UNKNOWN', autoMergeRequest: null, viewerCanDisableAutoMerge: false });
+    p.timelineItems.nodes.push({ __typename: 'MergedEvent', actor: ME, createdAt: s.merged.at, mergeRefName: 'main' });
+  }
+  return d;
+}
+// They are also what a search for their branches finds (head:rocket/), as GitHub's search has them: it learns
+// of a merge late, so a row stays open, and a draft a draft, whatever was done since.
+const rocketRows = () => Object.entries(ROCKET).map(([n, v], i) => ({ number: Number(n), title: v.title, url: `https://github.com/acme/rocket/pull/${n}`, isDraft: !!v.isDraft, state: 'OPEN', updatedAt: new Date(Date.now() - (i + 1) * 600e3).toISOString(),
+  additions: 5, deletions: 1, reviewDecision: v.reviewDecision || null, author: { __typename: 'User', login: 'mona-test', avatarUrl: null }, repository: { nameWithOwner: 'acme/rocket' }, comments: { totalCount: 0 },
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: { pass: 'SUCCESS', fail: 'FAILURE', soft: 'FAILURE', pending: 'PENDING' }[v.checks] } } }] }, labels: (v.labels || []).map((l) => l[0]) }));
+const byBranch = (q) => /(^|\s)head:rocket\//.test(q);
+// A mutation on one of them: refused as GitHub refuses it, else kept.
+const refuse = (message) => die(1, `gh: ${message}`, JSON.stringify({ data: null, errors: [{ type: 'UNPROCESSABLE', message }] }));
+function rocketWrite(q, f) {
+  const n = Number(String(f.id || '').replace('PR_rocket_', '')), v = ROCKET[n];
+  if (!v) refuse('Could not resolve to a node with the global id of ' + f.id);
+  const p = rocket(n).data.repository.pullRequest, set = (fn) => keep((s) => { s.rocket = s.rocket || {}; s.rocket[n] = s.rocket[n] || {}; fn(s.rocket[n]); });
+  if (/markPullRequestReadyForReview/.test(q)) { set((x) => { x.ready = true; }); return { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } }; }
+  if (/disablePullRequestAutoMerge/.test(q)) { set((x) => { x.auto = null; }); return { disablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: null } } }; }
+  const words = { method: f.method, title: f.title == null ? null : f.title, body: f.body == null ? null : f.body, at: now() };
+  if (/enablePullRequestAutoMerge/.test(q)) {
+    if (!p.viewerCanEnableAutoMerge) refuse('Pull request is in clean status');
+    set((x) => { x.auto = words; });
+    return { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { mergeMethod: f.method } } } };
+  }
+  if (p.merged) refuse('Pull request is already merged');
+  if (f.sha !== p.headRefOid) refuse('Head branch was modified. Review and try the merge again.');
+  if (p.isDraft) refuse('Pull request is in draft state');
+  if (!['CLEAN', 'UNSTABLE', 'HAS_HOOKS'].includes(p.mergeStateStatus)) refuse('Pull request is not mergeable');
+  if (f.method === 'REBASE' || (f.method === 'MERGE' && n === 46)) refuse(`${f.method === 'REBASE' ? 'Rebase' : 'Merge'} merges are not allowed on this repository.`);
+  set((x) => { x.merged = words; });
+  return { mergePullRequest: { pullRequest: { merged: true, mergeCommit: { oid: 'd'.repeat(40) } } } };
+}
+
 // A search of the user's own words alone: no repository named, and not the viewer's lists.
 const anywhere = (q) => !/(^|\s)(repo:|author:@me|review-requested:@me)/.test(q);
 const made = (id) => process.stdout.write(JSON.stringify({ id, html_url: `https://github.com/kestrel-labs/courier/pull/482#made-up-${id}` }));
@@ -111,12 +187,14 @@ if (route === 'graphql') {
     const on = !/unresolveReviewThread/.test(q);
     keep((s) => { (s.resolved = s.resolved || {})[f.id] = on; });
     process.stdout.write(JSON.stringify({ data: { [on ? 'resolveReviewThread' : 'unresolveReviewThread']: { thread: { id: f.id, isResolved: on } } } }));
-  } else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('pullRequest(number') && f.n === '482') process.stdout.write(JSON.stringify(courierPr()));
+  } else if (/^mutation/.test(q)) process.stdout.write(JSON.stringify({ data: rocketWrite(q, f) }));
+  else if (f.owner === 'acme' && f.name === 'rocket' && q.includes('pullRequest(number') && ROCKET[f.n]) process.stdout.write(JSON.stringify(rocket(Number(f.n))));
+  else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('pullRequest(number') && f.n === '482') process.stdout.write(JSON.stringify(courierPr()));
   else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('issueOrPullRequest') && f.n === '467') process.stdout.write(JSON.stringify(courierIssue()));
   else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('issueOrPullRequest') && f.n === '482') process.stdout.write(JSON.stringify({ data: { viewer: { login: 'octo-tester' }, repository: { nameWithOwner: 'kestrel-labs/courier', issueOrPullRequest: { __typename: 'PullRequest', number: 482 } } } }));
   else if (q.includes('search(') && process.env.FAKE_GH_STORY === 'courier') {
     const which = /author:@me/.test(f.q) ? 'mine' : /review-requested:@me/.test(f.q) ? 'asked' : 'here';
-    process.stdout.write(JSON.stringify({ data: { search: /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : anywhere(f.q) ? acme(f) : found(story('list.json').data[which].nodes, f) } }));
+    process.stdout.write(JSON.stringify({ data: { search: byBranch(f.q) ? found(rocketRows(), { ...f, q: f.q.replace(/head:\S+/, '') }) : /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : anywhere(f.q) ? acme(f) : found(story('list.json').data[which].nodes, f) } }));
   } else if (q.includes('pullRequest(number')) {
     if (f.name === 'nowhere') die(1, "gh: Could not resolve to a Repository with the name 'acme/nowhere'.", JSON.stringify({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'acme/nowhere'." }] }));
     else if (f.owner === 'acme' && f.name === 'rocket' && ['12', '31', '99'].includes(f.n)) process.stdout.write(read('pr-12.json').replace(/"number": 12/, `"number": ${f.n}`));
@@ -128,7 +206,7 @@ if (route === 'graphql') {
   } else if (q.includes('search(')) {
     const which = /author:@me/.test(f.q) ? 'mine' : /review-requested:@me/.test(f.q) ? 'asked' : 'here';
     if (/repo:acme\/broken/.test(f.q)) die(1, 'gh: HTTP 502', '<html><body>502 Bad Gateway</body></html>');
-    process.stdout.write(JSON.stringify({ data: { search: /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : anywhere(f.q) ? acme(f) : found(JSON.parse(read('list.json')).data[which].nodes, f) } }));
+    process.stdout.write(JSON.stringify({ data: { search: byBranch(f.q) ? found(rocketRows(), { ...f, q: f.q.replace(/head:\S+/, '') }) : /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : anywhere(f.q) ? acme(f) : found(JSON.parse(read('list.json')).data[which].nodes, f) } }));
   } else die(1, 'fake gh: a query it has no answer for');
 } else if (route === 'user') process.stdout.write('octo-tester\n');
 else if (route === `${CR}/pulls/482` && /diff/.test(accept)) {
@@ -152,7 +230,14 @@ else if (method === 'POST' && route.startsWith(`${CR}/`)) {
   else die(1, 'gh: Not Found (HTTP 404)', JSON.stringify({ message: 'Not Found' }));
   made(id);
 }
-else if (/^repos\/acme\/rocket\/pulls\/12$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-12.diff'));
+else if (/^repos\/acme\/rocket\/pulls\/(12|4[0-8])$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-12.diff'));
+// A branch deleted after a merge: kept, so a test sees which. #48's is protected; #46's GitHub took itself.
+else if (method === 'DELETE' && /^repos\/acme\/rocket\/git\/refs\/heads\//.test(route)) {
+  const branch = decodeURIComponent(route.slice('repos/acme/rocket/git/refs/heads/'.length));
+  if (branch === 'rocket/change-48') die(1, 'gh: Cannot delete a protected branch (HTTP 403)', JSON.stringify({ message: 'Cannot delete a protected branch' }));
+  if (branch === 'rocket/change-46') die(1, 'gh: Reference does not exist (HTTP 422)', JSON.stringify({ message: 'Reference does not exist' }));
+  keep((s) => { (s.deleted = s.deleted || []).push(branch); });
+}
 // #31: the same pull request with other files, whose folders and names are too long for a line.
 else if (/^repos\/acme\/rocket\/pulls\/31$/.test(route) && /diff/.test(accept)) process.stdout.write(read('pr-31.diff'));
 else if (/^repos\/acme\/rocket\/pulls\/99$/.test(route) && /diff/.test(accept)) die(1, 'gh: Sorry, the diff exceeded the maximum number of lines (20000) (HTTP 406)', JSON.stringify({ message: 'Sorry, the diff exceeded the maximum number of lines (20000)' }));

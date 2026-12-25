@@ -1,6 +1,7 @@
 // The GitHub plugin's backend (docs/plugins.md): pull requests and issues for its views, read and written
 // through the gh CLI that is logged in on this machine (lib/gh.js). Mounted at /api/plugins/github/ while the
 // plugin is enabled. Reads are cached briefly; a diff is asked once per head commit; every write is a POST.
+// A merge, a draft made ready and auto-merge are the user's alone: asked from the pane, after a confirm.
 const fs = require('fs');
 const path = require('path');
 const { parseRef, parseRemote, isRepo } = require('./lib/ref');
@@ -14,6 +15,9 @@ const PAGE = 50;              // pull requests a page of a list
 const BODY_MAX = 65536;       // GitHub's own limit on a comment
 const FILE_MAX = 2 * 1024 * 1024;
 const EVENTS = new Set(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
+const METHODS = new Set(['merge', 'squash', 'rebase']);
+const TITLE_MAX = 256;        // a commit's first line
+const DONE_FOR = 10 * 60000;  // how long a merge made here is said over GitHub's search, which learns of it late
 const USAGE = 'a URL, owner/repo#123 or a number';
 
 // One per server: the plugin's own state, made when it is loaded and gone when it is turned off.
@@ -158,6 +162,47 @@ function make(ctx) {
   const post = (t, route, body) => gh.json(`repos/${t.repo}/${route}`, { method: 'POST', body }).then((r) => { meta.drop(`pr ${t.key}`); meta.drop(`issue ${t.key}`); return r; });
   const said = (r) => ({ ok: true, id: r.id || null, url: r.html_url || null });
 
+  // ---- merging, making ready, auto-merge: the user's alone ----
+  // The view says the user confirmed it, and a browser is behind the request: the `aimeros` command and a script
+  // send no Origin, so no verb and no agent merges. (A bar, not a wall: whatever runs as the user on this
+  // machine could run gh itself.) Checked after the request is well-formed and before anything is asked of GitHub.
+  const byUser = (body, req, what) => {
+    if (body.confirm !== true) throw fail(428, `not done: ${what} only after the user confirmed it`);
+    if (!req || !req.headers || !req.headers.origin) throw fail(403, `not done: ${what} from the pane, by the user`);
+  };
+  // The commit a merge writes: its method, and for a squash or a merge commit the words the user saw.
+  function commit(body) {
+    const method = String(body.method || '').toLowerCase(), head = sha(body.sha);
+    if (!METHODS.has(method)) throw fail(400, 'need method: merge, squash or rebase');
+    if (!head) throw fail(400, 'need sha: the head commit the user saw');
+    const text = (v, what, max) => {
+      if (v == null) return null;
+      if (typeof v !== 'string') throw fail(400, `${what}: text`);
+      if (v.trim().length > max) throw fail(400, `${what} is over ${max} characters`);
+      return v.trim();
+    };
+    const title = text(body.title, 'title', TITLE_MAX), message = text(body.body, 'body', BODY_MAX);
+    if (title != null && /[\r\n]/.test(title)) throw fail(400, 'title: one line');
+    // A rebase keeps the commits as they are: there are no words to give. An empty title is GitHub's own.
+    return { method: method.toUpperCase(), sha: head, ...(method === 'rebase' ? {} : { title: title || null, body: message }) };
+  }
+  // What was merged or made ready here, said over the lists for a while: GitHub's search still answers "open"
+  // (or "draft") for some seconds after. `stamp` moves at each: an open list asks whether it should read again.
+  const done = new Map();
+  let stamp = 0;
+  function did(t, state) {
+    stamp = Date.now();
+    if (state) done.set(t.key, { state, at: stamp });
+    for (const [k, v] of done) if (stamp - v.at > DONE_FOR) done.delete(k);
+    meta.drop(`pr ${t.key}`); meta.drop(`issue ${t.key}`); meta.drop('prs ');
+  }
+  const seen = (page) => (!done.size ? page : { ...page, rows: page.rows.map((r) => {
+    const d = done.get(`${gh.host()}/${String(r.repo).toLowerCase()}#${r.n}`);
+    return d && Date.now() - d.at < DONE_FOR && (r.state === 'draft' || (r.state === 'open' && d.state === 'merged')) ? { ...r, state: d.state } : r;
+  }) });
+  // The pull request as GitHub has it now, for its id and its branch: a write is never made from what was kept.
+  const mine = async (t) => { const pr = await getPr(t, true); if (!pr.id) throw fail(502, 'GitHub did not say which pull request that is'); return pr; };
+
   return {
     resolve, status: gh.status, hint: gh.hint,
     routes(router) {
@@ -262,10 +307,12 @@ function make(ctx) {
         const failed = got.filter((g) => g.error);
         // Not logged in, or nothing came at all: that is the answer. One list missing: the others still show.
         if (failed.length && (failed.length === got.length || failed[0].error.reason !== 'github')) throw failed[0].error;
-        const out = { repo, viewer: (await gh.status()).user, q: text, scope: scoped && repo ? 'repo' : 'all', mine: [], asked: [], here: [], found: [], pages: {}, failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
-        for (const g of got) if (!g.error) { out[g.name] = g.page.rows; out.pages[g.name] = { total: g.page.total, cursor: g.page.cursor }; }
+        const out = { repo, viewer: (await gh.status()).user, q: text, scope: scoped && repo ? 'repo' : 'all', mine: [], asked: [], here: [], found: [], pages: {}, failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])), stamp };
+        for (const g of got) if (!g.error) { out[g.name] = seen(g.page).rows; out.pages[g.name] = { total: g.page.total, cursor: g.page.cursor }; }
         return out;
       });
+      // Did the user merge or make ready a pull request since a list was read? (`stamp` of GET /prs.)
+      router.get('/changed', () => ({ stamp }));
       // The next page of one list: the same search, after the cursor the page before ended on.
       router.get('/prs/page', async ({ query }) => {
         if (!LISTS[query.list]) throw fail(400, 'need list: mine, asked, here or found');
@@ -274,7 +321,7 @@ function make(ctx) {
         const repo = await repoOf(query);
         if (query.list === 'here' && !repo) throw fail(400, 'need repo: owner/repo');
         if (query.list === 'found' && !typed(query.q)) throw fail(400, 'need q: what to search for');
-        return listPage(listQuery(query.list, repo, query.scope === 'repo', typed(query.q)), after, !!query.fresh);
+        return seen(await listPage(listQuery(query.list, repo, query.scope === 'repo', typed(query.q)), after, !!query.fresh));
       });
 
       // ---- writes: each one posts to GitHub as the user gh is logged in as ----
@@ -327,6 +374,49 @@ function make(ctx) {
         if (all[t.key] && all[t.key].drafts) { all[t.key].drafts = all[t.key].drafts.filter((d) => d.to != null && unsent.some((u) => u.to === d.to)); writeLocal(all); }
         return { ...said(r), unsent };
       });
+      // ---- only the user, from the pane (byUser): no verb of the CLI does any of these ----
+      // The merge, by the method the user picked, with the words they saw, of the head commit they saw.
+      // `deleteBranch`: the head branch goes after it, when it is the repository's own (a fork's is not ours).
+      router.post('/pr/merge', async ({ body, req }) => {
+        const t = target(body), c = commit(body);
+        byUser(body, req, 'a pull request is merged');
+        const pr = await mine(t);
+        const d = await gh.graphql(Q.MERGE, { id: pr.id, ...c });
+        did(t, 'merged');
+        const got = (d.mergePullRequest && d.mergePullRequest.pullRequest) || {};
+        const out = { ok: true, merged: got.merged !== false, sha: (got.mergeCommit && got.mergeCommit.oid) || null, deleted: false, kept: null };
+        if (body.deleteBranch === true) {
+          const branch = pr.merge.branch;
+          if (!branch) out.kept = 'the branch is in a fork';
+          else {
+            // Merged is merged: a branch that stayed is said, never thrown. One GitHub already took is gone.
+            try { await gh.rest(`repos/${t.repo}/git/refs/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, { method: 'DELETE' }); out.deleted = true; }
+            catch (e) { if (e.status === 422 || e.status === 404) out.deleted = true; else out.kept = e.message; }
+          }
+        }
+        return out;
+      });
+      // A draft, ready for review: its reviewers are told.
+      router.post('/pr/ready', async ({ body, req }) => {
+        const t = target(body);
+        byUser(body, req, 'a draft is made ready for review');
+        const pr = await mine(t);
+        await gh.graphql(Q.READY, { id: pr.id });
+        did(t, 'open');
+        return { ok: true };
+      });
+      // Auto-merge: GitHub merges by itself once the reviews and the required checks are in. On, with the method
+      // and the words as for a merge; or off.
+      router.post('/pr/automerge', async ({ body, req }) => {
+        const t = target(body);
+        if (typeof body.enabled !== 'boolean') throw fail(400, 'need enabled: true or false');
+        const c = body.enabled ? commit(body) : null;
+        byUser(body, req, `auto-merge is turned ${body.enabled ? 'on' : 'off'}`);
+        const pr = await mine(t);
+        await gh.graphql(c ? Q.AUTO_ON : Q.AUTO_OFF, { id: pr.id, ...c });
+        did(t, null);
+        return { ok: true, enabled: body.enabled };
+      });
       // A comment on the conversation of an issue or of a pull request.
       router.post('/issue/comment', async ({ body }) => { const t = target(body); return said(await post(t, `issues/${t.n}/comments`, { body: words(body.body) })); });
     },
@@ -340,6 +430,7 @@ exports.dispose = () => { live = null; };
 // aimeros gh pr <ref> | issue <ref> | prs [owner/repo] [--search "<query>"]. A number alone is a pull request
 // or issue of the repository the caller's folder (else the space's) was cloned from. A URL says itself which of
 // the two it is. --search opens the list on a search of GitHub's: its words are the list's search field (`q`).
+// These open panes and nothing more: there is no verb that merges, approves or posts.
 exports.cli = async (verb, { args, cwd, who }, ctx) => {
   if (verb === 'prs') {
     const usage = 'aimeros gh prs [owner/repo] [--search "<query>"]', words = [];

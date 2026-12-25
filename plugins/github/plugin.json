@@ -56,8 +56,8 @@
     },
     "confirm": {
       "type": "boolean",
-      "label": "Ask before submitting a review",
-      "description": "Always on. A review cannot be unsent.",
+      "label": "Ask before submitting a review or merging",
+      "description": "Always on. Neither can be undone from here.",
       "default": true,
       "readonly": true
     },

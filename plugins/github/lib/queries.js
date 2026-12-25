@@ -6,16 +6,21 @@ const PR = `query($owner:String!,$name:String!,$n:Int!){
   viewer{login}
   repository(owner:$owner,name:$name){
     nameWithOwner viewerPermission
+    mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod
     pullRequest(number:$n){
       id number url title state isDraft merged mergedAt closed createdAt updatedAt
       ${WHO}
       baseRefName headRefName headRefOid baseRefOid isCrossRepository headRepositoryOwner{login}
       additions deletions changedFiles mergeable reviewDecision viewerDidAuthor
+      mergeStateStatus isMergeQueueEnabled isInMergeQueue viewerCanEnableAutoMerge viewerCanDisableAutoMerge
+      autoMergeRequest{enabledAt mergeMethod enabledBy{login}}
+      squashTitle:viewerMergeHeadlineText(mergeType:SQUASH) squashBody:viewerMergeBodyText(mergeType:SQUASH)
+      mergeTitle:viewerMergeHeadlineText(mergeType:MERGE) mergeBody:viewerMergeBodyText(mergeType:MERGE)
       bodyHTML
       labels(first:20){nodes{name color}}
-      commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){nodes{__typename
-        ... on CheckRun{databaseId name title status conclusion detailsUrl startedAt completedAt checkSuite{app{slug name} workflowRun{workflow{name}}}}
-        ... on StatusContext{context state targetUrl description createdAt}
+      commits(last:1){totalCount nodes{commit{oid statusCheckRollup{state contexts(first:100){nodes{__typename
+        ... on CheckRun{databaseId name title status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber:$n) checkSuite{app{slug name} workflowRun{workflow{name}}}}
+        ... on StatusContext{context state targetUrl description createdAt isRequired(pullRequestNumber:$n)}
       }}}}}}
       files(first:100){totalCount nodes{path additions deletions changeType}}
       latestReviews(first:30){nodes{${WHO} state submittedAt}}
@@ -76,4 +81,15 @@ const SEARCH = `query($q:String!,$first:Int!,$after:String){
 const RESOLVE = 'mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}';
 const UNRESOLVE = 'mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}';
 
-module.exports = { PR, ISSUE, SEARCH, RESOLVE, UNRESOLVE };
+
+// What only the user does, from the pane: a merge, a draft made ready for review, auto-merge turned on or off.
+// The commit's words go as they were shown ($body "" is an empty message; left out, GitHub writes its own), and
+// $sha is the head the user saw: a push since then refuses the merge.
+const COMMIT = '$id:ID!,$method:PullRequestMergeMethod!,$title:String,$body:String,$sha:GitObjectID';
+const COMMIT_IN = 'pullRequestId:$id,mergeMethod:$method,commitHeadline:$title,commitBody:$body,expectedHeadOid:$sha';
+const MERGE = `mutation(${COMMIT}){mergePullRequest(input:{${COMMIT_IN}}){pullRequest{merged mergeCommit{oid}}}}`;
+const READY = 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}';
+const AUTO_ON = `mutation(${COMMIT}){enablePullRequestAutoMerge(input:{${COMMIT_IN}}){pullRequest{autoMergeRequest{mergeMethod}}}}`;
+const AUTO_OFF = 'mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{autoMergeRequest{mergeMethod}}}}';
+
+module.exports = { PR, ISSUE, SEARCH, RESOLVE, UNRESOLVE, MERGE, READY, AUTO_ON, AUTO_OFF };
