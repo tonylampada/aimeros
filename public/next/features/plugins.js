@@ -4,7 +4,8 @@
 //  - the bridge: the view's postMessage requests (aimeros-plugin.js), answered here for the plugin that pane
 //    belongs to and for no other. The frame has an opaque origin, so this is all it can ask of the app;
 //  - links: a web address a plugin takes (contributes.links) opens as its view in a pane, wherever it is clicked;
-//  - Settings → Plugins (mountPluginSettings): every plugin found, its switch, its status and its settings form.
+//  - Settings → Plugins (mountPluginSettings): a list of every plugin found, each with its switch, and a page for
+//    one plugin: its status, its settings form, its commands, its views and its folder.
 // The enabled plugins ride on the state (AM.state.plugins), so a switch thrown anywhere redraws every page.
 import { row, group, note } from './settings-kit.js';
 import { matchLink } from '../links.js';
@@ -260,9 +261,10 @@ export function mount(AM) {
 }
 
 // ---------- Settings → Plugins ----------
-// The section draws itself: Settings mounts it once, and it redraws in place when the list changes, so a field
-// the user is typing in keeps its text and the caret.
-let data = null, asking = false, again = false, live = null, wired = false, lastOn = '';
+// A list, one line a plugin, and a page for one plugin, the way a phone's settings go. The section draws itself:
+// Settings mounts it once, and it redraws in place when the list changes, so a field the user is typing in keeps
+// its text and the caret. Which plugin's page is open is Settings' to keep (`nav`): it is a step back can undo.
+let data = null, asking = false, again = false, live = null, wired = false, lastOn = '', query = '';
 const redraw = () => { if (live && live.box.isConnected) live.draw(); };
 async function refresh(AM) {
   if (asking) { again = true; return; }
@@ -273,28 +275,61 @@ async function refresh(AM) {
   } catch {} finally { asking = false; if (again) { again = false; refresh(AM); } }
 }
 const SOURCE = { builtin: 'Built in', example: 'Example', user: 'Yours' };
+const SEARCH_OVER = 8; // more plugins than this, and the list gets a field to find one
 
-export function mountPluginSettings(AM, box) {
+export function mountPluginSettings(AM, box, nav) {
   const { esc, toast, icon } = AM.ui;
   const field = (p, k, s) => {
-    // A readonly setting is shown as it is: the plugin says so, the user cannot change it.
-    const at = `data-plugin-set="${esc(p.id)}" data-key="${esc(k)}" aria-label="${esc(s.label)}"${s.readonly ? ' disabled' : ''}`;
+    // A readonly setting is shown as it is: the plugin says so, the user cannot change it. Nor any, while it is off.
+    const at = `data-plugin-set="${esc(p.id)}" data-key="${esc(k)}" aria-label="${esc(s.label)}"${s.readonly || !p.enabled ? ' disabled' : ''}`;
     const v = p.values[k];
     if (s.type === 'boolean') return `<input type="checkbox" class="tog" ${at}${v ? ' checked' : ''}>`;
     if (s.type === 'select') return `<select ${at}>${s.options.map((o) => `<option value="${esc(o.value)}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
     if (s.type === 'number') return `<input type="number" step="any" ${at} value="${esc(String(v))}">`;
     // A secret never comes back from the server: the field is empty, and says whether one is kept.
-    if (s.secret) return `<input type="password" autocomplete="off" ${at} placeholder="${p.secrets[k] ? '•••••••• kept on the server' : 'Not set'}">${p.secrets[k] ? `<button type="button" class="btn" data-plugin-clear="${esc(p.id)}" data-key="${esc(k)}">Clear</button>` : ''}`;
+    if (s.secret) return `<input type="password" autocomplete="off" ${at} placeholder="${p.secrets[k] ? '•••••••• kept on the server' : 'Not set'}">${p.secrets[k] ? `<button type="button" class="btn" data-plugin-clear="${esc(p.id)}" data-key="${esc(k)}"${p.enabled ? '' : ' disabled'}>Clear</button>` : ''}`;
     return `<input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" ${at} value="${esc(v)}" placeholder="${esc(s.placeholder || '')}">`;
   };
   // The manifest's icon, when it is one of the app's own; else a plug.
   const pico = (name) => { const svg = icon(name || 'plug'); return /><\/svg>$/.test(svg) && !/\/><\/svg>$/.test(svg) ? icon('plug') : svg; };
-  function card(p) {
-    const broken = p.status === 'error';
-    const stat = broken ? '<span class="pstat bad">Error</span>' : p.enabled ? '<span class="pstat on">Enabled</span>' : '<span class="pstat">Off</span>';
-    // A plugin that cannot load can still be turned off.
-    const toggle = `<input type="checkbox" class="tog" data-plugin-on="${esc(p.id)}" data-source="${esc(p.source)}" data-backend="${p.backend ? 1 : ''}" aria-label="Enable ${esc(p.name)}"${p.enabled ? ' checked' : ''}${broken && !p.enabled ? ' disabled' : ''}>`;
-    let rows = row(`<span class="pico">${pico(p.icon)}</span>${esc(p.name)} <span class="pver">${p.version ? `v${esc(p.version)} · ` : ''}${SOURCE[p.source] || esc(p.source)}</span>`, stat + toggle, { sub: note(esc(p.description || '')), cls: 'phead' });
+  const broken = (p) => p.status === 'error';
+  // On or off, said twice: the word (in the theme's colours) and the switch.
+  const pill = (p) => (broken(p) ? '<span class="pstat bad">Error</span>' : p.enabled ? '<span class="pstat on">On</span>' : '<span class="pstat">Off</span>');
+  // A plugin that cannot load can still be turned off.
+  const toggle = (p) => `<input type="checkbox" class="tog" data-plugin-on="${esc(p.id)}" data-source="${esc(p.source)}" data-backend="${p.backend ? 1 : ''}" aria-label="Enable ${esc(p.name)}"${p.enabled ? ' checked' : ''}${broken(p) && !p.enabled ? ' disabled' : ''}>`;
+  // The ones that are on first, then the rest; by name within each.
+  const sorted = () => [...data.plugins].sort((a, b) => (b.enabled - a.enabled) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  const sick = (p) => (p.health && !p.health.ok ? p.health : null);
+
+  // ---- the list: one line a plugin ----
+  function line(p) {
+    // Under the name, the one thing to know: what is wrong with it, else what it does.
+    const h = sick(p);
+    const under = p.error ? `<small class="pdesc bad">${esc(p.error)}</small>` : h ? `<small class="pdesc warn">${esc(h.title || h.text)}</small>` : `<small class="pdesc">${esc(p.description || '')}</small>`;
+    return `<div class="prow" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}" data-on="${p.enabled ? 1 : 0}" data-find="${esc(`${p.name} ${p.id} ${p.description || ''}`.toLowerCase())}">`
+      + `<button type="button" class="pgo" data-plugin-open="${esc(p.id)}" aria-label="${esc(p.name)}: settings and details"><span class="pico">${pico(p.icon)}</span><span class="ptxt"><span class="pname">${esc(p.name)}</span>${under}</span></button>`
+      + `${pill(p)}${toggle(p)}<span class="pchev" aria-hidden="true">${icon('chev')}</span></div>`;
+  }
+  function list() {
+    const find = data.plugins.length > SEARCH_OVER;
+    if (!find) query = '';
+    return `<p class="sintro">Plugins add views, commands and server routes. They are folders on the machine that runs AimerOS: the built-in ones ship with it, yours live in <code>${esc(data.dir)}</code>, and nothing is downloaded. <b>An enabled plugin's backend runs on that machine as you</b>, so turn on only what you trust. To make one, ask an agent: the guide is <code>docs/plugins.md</code>.</p>
+      ${find ? `<label class="pfind">${icon('search')}<input type="search" data-plugin-search placeholder="Find a plugin" aria-label="Find a plugin" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(query)}"></label>` : ''}
+      ${data.plugins.length ? `<div class="sgroup plist">${sorted().map(line).join('')}</div><p class="enote pnone" hidden>No plugin matches.</p>` : '<p class="enote">No plugin found.</p>'}`;
+  }
+  // The field narrows the list where it stands: no redraw, so the field keeps the caret.
+  function narrowList() {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let n = 0;
+    for (const r of box.querySelectorAll('.plist .prow')) { r.hidden = !words.every((w) => r.dataset.find.includes(w)); if (!r.hidden) n++; }
+    const none = box.querySelector('.pnone');
+    if (none) none.hidden = n > 0;
+  }
+
+  // ---- one plugin's page ----
+  function page(p) {
+    const off = !p.enabled, bad = broken(p);
+    let rows = row(`<span class="pico">${pico(p.icon)}</span>${esc(p.name)}`, pill(p) + toggle(p), { sub: note(esc(p.description || '')), cls: 'phead' });
     if (p.error) rows += row('Problem', '', { sub: `<small class="perr">${esc(p.error)}</small>`, cls: 'pwide' });
     // What the plugin says of itself (its backend's status()). Not well: what is wrong, the command that
     // fixes it when there is one, and "Check again".
@@ -307,26 +342,55 @@ export function mountPluginSettings(AM, box) {
         + (cmd ? `<div class="cmd"><span class="p">$</span><code>${esc(h.hint)}</code><button type="button" class="btn" data-plugin-copy="${esc(h.hint)}">${icon('copy')}Copy</button></div>` : '')
         + `<div class="acts">${again.replace('class="btn"', 'class="btn pri"')}${cmd ? `<button type="button" class="btn" data-plugin-term>${icon('term')}Open a terminal</button>` : h.hint ? `<a class="btn" href="${esc(h.hint)}" target="_blank" rel="noopener">${esc(h.hint.replace(/^https?:\/\//, ''))}</a>` : ''}</div></div>`;
     }
-    if (!broken) for (const [k, s] of Object.entries(p.settings)) rows += row(esc(s.label), field(p, k, s), { sub: s.description ? note(esc(s.description)) : '', cls: 'pset' });
-    if (p.enabled && !broken && p.cli) {
-      rows += row('Commands', '', { sub: `<ul class="pcmds">${Object.values(p.cli.verbs).map((v) => `<li><code>${esc(v.usage)}</code>${v.description ? ` <small>${esc(v.description)}</small>` : ''}</li>`).join('')}</ul>`, cls: 'pwide' });
-    }
-    rows += row('Folder', p.enabled ? `<button type="button" class="btn" data-plugin-reload="${esc(p.id)}" title="Read the plugin's files again">Reload</button>` : '', { sub: `<small><code>${esc(p.dir)}</code></small>` });
-    return `<div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}">${warn}${group(rows)}</div>`;
+    // A part of the page under its title. Off, it is there to be read, dimmed: nothing in it works yet.
+    const part = (title, body, hint = '') => `<section class="ppart${off ? ' off' : ''}" data-part="${title.toLowerCase()}"><h4 class="sgh">${title}</h4>${hint}<div class="sgroup${off ? ' pdim' : ''}">${body}</div></section>`;
+    let out = warn + group(rows);
+    const sets = bad ? [] : Object.entries(p.settings);
+    if (sets.length) out += part('Settings', sets.map(([k, s]) => row(esc(s.label), field(p, k, s), { sub: s.description ? note(esc(s.description)) : '', cls: 'pset' })).join(''), off ? '<p class="phint" data-plugin-offhint>Turn it on to configure.</p>' : '');
+    if (!bad && p.cli) out += part('Commands', row('', '', { sub: `<ul class="pcmds">${Object.values(p.cli.verbs).map((v) => `<li><code>${esc(v.usage)}</code>${v.description ? ` <small>${esc(v.description)}</small>` : ''}</li>`).join('')}</ul>`, cls: 'pwide' }));
+    const views = bad ? [] : Object.values(p.views || {});
+    if (views.length) out += part('Views', views.map((v) => row(`<span class="pico sm">${pico(v.icon)}</span>${esc(v.title)}`, `<span class="pkind">${v.file ? 'Opens a file' : v.launcher ? 'In the + of the panes' : ''}</span>`, { sub: v.description ? note(esc(v.description)) : '', cls: 'pview' })).join(''));
+    out += `<section class="ppart" data-part="about"><h4 class="sgh">About</h4>${group(
+      row('Version', `<span class="pval">${p.version ? `v${esc(p.version)}` : '—'}</span>`)
+      + row('From', `<span class="pval">${SOURCE[p.source] || esc(p.source)}</span>`)
+      + row('Folder', p.enabled ? `<button type="button" class="btn" data-plugin-reload="${esc(p.id)}" title="Read the plugin's files again">Reload</button>` : '', { sub: `<small><code>${esc(p.dir)}</code></small>` }))}</section>`;
+    return `<button type="button" class="pback" data-plugin-back>${icon('left')}Plugins</button><div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}" data-on="${p.enabled ? 1 : 0}">${out}</div>`;
   }
-  const TYPED = /^(text|password|number)$/;
+
+  const TYPED = /^(text|password|number|search)$/;
+  const scroller = () => box.closest('.spage') || box;
+  let shown = null, listTop = 0; // which page is drawn ('' is the list), and where the list was scrolled to
   function draw() {
     if (!data) { box.innerHTML = '<div id="plugins"><p class="sintro">Looking for plugins…</p></div>'; return; }
-    const a = document.activeElement;
-    const keep = a && box.contains(a) && a.dataset.pluginSet && TYPED.test(a.type)
-      ? { sel: `[data-plugin-set="${CSS.escape(a.dataset.pluginSet)}"][data-key="${CSS.escape(a.dataset.key)}"]`, value: a.value, from: a.selectionStart, to: a.selectionEnd } : null;
+    const id = nav.sub(), p = id ? data.plugins.find((x) => x.id === id) : null;
+    if (id && !p) nav.back(); // its folder is gone: back to the list
+    const was = shown, sc = scroller();
+    shown = p ? p.id : '';
+    const moved = was !== null && was !== shown;
+    if (moved && shown && !was) listTop = sc.scrollTop;
+    nav.title(p ? p.name : '');
+    // What had the focus gets it back: a typed field with its text and the caret, a switch as it now stands.
+    const a = document.activeElement, mine = a && box.contains(a) ? a.dataset : null;
+    const keep = !mine ? null
+      : mine.pluginSet ? { sel: `[data-plugin-set="${CSS.escape(mine.pluginSet)}"][data-key="${CSS.escape(mine.key)}"]`, typed: TYPED.test(a.type) }
+      : mine.pluginSearch != null ? { sel: '[data-plugin-search]', typed: true }
+      : mine.pluginOn ? { sel: `[data-plugin-on="${CSS.escape(mine.pluginOn)}"]` } : null;
+    if (keep && keep.typed) Object.assign(keep, { value: a.value, from: a.selectionStart, to: a.selectionEnd });
     drawing = true; // taking the focused field away can fire focusout: that is not the user leaving it
-    box.innerHTML = `<div id="plugins"><p class="sintro">Plugins add views, commands and server routes. They are folders on the machine that runs AimerOS: the built-in ones ship with it, yours live in <code>${esc(data.dir)}</code>, and nothing is downloaded. <b>An enabled plugin's backend runs on that machine as you</b>, so turn on only what you trust. To make one, ask an agent: the guide is <code>docs/plugins.md</code>.</p>
-      ${data.plugins.map(card).join('') || '<p class="enote">No plugin found.</p>'}</div>`;
+    box.innerHTML = `<div id="plugins" data-view="${p ? 'page' : 'list'}"${moved ? ` data-came="${shown ? 'in' : 'out'}"` : ''}>${p ? page(p) : list()}</div>`;
     drawing = false;
+    if (!p) narrowList();
+    if (moved) {
+      // Into a page: from its top. Back out: the list where it was, on the line that was opened.
+      sc.scrollTop = shown ? 0 : listTop;
+      const to = shown ? box.querySelector('.pback') : box.querySelector(`.prow[data-plugin="${CSS.escape(was)}"] .pgo`);
+      if (to && mine) to.focus({ preventScroll: true });
+      return;
+    }
     const n = keep && box.querySelector(keep.sel);
-    if (n) { n.value = keep.value; n.focus({ preventScroll: true }); try { n.setSelectionRange(keep.from, keep.to); } catch {} }
+    if (n && !n.disabled) { if (keep.typed) n.value = keep.value; n.focus({ preventScroll: true }); if (keep.typed) try { n.setSelectionRange(keep.from, keep.to); } catch {} }
   }
+  nav.changed = redraw; // a step back took the page away, or brought one
   const act = (p) => p.then(() => refresh(AM), (e) => { toast(e.message || 'Could not save'); draw(); });
   box.onchange = (e) => {
     const t = e.target;
@@ -337,6 +401,7 @@ export function mountPluginSettings(AM, box) {
     }
     if (t.dataset.pluginSet && !TYPED.test(t.type)) save(t, t.type === 'checkbox' ? t.checked : t.value);
   };
+  box.oninput = (e) => { if (e.target.dataset.pluginSearch != null) { query = e.target.value; narrowList(); } };
   const save = (t, value) => act(send('PATCH', '/api/plugin/settings', { id: t.dataset.pluginSet, settings: { [t.dataset.key]: value } }).then(() => toast('Saved')));
   // A typed field is saved when the user leaves it or presses Enter, if it differs from what the server has
   // (its `value` attribute). Not on `change`: a field put back after a redraw would not fire it.
@@ -350,6 +415,10 @@ export function mountPluginSettings(AM, box) {
   box.addEventListener('focusout', (e) => typed(e.target));
   box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) typed(e.target); };
   box.onclick = (e) => {
+    if (e.target.closest('[data-plugin-back]')) return nav.back();
+    // A line of the list opens that plugin's page, wherever it is touched but on its switch.
+    const ln = e.target.closest('.plist .prow');
+    if (ln) { if (!e.target.closest('[data-plugin-on]')) { const p = data.plugins.find((x) => x.id === ln.dataset.plugin); if (p) { nav.into(p.id, p.name); draw(); } } return; }
     const r = e.target.closest('[data-plugin-reload]');
     if (r) return act(send('POST', '/api/plugin/reload', { id: r.dataset.pluginReload }).then(() => { AM.plugins.reload(r.dataset.pluginReload); toast('Reloaded'); }));
     if (e.target.closest('[data-plugin-check]')) return refresh(AM).then(() => toast('Checked again'));

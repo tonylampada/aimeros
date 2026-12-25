@@ -12,7 +12,7 @@ This page is the whole contract. An agent can follow it to build one ("make me a
 | `plugins/examples/<id>/` | Examples for this guide. |
 | `~/.aimeros/plugins/<id>/` | Yours. `AIMEROS_PLUGINS` names another folder. |
 
-- A plugin is **off until the user turns it on** in **Settings → Plugins**. That section lists every plugin found, with a switch, its status, and a form for its settings. Nobody else can turn one on: not an agent, not the CLI.
+- A plugin is **off until the user turns it on** in **Settings → Plugins**. That section is a list of every plugin found, one line each: its name, what it does, whether it is on, and the switch. The ones that are on come first. A line opens that plugin's page: its status, a form for its settings, its commands, its views and its folder. While a plugin is off its settings are shown but cannot be changed. Nobody else can turn one on: not an agent, not the CLI.
 - While it is off, nothing of it runs: its backend is not loaded, its routes and view files answer 404, its verbs are refused.
 - Nothing is downloaded or installed. A plugin is the files in its folder, and it has no dependencies of its own to fetch: a backend uses Node's standard library and the programs on the machine.
 - What is on, and each plugin's settings, are kept in the server's state (`state.jsonl`), so they survive a restart and are the same on every device.

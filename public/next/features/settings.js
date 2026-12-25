@@ -1,6 +1,7 @@
 // Settings: a full screen the user goes into, changes things and leaves. Sections in a left nav on wide screens;
 // on a phone a list that pushes into a section. A scope switch on top picks "All spaces" or the current space.
-// It has its own history entries (one, plus one for a phone's section), so back and a back swipe close it.
+// It has its own history entries (one, plus one for a phone's section, plus one for a page inside a section: a
+// plugin's), so back and a back swipe step out of it.
 // Each section mounts into a box; a section is drawn again only when its own signature changes, so a half-typed
 // field survives the state pushes. Styles: css/settings.css.
 import { mountVoiceSettings } from './voice-settings.js';
@@ -20,6 +21,22 @@ export function mount(AM) {
   const narrow = () => matchMedia(NARROW).matches;
   let el = null, scope = 'global', section = null, depth = 0, pageSig = null, shellSig = null, picker = null;
   const isOpen = () => !!(el && el.isConnected);
+  // A page inside a section (Plugins: one plugin's own). The section draws it and says its title; here it is one
+  // more history entry, so back leads to the section's list, on a phone and on a desk alike.
+  let sub = null, subTitle = '', leaving = false, wanted = null;
+  const nav = {
+    sub: () => sub,
+    into(id, title) {
+      if (!isOpen() || !section || sub === id) return;
+      const st = { amSettings: sub ? depth : depth + 1, section, sub: id };
+      if (sub) history.replaceState(st, ''); else { history.pushState(st, ''); depth++; }
+      sub = id; subTitle = title || '';
+      draw();
+    },
+    back() { if (sub && !leaving) { leaving = true; history.back(); } }, // popstate draws
+    title(t) { if (sub && t !== subTitle) { subTitle = t; draw(); } },
+    changed: null, // the section's: called when a back took the page away
+  };
 
   const SECTIONS = [
     { id: 'appearance', label: 'Appearance', icon: 'palette', scoped: true,
@@ -39,7 +56,7 @@ export function mount(AM) {
       mount: (box) => mountKeySettings(AM, box) },
     // Global only: the plugins found on the server, their switches and settings (features/plugins.js).
     { id: 'plugins', label: 'Plugins', icon: 'plug', scoped: false, over: () => false, sig: () => 0, // it redraws itself, in place
-      mount: (box) => mountPluginSettings(AM, box) },
+      mount: (box) => mountPluginSettings(AM, box, nav) },
     // Global only: the extension's settings kept on the server, and what its content script says about itself on this page.
     { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext, shared],
       mount: extension },
@@ -221,10 +238,10 @@ export function mount(AM) {
     el.dataset.view = narrow() ? (sec ? 'section' : 'list') : 'split';
     const space = scope === 'space' && sec && sec.scoped ? sp : null;
 
-    const shell = JSON.stringify([el.dataset.view, section, scope, sp && sp.id, sp && sp.name, sp && SECTIONS.map((s) => s.over(sp))]);
+    const shell = JSON.stringify([el.dataset.view, section, scope, sp && sp.id, sp && sp.name, sp && SECTIONS.map((s) => s.over(sp)), sub, subTitle]);
     if (force || shell !== shellSig) {
       shellSig = shell;
-      el.querySelector('.stitle').textContent = narrow() && sec ? sec.label : 'Settings';
+      el.querySelector('.stitle').textContent = narrow() && sec ? (sub && subTitle) || sec.label : 'Settings';
       const seg = el.querySelector('.sscope');
       seg.hidden = !sp || (sec && !sec.scoped);
       seg.innerHTML = sp ? `<button type="button" data-scope="global" class="${scope === 'global' ? 'on' : ''}">All spaces</button><button type="button" data-scope="space" class="${scope === 'space' ? 'on' : ''}">${esc(sp.name)}</button>` : '';
@@ -253,6 +270,7 @@ export function mount(AM) {
     AM.ui.closeOverlays();
     scope = want === 'space' && AM.space() ? 'space' : 'global';
     section = narrow() ? null : SECTIONS[0].id;
+    sub = null; subTitle = ''; leaving = false; wanted = null;
     pageSig = shellSig = null;
     el = document.createElement('div');
     el.id = 'settings';
@@ -270,13 +288,16 @@ export function mount(AM) {
   }
 
   function go(id) {
+    if (sub) { wanted = id; return nav.back(); } // out of the page inside first: popstate goes on from there
     if (id === section && !narrow()) return;
     section = id;
     if (narrow() && depth === 1) { history.pushState({ amSettings: 2, section: id }, ''); depth = 2; }
+    else if (narrow() && depth === 2) history.replaceState({ amSettings: 2, section: id }, '');
     draw();
   }
 
   function back() {
+    if (sub) return nav.back();
     if (depth === 2) return history.back(); // popstate draws the list
     section = null;
     draw();
@@ -287,7 +308,7 @@ export function mount(AM) {
     if (picker && picker.shown()) picker.hide();
     picker = null;
     if (el) el.remove();
-    el = null; depth = 0;
+    el = null; depth = 0; sub = null; subTitle = ''; leaving = false; wanted = null;
     restore();
   }
 
@@ -312,9 +333,15 @@ export function mount(AM) {
   window.addEventListener('popstate', () => {
     if (!isOpen()) return;
     const st = history.state;
-    if (st && st.amSettings === 2) { depth = 2; section = st.section; draw(); }
-    else if (st && st.amSettings === 1) { depth = 1; if (narrow()) section = null; draw(); }
-    else { depth = 0; teardown(); }
+    if (!st || !st.amSettings) { depth = 0; teardown(); return; }
+    // The entry says where it is: how deep, the section (a phone's, or a page inside one), and that page.
+    depth = st.amSettings; leaving = false;
+    sub = st.sub || null; if (!sub) subTitle = '';
+    if (st.section) section = st.section; else if (narrow()) section = null;
+    const to = wanted; wanted = null;
+    draw();
+    if (nav.changed) nav.changed();
+    if (to) go(to);
   });
   // A hash push while open (a notification's tap) moved on: leave the entries where they are.
   window.addEventListener('hashchange', () => { if (isOpen()) { depth = 0; teardown(); } });

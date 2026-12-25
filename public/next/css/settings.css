@@ -132,7 +132,7 @@
   #settings .sc { max-width: 100%; }
   #settings :is(.sc input:not([type=checkbox]):not([type=range])) { width: 100%; }
   #settings .srow:has(.sc input:not([type=checkbox]):not([type=range])) .sc { flex: 1 1 100%; }
-  #settings :is(.sc input, .sc select, .tbtn) { font-size: 16px; height: 36px; } /* 16 px: iOS does not zoom */
+  #settings :is(.sc input:not([type=checkbox]), .sc select, .tbtn) { font-size: 16px; height: 36px; } /* 16 px: iOS does not zoom */
   #settings .tbtn { width: 200px; }
   #settings .sl { min-width: 45%; }
   #settings .sc select { width: 130px; }

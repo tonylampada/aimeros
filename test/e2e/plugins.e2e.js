@@ -1,5 +1,6 @@
-// Plugins in a real browser (docs/plugins.md): Settings → Plugins turns one on and sets it, its view opens as
-// a pane and talks through the bridge, a view of a file follows the file, the CLI opens a view, and a phone.
+// Plugins in a real browser (docs/plugins.md): Settings → Plugins lists them and turns one on, a plugin's page
+// sets it, its view opens as a pane and talks through the bridge, a view of a file follows the file, the CLI
+// opens a view, and a phone.
 // The plugins are the example (plugins/examples/hello), one made up here, and GitHub on a stand-in for gh.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -18,7 +19,16 @@ const cli = (...args) => new Promise((ok, no) => {
   execFile(process.execPath, [BIN, ...args], { env: { ...t.env, HC_TERMINAL_ID: t.spaces[0].tabs[0].terminal }, cwd: t.folder }, (err, stdout, stderr) => (err ? no(new Error(stderr || err.message)) : ok(stdout.trim())));
 });
 const settings = (p = page) => p.evaluate(() => AM.emit('settings.open', { section: 'plugins' }));
+// Settings → Plugins is a list, one line a plugin, and a page for one plugin.
+const line = (id) => `#plugins .prow[data-plugin="${id}"]`;
 const card = (id) => `#plugins .pcard[data-plugin="${id}"]`;
+const into = async (id, p = page) => { await p.click(`${line(id)} .pgo`); await p.waitForSelector(card(id)); };
+const lines = (p = page) => p.locator('#plugins .prow').evaluateAll((els) => els.map((e) => [e.dataset.plugin, e.dataset.status, e.querySelector('.pstat').textContent]));
+const focused = (sel, p = page) => p.evaluate((q) => !!document.activeElement && document.activeElement === document.querySelector(q), sel);
+const top = (p = page) => p.evaluate(() => document.querySelector('#settings .spage').scrollTop);
+const mk = (id, manifest) => { fs.mkdirSync(path.join(t.pluginsDir, id), { recursive: true }); fs.writeFileSync(path.join(t.pluginsDir, id, 'plugin.json'), JSON.stringify(manifest)); };
+// Settings draws the section anew, so the folders are read again.
+const again = async (p = page) => { await p.click('#settings [data-dismiss]'); await settings(p); };
 const PANE = '#view .pane.on.plugin';
 const frame = (p = page) => p.frameLocator(`${PANE} iframe`);
 const until = async (f, what, ms = 6000) => {
@@ -64,22 +74,142 @@ test.before(async () => {
 });
 test.after(async () => { if (t) await t.stop(); });
 
-test('Settings → Plugins lists what was found, all off; turning one on shows its status, settings and commands', async () => {
+test('Settings → Plugins is a list: all off at first; a switch on its line turns one on, and it goes to the top', async () => {
   await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="plugins"]');
-  await page.waitForSelector(card('hello'));
-  assert.deepEqual(await page.locator('#plugins .pcard').evaluateAll((els) => els.map((e) => [e.dataset.plugin, e.dataset.status])), [['github', 'disabled'], ['hello', 'disabled'], ['spy', 'disabled']]);
+  await page.waitForSelector(line('hello'));
+  assert.deepEqual(await lines(), [['github', 'disabled', 'Off'], ['hello', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'by name, all off');
   assert.match(await page.locator('#plugins').innerText(), /An enabled plugin's backend runs on that machine as you/);
   assert.equal(await page.locator('.pempty [data-open^="plugin:"]').count(), 0, 'nothing of a plugin that is off');
+  // A line is the icon, the name, one line of what it does, On or Off, the switch and a way in. No settings here.
+  assert.match(await page.locator(line('hello')).innerText(), /^Hello\s+The example plugin of docs\/plugins\.md[^\n]*\s+Off$/);
+  assert.equal(await page.locator(`${line('hello')} .pdesc`).evaluate((n) => n.getBoundingClientRect().height < 22), true, 'the description keeps to one line');
+  assert.equal(await page.locator('#plugins :is([data-plugin-set], [data-plugin-reload], [data-plugin-search])').count(), 0, 'no fields in the list, and no search for three plugins');
+  assert.equal(await page.locator(`${line('hello')} .pgo`).evaluate((n) => getComputedStyle(n).opacity), '0.55', 'one that is off is dimmed');
 
-  await page.click(`${card('hello')} [data-plugin-on]`);
-  await page.waitForSelector(`${card('hello')}[data-status="enabled"]`);
+  await page.click(`${line('hello')} [data-plugin-on]`);
+  await page.waitForSelector(`${line('hello')}[data-status="enabled"]`);
+  assert.deepEqual(await lines(), [['hello', 'enabled', 'On'], ['github', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'the ones that are on come first');
+  assert.equal(await page.locator(`${line('hello')} .pgo`).evaluate((n) => getComputedStyle(n).opacity), '1');
+  assert.equal(await page.isChecked(`${line('hello')} [data-plugin-on]`), true);
+  assert.equal(await focused(`${line('hello')} [data-plugin-on]`), true, 'the switch kept the focus');
+  assert.equal(await page.locator('#plugins .pcard').count(), 0, 'the switch does not open the page');
+  assert.deepEqual((await t.get('/api/state')).plugins.map((p) => p.id), ['hello']);
+});
+
+test('a line opens the plugin\'s page: status, settings, commands, views and folder; back is the list where it was', async () => {
+  // A window short enough that the list scrolls.
+  await page.setViewportSize({ width: 1440, height: 300 });
+  await page.evaluate(() => { document.querySelector('#settings .spage').scrollTop = 70; });
+  const was = await top();
+  assert.ok(was > 0, 'the list is scrolled');
+  await into('hello');
+  assert.equal(await page.locator('#plugins .prow').count(), 0, 'the page takes the place of the list');
+  assert.equal(await top(), 0, 'from its top');
   await page.waitForSelector(`${card('hello')} [data-plugin-health]`);
   const text = await page.locator(card('hello')).innerText();
-  assert.match(text, /Enabled/);
-  assert.match(text, /Ready: says “Hello”/);
-  assert.match(text, /aimeros hello greet <name>/);
-  assert.deepEqual((await t.get('/api/state')).plugins.map((p) => p.id), ['hello']);
+  assert.match(text, /Hello[\s\S]*On[\s\S]*Ready: says “Hello”/);
+  assert.match(text, /SETTINGS[\s\S]*Greeting[\s\S]*Shout/i);
+  assert.match(text, /COMMANDS[\s\S]*aimeros hello greet <name>/i);
+  assert.match(text, /VIEWS[\s\S]*Hello[\s\S]*In the \+ of the panes[\s\S]*Counter[\s\S]*Opens a file/i);
+  assert.match(text, /ABOUT[\s\S]*Version\s+v1\.0\.0[\s\S]*From\s+Example[\s\S]*Folder[\s\S]*examples\/hello/i);
+  assert.equal(await page.locator(`${card('hello')} [data-plugin-set]:enabled`).count(), 2, 'its fields can be set');
+  assert.equal(await page.locator(`${card('hello')} [data-plugin-offhint]`).count(), 0);
+  assert.equal(await page.locator(`${card('hello')} [data-plugin-reload]`).count(), 1);
+  // Back, by the page's own way and by the browser's.
+  await page.click('#plugins [data-plugin-back]');
+  await page.waitForSelector(line('hello'));
+  assert.equal(await page.locator('#plugins .pcard').count(), 0);
+  assert.equal(await top(), was, 'the list is where it was');
+  assert.equal(await focused(`${line('hello')} .pgo`), true, 'on the line that was opened');
+  await into('spy');
+  await page.goBack();
+  await page.waitForSelector(line('spy'));
+  assert.equal(await page.locator('#settings').count(), 1, 'a step back leaves the page, not Settings');
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+test('the page of a plugin that is off: its settings are there, dimmed, and wait for the switch', async () => {
+  await into('spy');
+  const fields = `${card('spy')} [data-plugin-set]`;
+  assert.equal(await page.locator(`${card('spy')} .pstat`).textContent(), 'Off');
+  assert.match(await page.locator(`${card('spy')} [data-plugin-offhint]`).innerText(), /Turn it on to configure/);
+  assert.equal(await page.locator(fields).count(), 3);
+  assert.equal(await page.locator(`${fields}:enabled`).count(), 0, 'no field takes a change while it is off');
+  assert.equal(await page.locator(`${card('spy')} [data-part="settings"] .sgroup`).evaluate((n) => getComputedStyle(n).opacity), '0.5', 'and they are dimmed');
+  assert.equal(await page.locator(`${card('spy')} :is([data-plugin-reload], [data-plugin-health])`).count(), 0);
+  assert.match(await page.locator(card('spy')).innerText(), /VIEWS[\s\S]*Probe[\s\S]*ABOUT[\s\S]*From\s+Yours[\s\S]*Folder/i);
+  // Asked for Settings → Plugins from elsewhere (a pane of a plugin that is off): that is the list.
+  await settings();
+  await page.waitForSelector(line('spy'));
+  assert.equal(await page.locator('#plugins .pcard').count(), 0);
+  // The switch on the page, off and on again: the fields follow where they stand, and the page stays.
+  await into('hello');
+  const hello = `${card('hello')} [data-plugin-set]`;
+  await page.click(`${card('hello')} [data-plugin-on]`);
+  await page.waitForSelector(`${card('hello')}[data-status="disabled"]`);
+  assert.equal(await page.locator(`${hello}:enabled`).count(), 0, 'off: nothing to set');
+  assert.equal(await page.locator(`${card('hello')} [data-plugin-offhint]`).count(), 1);
+  assert.equal(await page.locator(`${card('hello')} :is([data-plugin-reload], [data-plugin-health])`).count(), 0);
+  assert.equal(await focused(`${card('hello')} [data-plugin-on]`), true, 'the switch kept the focus');
+  await until(async () => !(await t.get('/api/state')).plugins.length, 'it is off on the server');
+  await page.click(`${card('hello')} [data-plugin-on]`);
+  await page.waitForSelector(`${card('hello')}[data-status="enabled"]`);
+  assert.equal(await page.locator(`${hello}:enabled`).count(), 2, 'on again: the fields are back');
+  assert.equal(await page.locator(`${card('hello')} [data-plugin-offhint]`).count(), 0);
+  await until(async () => (await t.get('/api/state')).plugins.some((p) => p.id === 'hello'), 'it is on on the server');
+  await page.click('#plugins [data-plugin-back]');
+  await page.waitForSelector(line('hello'));
+});
+
+test('a plugin whose manifest does not hold says why on its line, and cannot be turned on', async () => {
+  mk('bent', { id: 'bent', name: 'Bent', description: 'Never shown.', settings: { x: { type: 'colour', label: 'X' } } });
+  await again();
+  await page.waitForSelector(`${line('bent')} .pdesc.bad`);
+  assert.match(await page.locator(line('bent')).innerText(), /^Bent\s+settings\.x\.type[^\n]*\s+Error$/);
+  assert.equal(await page.locator(`${line('bent')} [data-plugin-on]`).isDisabled(), true);
+  await into('bent');
+  assert.match(await page.locator(card('bent')).innerText(), /Problem\s+settings\.x\.type/);
+  assert.equal(await page.locator(`${card('bent')} [data-plugin-set]`).count(), 0);
+  // Its folder goes while its page is open, and the list is asked again (a switch thrown elsewhere): the page
+  // gives way to the list.
+  fs.rmSync(path.join(t.pluginsDir, 'bent'), { recursive: true });
+  await t.api('/api/plugin/enable', { id: 'github', on: true });
+  await page.waitForSelector(`${line('github')}[data-status="enabled"]`);
+  assert.equal(await page.locator('#plugins .pcard').count(), 0);
+  assert.equal(await page.locator(line('bent')).count(), 0);
+  await t.api('/api/plugin/enable', { id: 'github', on: false });
+  await page.waitForSelector(`${line('github')}[data-status="disabled"]`);
+  await page.goBack();
+  assert.equal(await page.locator('#settings').count(), 0, 'and one step back leaves Settings: the page left no entry behind');
+  await settings();
+  await page.waitForSelector(line('hello'));
+});
+
+test('more than eight plugins: a field on top finds one, and keeps what was typed when the list is drawn again', async () => {
+  const more = ['Atlas', 'Beacon', 'Compass', 'Dial', 'Ember', 'Fathom'];
+  for (const n of more) mk(n.toLowerCase(), { id: n.toLowerCase(), name: n, version: '1.0.0', description: `${n}, made up for the list.` });
+  await again();
+  await page.waitForSelector(line('fathom'));
+  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 1, 'nine plugins: the field is there');
+  assert.deepEqual((await lines()).map((l) => l[0]), ['hello', 'atlas', 'beacon', 'compass', 'dial', 'ember', 'fathom', 'github', 'spy']);
+  await page.fill('#plugins [data-plugin-search]', 'bea');
+  assert.deepEqual(await page.locator('#plugins .prow:visible').evaluateAll((els) => els.map((e) => e.dataset.plugin)), ['beacon']);
+  // The list is drawn again under the user's hands (a switch thrown elsewhere): the field and its narrowing stay.
+  await t.api('/api/plugin/enable', { id: 'beacon', on: true });
+  await page.waitForSelector(`${line('beacon')}[data-status="enabled"]`);
+  assert.equal(await page.inputValue('#plugins [data-plugin-search]'), 'bea');
+  assert.equal(await focused('#plugins [data-plugin-search]'), true);
+  assert.deepEqual(await page.locator('#plugins .prow:visible').evaluateAll((els) => els.map((e) => e.dataset.plugin)), ['beacon']);
+  await page.fill('#plugins [data-plugin-search]', 'nothing like it');
+  assert.equal(await page.locator('#plugins .pnone').isVisible(), true);
+  await t.api('/api/plugin/enable', { id: 'beacon', on: false });
+  for (const n of more) fs.rmSync(path.join(t.pluginsDir, n.toLowerCase()), { recursive: true });
+  await again();
+  await page.waitForSelector(line('hello'));
+  await until(async () => (await page.locator('#plugins .prow').count()) === 3, 'the made-up ones are gone');
+  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 0, 'three plugins: no field');
+  assert.equal(await page.locator('#plugins .prow:visible').count(), 3, 'and nothing stays hidden');
 });
 
 test('the settings form is the manifest\'s: a change is saved, and the open view hears it', async () => {
@@ -91,6 +221,7 @@ test('the settings form is the manifest\'s: a change is saved, and the open view
   assert.equal(await page.locator(`${PANE} iframe`).getAttribute('sandbox'), 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads');
 
   await settings();
+  await into('hello');
   const greeting = `${card('hello')} [data-plugin-set][data-key="greeting"]`, shout = `${card('hello')} [data-plugin-set][data-key="shout"]`;
   await page.waitForSelector(greeting);
   await page.fill(greeting, 'Olá');
@@ -161,16 +292,17 @@ test('aimeros hello greet opens the view for the caller\'s space; aimeros plugin
 
 test('a plugin of the user\'s with a backend asks first; its view is boxed in, and its secret stays on the server', async () => {
   await settings();
-  await page.waitForSelector(card('spy'));
+  await page.waitForSelector(line('spy'));
   let asked = '';
   page.once('dialog', (d) => { asked = d.message(); d.dismiss(); });
-  await page.click(`${card('spy')} [data-plugin-on]`);
+  await page.click(`${line('spy')} [data-plugin-on]`);
   await until(() => asked, 'a confirmation');
   assert.match(asked, /Enable spy\?[\s\S]*will run on the machine that runs AimerOS, as you/);
   assert.equal((await t.get('/api/plugins')).plugins.find((p) => p.id === 'spy').enabled, false, 'refused: still off');
   page.once('dialog', (d) => d.accept());
-  await page.click(`${card('spy')} [data-plugin-on]`);
-  await page.waitForSelector(`${card('spy')}[data-status="enabled"]`);
+  await page.click(`${line('spy')} [data-plugin-on]`);
+  await page.waitForSelector(`${line('spy')}[data-status="enabled"]`);
+  await into('spy');
 
   await page.fill(`${card('spy')} [data-plugin-set][data-key="token"]`, 'made-up-token-123');
   await page.locator(`${card('spy')} [data-plugin-set][data-key="token"]`).blur();
@@ -205,16 +337,18 @@ test('turned off: the pane says so and leads to Settings; turned on again it com
   assert.match(await page.locator(`${PANE} .ploff`).innerText(), /The spy plugin is off\./);
   assert.equal(await page.locator(`${PANE} iframe`).count(), 0);
   await page.click(`${PANE} [data-plugin-settings]`);
-  await page.waitForSelector(card('spy'));
+  await page.waitForSelector(line('spy'));
   page.once('dialog', (d) => d.accept());
-  await page.click(`${card('spy')} [data-plugin-on]`);
+  await page.click(`${line('spy')} [data-plugin-on]`);
   await page.click('#settings [data-dismiss]');
   await page.waitForSelector(`${PANE} iframe[src^="/plugins/spy/"]`);
 });
 
 test('GitHub: enabled in Settings it says who gh is logged in as; aimeros gh pr opens the pull request', async () => {
   await settings();
-  await page.click(`${card('github')} [data-plugin-on]`);
+  await page.click(`${line('github')} [data-plugin-on]`);
+  await page.waitForSelector(`${line('github')}[data-status="enabled"]`);
+  await into('github');
   await page.waitForSelector(`${card('github')} [data-plugin-health]`);
   assert.match(await page.locator(card('github')).innerText(), /From the gh CLI on this machine · github\.com[\s\S]*Connected as octo-tester[\s\S]*Check again/);
   assert.strictEqual(await page.locator(`${card('github')} [data-plugin-set="github"][data-key="confirm"]`).isDisabled(), true, 'Ask before submitting a review: always on');
@@ -230,7 +364,10 @@ test('GitHub: enabled in Settings it says who gh is logged in as; aimeros gh pr 
 test('GitHub with gh logged out: Settings says what is wrong, the command to run, and checks again', async () => {
   fs.writeFileSync(MODE, 'logged-out');
   await settings();
-  await page.click(`${card('github')} [data-plugin-check]`);
+  // Its line in the list says so, without going in.
+  await page.waitForSelector(`${line('github')} .pdesc.warn`);
+  assert.match(await page.locator(line('github')).innerText(), /^GitHub\s+gh is not logged in on this machine\s+On$/);
+  await into('github');
   const warn = page.locator(`${card('github')} .pwarn`);
   await warn.waitFor();
   assert.match(await warn.innerText(), /gh is not logged in on this machine[\s\S]*Nothing is stored in AimerOS[\s\S]*\$\s*gh auth login[\s\S]*Copy[\s\S]*Check again[\s\S]*Open a terminal/);
@@ -251,16 +388,36 @@ test('GitHub with gh logged out: Settings says what is wrong, the command to run
 test('on a phone: the section fits, a plugin is turned on by touch, the view fills the pane', async () => {
   const p = await t.newPage({ viewport: PHONE });
   await settings(p);
-  await p.waitForSelector(card('hello'));
-  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll in Settings → Plugins');
+  await p.waitForSelector(line('hello'));
+  const fits = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert.ok(await fits(), 'no sideways scroll in Settings → Plugins');
   for (const id of ['github', 'hello', 'spy']) {
-    const box = await p.locator(`${card(id)} [data-plugin-on]`).boundingBox();
+    const box = await p.locator(`${line(id)} [data-plugin-on]`).boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= PHONE.width, `${id}: the switch is on screen`);
+    assert.ok(box.height <= 26, `${id}: and is a switch, not a block`);
   }
-  await p.locator(`${card('hello')} [data-plugin-on]`).tap();
+  await p.locator(`${line('hello')} [data-plugin-on]`).tap();
   await until(async () => !(await t.get('/api/state')).plugins.some((x) => x.id === 'hello'), 'off by touch');
+  await p.waitForSelector(`${line('hello')}[data-status="disabled"]`);
+  assert.deepEqual(await lines(p), [['github', 'enabled', 'On'], ['spy', 'enabled', 'On'], ['hello', 'disabled', 'Off']], 'off: after the ones that are on');
+  assert.equal(await p.locator('#plugins .pcard').count(), 0, 'a touch on the switch does not open the page');
+  // A touch on the line opens the page; the header names it, and its back is the way to the list.
+  await p.locator(`${line('hello')} .pgo`).tap();
+  await p.waitForSelector(card('hello'));
+  assert.equal(await p.locator('#settings .stitle').textContent(), 'Hello');
+  assert.equal(await p.locator('#plugins [data-plugin-back]').isVisible(), false, 'the header has the back');
+  assert.ok(await fits(), 'the page fits');
+  assert.equal(await p.locator(`${card('hello')} [data-plugin-set]:enabled`).count(), 0, 'off: nothing to set');
+  assert.match(await p.locator(`${card('hello')} [data-plugin-offhint]`).innerText(), /Turn it on to configure/);
   await p.locator(`${card('hello')} [data-plugin-on]`).tap();
   await until(async () => (await t.get('/api/state')).plugins.some((x) => x.id === 'hello'), 'and on again');
+  await p.waitForSelector(`${card('hello')} [data-plugin-set][data-key="greeting"]:enabled`);
+  assert.equal((await p.locator(`${card('hello')} [data-plugin-on]`).boundingBox()).height <= 26, true);
+  assert.ok(await fits(), 'on, with its fields, it still fits');
+  await p.locator('#settings [data-back]').tap();
+  await p.waitForSelector(line('hello'));
+  assert.equal(await p.locator('#settings .stitle').textContent(), 'Plugins');
+  assert.equal(await p.locator('#settings').getAttribute('data-view'), 'section', 'back to the list of plugins, not out of the section');
   await p.click('#settings [data-dismiss]');
   await p.evaluate(() => window.AM.phone('panes'));
   await cli('hello', 'greet', 'Phone');
