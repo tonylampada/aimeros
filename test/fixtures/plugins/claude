@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// A stand-in for an agent in a terminal. Its file is named `claude`, which is how AimerOS knows a terminal runs
+// an agent (lib/transcript.js agentKind). Every line typed into it is appended to the file named as its first
+// word, so a test reads what the agent was told.
+const fs = require('fs');
+const out = process.argv[2];
+process.stdout.write('stand-in agent: ready\n');
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  if (out) fs.appendFileSync(out, line + '\n');
+  process.stdout.write(`told: ${line}\n`);
+});

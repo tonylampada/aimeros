@@ -3,10 +3,38 @@
 // this file fetches, prints and picks the exit code: 0 done, 1 the server refused, 2 a usage error.
 const fs = require('fs');
 const path = require('path');
-const { parse, format, USAGE } = require('../lib/cli');
+const { parse, format, pluginSkill, PLUGIN_MARK, USAGE } = require('../lib/cli');
 
 const ROOT = path.join(__dirname, '..');
 const die = (code, message) => { console.error(message); process.exit(code); };
+
+const BASE = (process.env.AIMEROS_URL || 'http://127.0.0.1:7330').replace(/\/+$/, '');
+
+// The notes of each enabled plugin, as a skill beside the aimeros one: <dir>/aimeros-<id>/SKILL.md. The server
+// says which plugins are on; a folder this made for a plugin that is off now is removed. With no server to ask,
+// the aimeros skill is still installed and what is there is left alone.
+async function installPluginSkills(dir) {
+  let skills = null;
+  try {
+    const res = await fetch(BASE + '/api/plugin/skills');
+    if (res.ok) skills = (await res.json()).skills;
+  } catch {}
+  if (!Array.isArray(skills)) return console.error(`aimeros: the skills of the enabled plugins were left as they are: cannot ask ${BASE}`);
+  const keep = new Set();
+  for (const s of skills) {
+    const { folder, text } = pluginSkill(s);
+    keep.add(folder);
+    fs.mkdirSync(path.join(dir, folder), { recursive: true });
+    fs.writeFileSync(path.join(dir, folder, 'SKILL.md'), text);
+    fs.writeFileSync(path.join(dir, folder, PLUGIN_MARK), `${s.id}\n`);
+    console.log(path.join(dir, folder, 'SKILL.md'));
+  }
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith('aimeros-') || keep.has(name) || !fs.existsSync(path.join(dir, name, PLUGIN_MARK))) continue;
+    fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+    console.error(`removed ${path.join(dir, name)}: that plugin is not enabled`);
+  }
+}
 
 async function main() {
   const cmd = parse(process.argv.slice(2), process.env, process.cwd());
@@ -20,10 +48,11 @@ async function main() {
     const to = path.join(cmd.dir, 'aimeros', 'SKILL.md');
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(path.join(ROOT, 'skill'), path.dirname(to), { recursive: true });
-    return console.log(to);
+    console.log(to);
+    return installPluginSkills(cmd.dir);
   }
 
-  const base = (process.env.AIMEROS_URL || 'http://127.0.0.1:7330').replace(/\/+$/, '');
+  const base = BASE;
   async function call(route, method, body, type = 'application/json') {
     let res;
     try {

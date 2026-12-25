@@ -36,9 +36,12 @@ exports.routes = (router, ctx) => {
   router.get('/refuse', () => { throw ctx.fail(418, 'no tea'); });
   router.get('/data', () => ({ dir: ctx.dataDir }));
   router.get('/exec', async () => ctx.exec(process.execPath, ['-e', 'process.stdout.write("out"); process.exit(3)']));
+  router.post('/agent', async ({ body }) => ({ agent: await ctx.agent(body.who) }));
+  router.post('/tell', ({ body }) => ctx.tell(body.who, body.text));
 };
-exports.cli = (verb, { args, cwd }) => {
+exports.cli = async (verb, { args, cwd, who }, ctx) => {
   if (verb === 'say') return { out: ['said ' + args.join(' '), 'from ' + cwd] };
+  if (verb === 'who') return { out: JSON.stringify({ who, agent: await ctx.agent(who) }) };
   if (verb === 'board') return { open: { view: 'board', params: { game: args[0] }, title: 'Game ' + args[0] }, out: 'opening' };
 };
 exports.status = (ctx) => ({ ok: false, text: 'needs a dealer', hint: 'dice login' });
@@ -56,7 +59,7 @@ const DICE = {
     contributes: {
       views: { board: { title: 'Board', icon: 'shapes', launcher: true }, sheet: { title: 'Sheet', entry: 'sub/sheet.html', file: true } },
       backend: 'backend.js',
-      cli: { command: 'dc', verbs: { board: { view: 'board', args: ['game'] }, sheet: { view: 'sheet', args: ['file'], description: 'A score sheet' }, say: {} } },
+      cli: { command: 'dc', verbs: { board: { view: 'board', args: ['game'] }, sheet: { view: 'sheet', args: ['file'], description: 'A score sheet' }, say: {}, who: {} } },
       skill: 'SKILL.md',
     },
   },
@@ -65,7 +68,7 @@ const DICE = {
   'views/sub/sheet.html': '<!doctype html><title>sheet</title>',
   'backend.js': BACKEND,
   'secret.txt': 'not for the browser',
-  'SKILL.md': '# Dice\n\n`aimeros dc board <game>` opens the board.\n',
+  'SKILL.md': '---\ndescription: "Roll dice with the user. Use when they want a game of dice."\n---\n\n# Dice\n\n`aimeros dc board <game>` opens the board.\n',
 };
 function storeIn(dir) { return require('../lib/store').open(dir); }
 function manager(files = { dice: DICE }) {
@@ -74,12 +77,16 @@ function manager(files = { dice: DICE }) {
   fs.mkdirSync(path.join(root, 'plugins', 'examples'), { recursive: true });
   for (const [id, f] of Object.entries(files)) write(user, id, f);
   const store = storeIn(state);
-  const opened = [];
+  const opened = [], told = [];
   const P = plugins.create({
     ROOT: root, STATE: state, store, dir: user, log: { log() {}, warn() {}, error() {} },
-    hooks: { spaceFor: () => ({ id: 'sp1', name: 'Space', folder: '/w', convs: [] }), openPane: (b) => { opened.push(b); return { id: 'p1', existed: false }; } },
+    hooks: {
+      spaceFor: () => ({ id: 'sp1', name: 'Space', folder: '/w', convs: [] }), openPane: (b) => { opened.push(b); return { id: 'p1', existed: false }; },
+      agent: (who) => (who.terminal === 't7' ? { terminal: 't7', title: 'Seven', agent: 'codex', status: 'idle' } : null),
+      tell: (who, text) => { told.push([who, text]); return { terminal: who.terminal || 't7' }; },
+    },
   });
-  return { P, store, root, state, user, opened };
+  return { P, store, root, state, user, opened, told };
 }
 const url = (q = '') => new URL('http://x/' + q);
 
@@ -406,11 +413,35 @@ test('cli: the backend decides, the manifest is the default, and a word nobody o
   assert.match(P.skill('dice'), /^# Dice/);
 });
 
+test('a skill\'s front matter: the description is when to use the plugin; without one the manifest\'s stands in', () => {
+  assert.deepStrictEqual(plugins.skillOf('---\nname: x\ndescription: Play dice.  Use when asked.\n---\n\n# Dice\n'), { description: 'Play dice. Use when asked.', text: '# Dice\n' });
+  assert.deepStrictEqual(plugins.skillOf('# Dice\n---\nnot front matter\n'), { description: '', text: '# Dice\n---\nnot front matter\n' });
+  const { P } = manager({ dice: { ...DICE, 'SKILL.md': '# Dice\n' } });
+  assert.deepStrictEqual(P.skills(), []);
+  P.enable('dice', true);
+  assert.deepStrictEqual(P.skills(), [{ id: 'dice', name: 'Dice', description: 'Rolls.', text: '# Dice\n' }]);
+  const made = require('../lib/cli').pluginSkill({ id: 'dice', name: 'Dice', description: 'Says "hi":\n  twice', text: '# Dice\n\n' });
+  assert.strictEqual(made.folder, 'aimeros-dice');
+  assert.match(made.text, /^---\nname: aimeros-dice\ndescription: "Says \\"hi\\": twice"\n---\n\n# Dice\n\nThis is the Dice plugin of AimerOS\./);
+});
+
+test('ctx.agent and ctx.tell: asked of the server in the plugin\'s own name', async () => {
+  const { P, told } = manager();
+  P.enable('dice', true);
+  const post = (rest, body) => P.handle('dice', 'POST', rest, { body, url: url() });
+  assert.deepStrictEqual(await post('agent', { who: { terminal: 't7' } }), { agent: { terminal: 't7', title: 'Seven', agent: 'codex', status: 'idle' } });
+  assert.deepStrictEqual(await post('agent', { who: { pane: 'p1' } }), { agent: null });
+  assert.deepStrictEqual(await post('tell', { who: { pane: 'p1', plugin: 'github' }, text: 'your move' }), { terminal: 't7' });
+  assert.deepStrictEqual(told, [[{ pane: 'p1', plugin: 'dice' }, 'your move']], 'a backend cannot speak as another plugin');
+  // cli() gets the caller as `who`, and can ask who that is.
+  assert.deepStrictEqual(JSON.parse((await P.cli({ command: 'dc', verb: 'who', who: { terminal: 't7' } })).out[0]), { who: { terminal: 't7' }, agent: { terminal: 't7', title: 'Seven', agent: 'codex', status: 'idle' } });
+});
+
 // ---------- the CLI's grammar ----------
 test('cli parse: a word that is no command of aimeros goes to the plugins, with its words as they came', () => {
   assert.deepStrictEqual(parse(['gh', 'pr', '123', '--space', 'Review', '--draft', '--background', '--title=PR'], { HC_TERMINAL_ID: 't7' }, '/w'), {
     verb: 'plugin.cli', method: 'POST', path: '/api/plugin/cli',
-    body: { command: 'gh', verb: 'pr', args: ['123', '--draft'], cwd: '/w', space: 'Review', background: true, title: 'PR' },
+    body: { command: 'gh', verb: 'pr', args: ['123', '--draft'], cwd: '/w', space: 'Review', background: true, title: 'PR', terminal: 't7' },
   });
   assert.deepStrictEqual(parse(['dc'], { HC_TERMINAL_ID: 't7' }, '/w').body, { command: 'dc', verb: '', args: [], cwd: '/w', terminal: 't7' });
   assert.strictEqual(parse(['gh', 'pr', '1'], { AIMEROS_SPACE: 'Export', HC_TERMINAL_ID: 't7' }, '/w').body.space, 'Export');
@@ -485,7 +516,7 @@ test('http', async (h) => {
     assert.strictEqual(state.plugins[0].views.board.entry, 'board.html');
     for (const p2 of ['/api/state', '/api/plugins?health=1', '/api/settings']) assert.ok(!(await (await raw(p2)).text()).includes('hunter2'), `${p2} must not carry the secret`);
     assert.strictEqual((await t.get('/api/plugins/dice/roll')).key, 'hunter2');
-    assert.deepStrictEqual(await t.get('/api/plugin/skill?id=dice'), { id: 'dice', text: DICE['SKILL.md'] });
+    assert.deepStrictEqual(await t.get('/api/plugin/skill?id=dice'), { id: 'dice', text: '# Dice\n\n`aimeros dc board <game>` opens the board.\n' });
   });
 
   await h.test('view files: served sandboxed from views/ and from nowhere else', async () => {
@@ -557,11 +588,34 @@ test('http', async (h) => {
     const r = await run(['plugins']);
     assert.strictEqual(r.code, 0);
     assert.match(r.stdout, /^github {2}disabled {2}GitHub /m);
-    assert.match(r.stdout, /^dice {2}enabled {2}Dice 0\.3\.0 {2}— Rolls\.\n {2}aimeros dc board <game>\n {2}aimeros dc sheet <file> {3}A score sheet\n {2}aimeros dc say\n {2}view {2}plugin:dice\/board {3}Board/m);
+    assert.match(r.stdout, /^dice {2}enabled {2}Dice 0\.3\.0 {2}— Rolls\.\n {2}aimeros dc board <game>\n {2}aimeros dc sheet <file> {3}A score sheet\n {2}aimeros dc say\n {2}aimeros dc who\n {2}view {2}plugin:dice\/board {3}Board/m);
     assert.match(r.stderr, /Settings → Plugins/);
-    assert.strictEqual((await run(['plugins', 'skill', 'dice'])).stdout, DICE['SKILL.md']);
+    assert.strictEqual((await run(['plugins', 'skill', 'dice'])).stdout, '# Dice\n\n`aimeros dc board <game>` opens the board.\n', 'without its front matter');
     assert.match((await run(['plugins', 'skill', 'hello'])).stderr, /not enabled/);
     assert.match((await run(['--skill', 'plugins'])).stdout, /plugin/i);
+  });
+
+  await h.test('aimeros skill install: each enabled plugin\'s notes become a skill of the agent\'s own, and go when it is off', async () => {
+    const dir = tmp();
+    made.push(dir);
+    fs.mkdirSync(path.join(dir, 'aimeros-mine'));       // not this command's: never touched
+    fs.writeFileSync(path.join(dir, 'aimeros-mine', 'SKILL.md'), 'mine');
+    const r = await run(['skill', 'install', '--dir', dir]);
+    assert.deepStrictEqual([r.code, r.stdout, r.stderr], [0, `${dir}/aimeros/SKILL.md\n${dir}/aimeros-dice/SKILL.md\n`, '']);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'aimeros-dice', 'SKILL.md'), 'utf8'),
+      '---\nname: aimeros-dice\ndescription: "Roll dice with the user. Use when they want a game of dice."\n---\n\n# Dice\n\n`aimeros dc board <game>` opens the board.\n\n'
+      + 'This is the Dice plugin of AimerOS. It works inside AimerOS, in a terminal of a space. `aimeros plugins` lists every plugin and its commands.\n');
+    assert.deepStrictEqual((await t.get('/api/plugin/skills')).skills.map((s) => [s.id, s.name, s.description]), [['dice', 'Dice', 'Roll dice with the user. Use when they want a game of dice.']]);
+    // Off: the folder this command made goes; with no server to ask, nothing is removed.
+    await t.api('/api/plugin/enable', { id: 'dice', on: false });
+    const down = await run(['skill', 'install', '--dir', dir], { AIMEROS_URL: 'http://127.0.0.1:9' });
+    assert.strictEqual(down.code, 0);
+    assert.match(down.stderr, /the skills of the enabled plugins were left as they are: cannot ask http:\/\/127\.0\.0\.1:9/);
+    assert.ok(fs.existsSync(path.join(dir, 'aimeros-dice', 'SKILL.md')));
+    const off = await run(['skill', 'install', '--dir', dir]);
+    assert.match(off.stderr, /removed .*aimeros-dice: that plugin is not enabled/);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['aimeros', 'aimeros-mine']);
+    await t.api('/api/plugin/enable', { id: 'dice' });
   });
 
   await h.test('the example plugin works as the guide says', async () => {
@@ -587,5 +641,64 @@ test('http', async (h) => {
     await t.restart();
     assert.deepStrictEqual((await t.get('/api/state')).plugins.map((p) => p.id), ['hello']);
     assert.deepStrictEqual(await t.get('/api/plugins/hello/greet'), { line: 'OLÁ, WORLD!' });
+  });
+});
+
+// ---------- ctx.tell, on a real core: a line typed into the agent's terminal ----------
+test('ctx.tell: types into the agent that called the verb or opened the pane, and into nobody else', async (h) => {
+  const heard = path.join(os.tmpdir(), `am-told-${process.pid}.txt`);
+  made.push(heard);
+  const standin = path.join(__dirname, 'fixtures', 'plugins', 'claude');
+  t = await boot({ spaces: [{ name: '🤖 Agent', tabs: 1, argv: [process.execPath, standin, heard] }, { name: '🐚 Shell', tabs: 1 }] });
+  h.after(() => t.stop());
+  const [agent, shell] = t.spaces.map((s) => s.tabs[0].terminal);
+  write(t.pluginsDir, 'dice', DICE);
+  write(t.pluginsDir, 'other', { 'plugin.json': { id: 'other', contributes: { views: { v: {} } } }, 'views/v.html': '<!doctype html>' });
+  await t.api('/api/plugin/enable', { id: 'dice' });
+  await t.api('/api/plugin/enable', { id: 'other' });
+  const post = (rest, body) => t.api(`/api/plugins/dice/${rest}`, body);
+  const lines = () => { try { return fs.readFileSync(heard, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+  const until = async (f, what) => { for (const end = Date.now() + 8000; Date.now() < end;) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
+  await until(async () => (await post('agent', { who: { terminal: agent } })).agent, 'the stand-in is seen as an agent');
+
+  await h.test('by terminal: the agent is described, and the line arrives typed and sent', async () => {
+    const a = (await post('agent', { who: { terminal: agent } })).agent;
+    assert.deepStrictEqual([a.terminal, a.agent, a.name, typeof a.title, a.status], [agent, 'claude-code', 'Claude Code', 'string', null]);
+    assert.deepStrictEqual(await post('tell', { who: { terminal: agent }, text: '  ♟ Ann played e4. Your move: aimeros dc move e5\n' }), a);
+    await until(() => lines().includes('♟ Ann played e4. Your move: aimeros dc move e5'), 'the stand-in read the line');
+  });
+
+  await h.test('by pane: the agent that opened it with the plugin\'s verb; the verb\'s `who` names it, whatever space it asked for', async () => {
+    const env = { HC_TERMINAL_ID: agent };
+    const r = await run(['dc', 'board', '3', '--space', t.spaces[1].id], env);
+    assert.strictEqual(r.code, 0, r.stderr);
+    const pane = r.stdout.trim().split('\n').pop();
+    const mine = (await t.get(`/api/pane/list?space=${t.spaces[1].id}`)).panes.find((p) => p.id === pane);
+    assert.strictEqual(mine.by, agent, 'opened in another space, and still the agent\'s');
+    assert.strictEqual((await post('agent', { who: { pane } })).agent.terminal, agent);
+    assert.strictEqual((await post('tell', { who: { pane }, text: 'from the pane' })).terminal, agent);
+    await until(() => lines().includes('from the pane'), 'told through the pane');
+    const who = JSON.parse((await run(['dc', 'who', '--space', t.spaces[1].id], env)).stdout);
+    assert.deepStrictEqual([who.who, who.agent.terminal], [{ space: t.spaces[1].id, terminal: agent }, agent]);
+  });
+
+  await h.test('refused: a shell, a pane the user opened, another plugin\'s pane, nothing to say, a dialog on screen', async () => {
+    assert.deepStrictEqual(await post('agent', { who: { terminal: shell } }), { agent: null });
+    await assert.rejects(() => post('tell', { who: { terminal: shell }, text: 'rm -rf x' }), { status: 409, message: /no agent is running in that terminal/ });
+    await assert.rejects(() => post('tell', { who: { terminal: 't-none' }, text: 'x' }), { status: 409 });
+    const byUser = (await t.api('/api/pane/open', { space: t.spaces[0].id, target: 'plugin:dice/board?game=8' })).id;
+    assert.deepStrictEqual(await post('agent', { who: { pane: byUser } }), { agent: null });
+    await assert.rejects(() => post('tell', { who: { pane: byUser }, text: 'x' }), { status: 409, message: /no agent opened this pane/ });
+    const foreign = (await t.api('/api/pane/open', { space: t.spaces[0].id, terminal: agent, target: 'plugin:other/v' })).id;
+    await assert.rejects(() => post('tell', { who: { pane: foreign }, text: 'x' }), { status: 404, message: /no pane ".*" of the dice plugin/ });
+    await assert.rejects(() => post('tell', { who: {}, text: 'x' }), { status: 400, message: /who: \{ terminal \}/ });
+    await assert.rejects(() => post('tell', { who: { terminal: agent }, text: '  ' }), { status: 400, message: /tell needs a text/ });
+    await assert.rejects(() => post('tell', { who: { terminal: agent }, text: 'x'.repeat(4001) }), { status: 400, message: /4000 characters/ });
+    await t.api('/api/test/status', { terminal: agent, status: 'blocked' });
+    await assert.rejects(() => post('tell', { who: { terminal: agent }, text: 'over a dialog' }), { status: 409, message: /is showing a dialog or a menu/ });
+    await t.api('/api/test/status', { terminal: agent, status: null });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepStrictEqual(lines(), ['♟ Ann played e4. Your move: aimeros dc move e5', 'from the pane'], 'nothing else was typed');
+    assert.ok(!(await t.hc.call('terminal.read', { terminal: shell })).text.includes('rm -rf x'), 'and nothing into the shell');
   });
 });
