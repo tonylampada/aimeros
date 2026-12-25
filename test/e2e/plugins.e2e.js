@@ -306,7 +306,17 @@ test('a plugin of the user\'s with a backend asks first; its view is boxed in, a
 
   await page.fill(`${card('spy')} [data-plugin-set][data-key="token"]`, 'made-up-token-123');
   await page.locator(`${card('spy')} [data-plugin-set][data-key="token"]`).blur();
-  await page.selectOption(`${card('spy')} [data-plugin-set][data-key="level"]`, 'high');
+  // A select that is open (a phone's picker is up) is not drawn anew under the user: the choice would be lost.
+  const level = `${card('spy')} [data-plugin-set][data-key="level"]`, tries = `${card('spy')} [data-plugin-set][data-key="tries"]`;
+  await page.focus(level);
+  await page.evaluate((sel) => { document.querySelector(sel).dataset.mark = 'open'; }, level);
+  await fetch(`${t.url}/api/plugin/settings`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'spy', settings: { tries: 5 } }) });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await page.evaluate((sel) => document.querySelector(sel).dataset.mark, level), 'open', 'the open select stayed the same');
+  await page.selectOption(level, 'high');
+  await until(async () => (await t.get('/api/plugins')).plugins.find((p) => p.id === 'spy').values.level === 'high', 'the choice is saved');
+  await page.locator(level).blur();
+  await until(async () => (await page.inputValue(tries)) === '5', 'drawn again once the select let go');
   await page.waitForSelector(`${card('spy')} [data-plugin-clear]`);
   assert.equal(await page.inputValue(`${card('spy')} [data-plugin-set][data-key="token"]`), '', 'the secret is not put back in the form');
   assert.ok(!(await page.content()).includes('made-up-token-123'));
@@ -328,7 +338,7 @@ test('a plugin of the user\'s with a backend asks first; its view is boxed in, a
   assert.match(String(out.readFile), /^refused: this view is not bound to a file/);
   assert.ok(!(await t.get(`/api/pane/list?space=${t.spaces[0].id}`)).panes.some((p) => p.path === '/etc/hostname'));
   assert.deepEqual(out.own, { level: 'high', hasToken: true });
-  assert.deepEqual(out.settings, { level: 'high', tries: 3 }, 'the view gets its settings without the secret');
+  assert.deepEqual(out.settings, { level: 'high', tries: 5 }, 'the view gets its settings without the secret');
 });
 
 test('turned off: the pane says so and leads to Settings; turned on again it comes back', async () => {

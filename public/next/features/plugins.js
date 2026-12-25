@@ -265,7 +265,18 @@ export function mount(AM) {
 // Settings mounts it once, and it redraws in place when the list changes, so a field the user is typing in keeps
 // its text and the caret. Which plugin's page is open is Settings' to keep (`nav`): it is a step back can undo.
 let data = null, asking = false, again = false, live = null, wired = false, lastOn = '', query = '';
-const redraw = () => { if (live && live.box.isConnected) live.draw(); };
+// Not while one of its selects is open: on a phone the picker is up then, and a select drawn anew under it would
+// swallow the choice. It is drawn when the select lets go of the focus.
+let held = false;
+const redraw = () => {
+  if (!live || !live.box.isConnected) return;
+  const a = document.activeElement;
+  if (a && a.tagName === 'SELECT' && live.box.contains(a)) {
+    if (!held) { held = true; a.addEventListener('blur', () => { held = false; setTimeout(redraw); }, { once: true }); }
+    return;
+  }
+  live.draw();
+};
 async function refresh(AM) {
   if (asking) { again = true; return; }
   asking = true;
