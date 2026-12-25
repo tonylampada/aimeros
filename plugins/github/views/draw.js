@@ -31,6 +31,7 @@ const I = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M18 6l-2.1 2.1M8.1 15.9L6 18"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   tree: '<path d="M6 4.5v11.5a2 2 0 0 0 2 2h3M6 9.5h5"/><path d="M14 9.5h5M14 18h5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
 };
 const ic = (n, cls = '') => `<svg viewBox="0 0 24 24"${cls ? ` class="${cls}"` : ''}>${I[n] || ''}</svg>`;
 
@@ -350,24 +351,36 @@ function issue() {
 }
 
 /* ---------- PR list ---------- */
+// Each list is a search on GitHub, a page at a time: D.list.pages says how many it has in all and whether there
+// is a next page. What is typed in the field is added to that search, so it finds what is not loaded too.
+// The field is a slot of its own, drawn once: it keeps what is being typed while the rows under it change.
+function listHead() {
+  const L = D.list;
+  return `<div class="wrap"><div class="lhead"><h1>Pull requests</h1>
+    ${L.repo ? `<span class="seg"><button class="${S.lscope === 'repo' ? 'on' : ''}" data-a="lscope" data-v="repo">${esc(short(L.repo))}</button><button class="${S.lscope === 'all' ? 'on' : ''}" data-a="lscope" data-v="all">All repos</button></span>` : ''}
+    <button class="ib" data-a="ext" data-url="${esc(`${D.origin}${L.repo && S.lscope === 'repo' ? `/${L.repo}` : ''}/pulls`)}" title="Open on GitHub" aria-label="Open on GitHub">${ic('ext')}</button></div>
+    <label class="lsearch">${ic('search')}<input type="search" data-a="lq" placeholder="Search GitHub: words, author:name, label:bug, draft:false" aria-label="Search the open pull requests on GitHub" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label></div>`;
+}
 function list() {
-  const L = D.list, here = (rows) => (S.lscope === 'all' || !L.repo ? rows : rows.filter((p) => p.repo === L.repo));
-  const req = here(L.asked), mine = here(L.mine), open = L.here;
-  const seg = S.lseg === 'here' && S.lscope !== 'repo' ? 'req' : S.lseg;
-  const groups = (seg === 'req' ? [['Needs your review', 'acc', req]] : seg === 'mine' ? GH.mineGroups(mine) : [[`Open in ${esc(short(L.repo))}`, '', open]]).map(([g, cls, items]) => (items.length ? `<div class="lgh"><i class="${cls}"></i>${g} · ${items.length}</div><div class="card">${items.map((p) => {
+  const L = D.list, P = L.pages || {}, total = (k) => (P[k] ? P[k].total : L[k].length);
+  const seg = S.lseg === 'here' && !(L.repo && S.lscope === 'repo') ? 'req' : S.lseg, key = { req: 'asked', mine: 'mine', here: 'here' }[seg];
+  const rows = L[key], all = total(key), part = rows.length < all, of = part ? `${nf(rows.length)} of ${nf(all)}` : nf(rows.length);
+  const sets = seg === 'req' ? [['Needs your review', 'acc', rows]] : seg === 'mine' ? GH.mineGroups(rows) : [[`Open in ${esc(short(L.repo))}`, '', rows]];
+  const groups = sets.map(([g, cls, items]) => (items.length ? `<div class="lgh"><i class="${cls}"></i>${g} · ${sets.length === 1 ? of : items.length}</div><div class="card">${items.map((p) => {
     const ci = GH.checkWord(p.checks), rv = GH.reviewWord(p);
     return `<button class="pr" data-a="open-pr" data-repo="${esc(p.repo)}" data-n="${p.n}">
       ${av(p.author, 'lg')}<span class="t">${esc(p.title)}</span><time>${GH.agoShort(p.updatedAt)}</time><span class="sub"><code>${esc(short(p.repo))}#${p.n}</code><span>${isMe(p.author) ? 'you' : esc(p.author.login)}</span></span>
       <span class="chips">${ci ? `<span class="chip ${ci[0]}">${ic(ci[1])}${ci[2]}</span>` : ''}<span class="chip ${rv[0]}">${rv[0] ? ic(rv[0] === 'ok' ? 'check' : 'x') : ''}${rv[1]}</span><span class="pm num"><span class="a">+${nf(p.additions)}</span><span class="d">−${nf(p.deletions)}</span></span></span></button>`;
   }).join('')}</div>` : '')).join('');
-  const sb = (id, label, n) => `<button class="grow${seg === id ? ' on' : ''}" style="justify-content:center" data-a="lseg" data-v="${id}">${label} <span class="c num">${n}</span></button>`;
-  const failed = Object.entries(L.failed || {});
-  return `<div class="wrap" style="padding-bottom:50px"><div class="lhead"><h1>Pull requests</h1>
-    ${L.repo ? `<span class="seg"><button class="${S.lscope === 'repo' ? 'on' : ''}" data-a="lscope" data-v="repo">${esc(short(L.repo))}</button><button class="${S.lscope === 'all' ? 'on' : ''}" data-a="lscope" data-v="all">All repos</button></span>` : ''}
-    <button class="ib" data-a="ext" data-url="${esc(`${D.origin}${L.repo && S.lscope === 'repo' ? `/${L.repo}` : ''}/pulls`)}" title="Open on GitHub" aria-label="Open on GitHub">${ic('ext')}</button></div>
-    <span class="seg" style="display:flex">${sb('req', 'Review requests', req.length)}${sb('mine', 'Yours', mine.length)}${L.repo && S.lscope === 'repo' ? sb('here', 'Open', open.length) : ''}</span>
+  const sb = (id, label, n) => `<button class="grow${seg === id ? ' on' : ''}" style="justify-content:center" data-a="lseg" data-v="${id}">${label} <span class="c num">${nf(n)}</span></button>`;
+  const failed = Object.entries(L.failed || {}), asking = S.loading && S.lq.trim() !== (L.q || '');
+  const more = P[key] && P[key].cursor ? `<button class="lmore" data-a="lmore" data-l="${key}"${S.lmore ? ' disabled' : ''}>${S.lmore === key ? 'Loading…' : `Showing ${of} · Load ${nf(Math.min(50, Math.max(1, all - rows.length)))} more`}</button>` : '';
+  return `<div class="wrap" style="padding-bottom:50px">
+    <span class="seg" style="display:flex">${sb('req', 'Review requests', total('asked'))}${sb('mine', 'Yours', total('mine'))}${L.repo && S.lscope === 'repo' ? sb('here', 'Open', total('here')) : ''}</span>
+    ${asking ? `<div class="lfilter"><span class="spinner"></span><span>Searching GitHub for <code>${esc(S.lq.trim())}</code></span></div>` : L.q ? `<div class="lfilter">${ic('search')}<span>Only what matches <code>${esc(L.q)}</code> on GitHub</span><button class="lk" data-a="lq-clear">Clear</button></div>` : ''}
     ${failed.length ? `<div class="note">${ic('warn')}<span>${failed.length === 1 ? 'One list' : 'Some lists'} did not load: ${esc(failed[0][1])}</span><button class="lk" data-a="refresh">Try again</button></div>` : ''}
-    ${groups || `<div class="empty">${seg === 'req' ? 'Nobody is waiting for your review.' : seg === 'mine' ? 'You have no open pull requests here.' : 'No open pull requests.'}</div>`}
+    ${seg === 'mine' && part && sets.length > 1 ? `<div class="lgh">Yours · ${of}</div>` : ''}
+    ${groups || `<div class="empty">${L.q ? 'No open pull request matches that here.' : seg === 'req' ? 'Nobody is waiting for your review.' : seg === 'mine' ? 'You have no open pull requests here.' : 'No open pull requests.'}</div>`}${more}
     <div class="empty" style="font-size:12.5px;padding-top:22px">Opened with <code>aimeros gh prs</code> · <button class="lk" data-a="refresh" style="text-decoration:underline">${S.loading ? 'refreshing…' : `refreshed ${ago(new Date(D.at).toISOString())}`}</button></div></div>`;
 }
 
@@ -430,6 +443,7 @@ function view(dev) {
     else if (!diff) v.slots.push(['files', filesList()]);
     else { v.slots.push(['dbar', dbar()]); v.grid = { rail: fileGroups(true), cards: D.files.map((f, i) => fileCard(i)) }; v.foot = KEYS; v.wide = true; }
   } else if (D.kind === 'issue') v.slots.push(D.issue ? ['issue', issue()] : ['wait', waiting('Loading the issue…')]);
-  else v.slots.push(D.list ? ['list', list()] : ['wait', waiting('Loading pull requests…')]);
+  else if (D.list) v.slots.push(['lhead', listHead()], ['list', list()]);
+  else v.slots.push(['wait', waiting('Loading pull requests…')]);
   return v;
 }

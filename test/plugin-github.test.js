@@ -238,6 +238,33 @@ test('backend', async (h) => {
     assert.deepStrictEqual([part.mine.length, part.asked.length, part.here, part.failed], [1, 1, [], { here: 'HTTP 502' }]);
   });
 
+  await h.test('the list, a page at a time: how many there are, the next page by its cursor, and the words the user searched', async () => {
+    const D = 'repo=kestrel-labs/depot', OPEN = 'q=is:pr is:open archived:false sort:updated-desc';
+    const qs = () => calls().map((c) => [c.args.find((a) => a.startsWith('q=')), (c.args.find((a) => a.startsWith('after=')) || '').slice(6)]);
+    const all = await t.get(`${G}/prs?${D}`);
+    assert.deepStrictEqual([all.here.length, all.pages.here, all.here[0].n, all.q, all.scope], [50, { total: 120, cursor: 'c50' }, 900, '', 'all']);
+    assert.deepStrictEqual(all.pages.mine, { total: 1, cursor: null }, 'a list that fits a page has no next one');
+    // The next page: the same search after the cursor, asked once however often it is read.
+    reset();
+    const two = await t.get(`${G}/prs/page?list=here&${D}&after=c50`);
+    assert.deepStrictEqual([two.rows.length, two.rows[0].n, two.total, two.cursor], [50, 850, 120, 'c100']);
+    await t.get(`${G}/prs/page?list=here&${D}&after=c50`);
+    const three = await t.get(`${G}/prs/page?list=here&${D}&after=c100`);
+    assert.deepStrictEqual([three.rows.length, three.rows.at(-1).n, three.cursor], [20, 781, null]);
+    assert.deepStrictEqual(qs(), [[`${OPEN} repo:kestrel-labs/depot`, 'c50'], [`${OPEN} repo:kestrel-labs/depot`, 'c100']], 'each page is kept on its own');
+    // What the user typed goes to GitHub as it is, after the list's own words; with scope=repo mine and asked keep to the repository.
+    reset();
+    const some = await t.get(`${G}/prs?${D}&scope=repo&q=${encodeURIComponent('  author:maya-okafor   draft:false ')}`);
+    assert.deepStrictEqual([some.q, some.scope, some.pages.here.total, some.here.length, some.here.every((p) => p.author.login === 'maya-okafor' && p.state === 'open')], ['author:maya-okafor draft:false', 'repo', 26, 26, true]);
+    assert.deepStrictEqual(qs().map((x) => x[0]).sort(), [`${OPEN} author:@me repo:kestrel-labs/depot author:maya-okafor draft:false`, `${OPEN} repo:kestrel-labs/depot author:maya-okafor draft:false`, `${OPEN} review-requested:@me repo:kestrel-labs/depot author:maya-okafor draft:false`]);
+    const word = await t.get(`${G}/prs?${D}&q=ledger`);
+    assert.deepStrictEqual([word.pages.here.total, word.here.every((p) => /^Ledger/.test(p.title))], [20, true]);
+    assert.deepStrictEqual((await t.get(`${G}/prs?${D}&q=label:bug`)).pages.here.total, 12);
+    await assert.rejects(() => t.get(`${G}/prs/page?list=here&${D}`), { status: 400, message: /need after/ });
+    await assert.rejects(() => t.get(`${G}/prs/page?list=else&${D}&after=c50`), { status: 400, message: /need list/ });
+    await assert.rejects(() => t.get(`${G}/prs/page?list=here&after=c50`), { status: 400, message: /need repo/ });
+  });
+
   await h.test('what this machine remembers of a pull request: viewed files and comments not yet sent', async () => {
     assert.deepStrictEqual(await t.get(`${G}/pr/local?${PR}`), { viewed: {}, drafts: [] });
     await t.api(`${G}/pr/local`, { repo: 'acme/rocket', n: 12, viewed: { 'src/engine.js': 'aaaaaaa', 'docs/nozzle.md': 'aaaaaaa' } });

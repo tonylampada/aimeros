@@ -10,6 +10,7 @@ const makeGh = require('./lib/gh');
 const { excerpt } = require('./lib/log');
 
 const TTL = 20000;            // how long a pull request, an issue or a list is kept
+const PAGE = 50;              // pull requests a page of a list
 const BODY_MAX = 65536;       // GitHub's own limit on a comment
 const FILE_MAX = 2 * 1024 * 1024;
 const EVENTS = new Set(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
@@ -234,20 +235,40 @@ function make(ctx) {
       router.get('/issue', async ({ query }) => getIssue(target(query), !!query.fresh));
 
       // Open pull requests: mine, the ones asked of me, and the repository's (one named, or the space folder's).
+      // `q` is what the user typed in the list's search: free text and GitHub's own qualifiers (author:, label:,
+      // draft:false), added to each list's search. `scope=repo` keeps mine and asked to the repository too. Each
+      // list comes a page of PAGE at a time, with how many there are in all and the cursor of the next page.
+      const OPEN = 'is:pr is:open archived:false sort:updated-desc';
+      const LISTS = { mine: () => 'author:@me', asked: () => 'review-requested:@me', here: (repo) => `repo:${repo}` };
+      const typed = (q) => String(q || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const listQuery = (name, repo, scoped, text) => [OPEN, LISTS[name](repo), scoped && repo && name !== 'here' ? `repo:${repo}` : '', text].filter(Boolean).join(' ');
+      // One page, kept on its own: asking for the next one never reads the first again.
+      const listPage = (q, after, fresh) => meta.get(`prs ${gh.host()} ${q}${after ? ` after ${after}` : ''}`, fresh, async () => shape.page((await gh.graphql(Q.SEARCH, { q, first: PAGE, ...(after ? { after } : {}) })).search));
+      const repoOf = async (query) => {
+        if (isRepo(query.repo)) return query.repo;
+        if (query.space || query.terminal) { try { return await remoteOf(ctx.spaceFor({ space: query.space, terminal: query.terminal }).folder); } catch {} }
+        return null;
+      };
       router.get('/prs', async ({ query }) => {
-        let repo = isRepo(query.repo) ? query.repo : null;
-        if (!repo && (query.space || query.terminal)) { try { repo = await remoteOf(ctx.spaceFor({ space: query.space, terminal: query.terminal }).folder); } catch {} }
+        const repo = await repoOf(query), text = typed(query.q), scoped = query.scope === 'repo';
         // Three lists, three calls at once, each kept on its own: one that fails or is slow costs only itself.
-        const open = 'is:pr is:open archived:false sort:updated-desc';
-        const list = (name, q, first) => meta.get(`prs ${gh.host()} ${q}`, !!query.fresh, async () => shape.rows((await gh.graphql(Q.SEARCH, { q, first })).search))
-          .then((rows) => ({ name, rows }), (error) => ({ name, error }));
-        const got = await Promise.all([list('mine', `${open} author:@me`, 30), list('asked', `${open} review-requested:@me`, 30), ...(repo ? [list('here', `${open} repo:${repo}`, 50)] : [])]);
+        const list = (name) => listPage(listQuery(name, repo, scoped, text), null, !!query.fresh).then((page) => ({ name, page }), (error) => ({ name, error }));
+        const got = await Promise.all([list('mine'), list('asked'), ...(repo ? [list('here')] : [])]);
         const failed = got.filter((g) => g.error);
         // Not logged in, or nothing came at all: that is the answer. One list missing: the others still show.
         if (failed.length && (failed.length === got.length || failed[0].error.reason !== 'github')) throw failed[0].error;
-        const out = { repo, viewer: (await gh.status()).user, mine: [], asked: [], here: [], failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
-        for (const g of got) if (!g.error) out[g.name] = g.rows;
+        const out = { repo, viewer: (await gh.status()).user, q: text, scope: scoped && repo ? 'repo' : 'all', mine: [], asked: [], here: [], pages: {}, failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
+        for (const g of got) if (!g.error) { out[g.name] = g.page.rows; out.pages[g.name] = { total: g.page.total, cursor: g.page.cursor }; }
         return out;
+      });
+      // The next page of one list: the same search, after the cursor the page before ended on.
+      router.get('/prs/page', async ({ query }) => {
+        if (!LISTS[query.list]) throw fail(400, 'need list: mine, asked or here');
+        const after = String(query.after || '');
+        if (!after || after.length > 200) throw fail(400, 'need after: the cursor of the page before');
+        const repo = await repoOf(query);
+        if (query.list === 'here' && !repo) throw fail(400, 'need repo: owner/repo');
+        return listPage(listQuery(query.list, repo, query.scope === 'repo', typed(query.q)), after, !!query.fresh);
       });
 
       // ---- writes: each one posts to GitHub as the user gh is logged in as ----

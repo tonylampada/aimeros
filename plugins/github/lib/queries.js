@@ -63,9 +63,10 @@ const ISSUE = `query($owner:String!,$name:String!,$n:Int!){
 }`;
 
 // One list of open pull requests. Each list is its own call: three searches in one query, each with the state
-// of its last commit's checks, run past GitHub's ten seconds on a busy account.
-const SEARCH = `query($q:String!,$first:Int!){
-  search(query:$q,type:ISSUE,first:$first){nodes{... on PullRequest{number title url isDraft state updatedAt additions deletions reviewDecision
+// of its last commit's checks, run past GitHub's ten seconds on a busy account. A page at a time: `after` is the
+// cursor the page before ended on, and issueCount how many there are in all.
+const SEARCH = `query($q:String!,$first:Int!,$after:String){
+  search(query:$q,type:ISSUE,first:$first,after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft state updatedAt additions deletions reviewDecision
     ${WHO} repository{nameWithOwner} comments{totalCount}
     commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}
 }`;

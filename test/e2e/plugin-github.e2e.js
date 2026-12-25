@@ -11,8 +11,8 @@ const { execFile } = require('child_process');
 
 const FIX = path.join(__dirname, '..', 'fixtures', 'github');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-ghv-'));
-const STATE = path.join(tmp, 'state.json'), MODE = path.join(tmp, 'mode');
-Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_STORY: 'courier', FAKE_GH_STATE: STATE, FAKE_GH_OUT: MODE }); // read by the server the harness starts
+const STATE = path.join(tmp, 'state.json'), MODE = path.join(tmp, 'mode'), LOG = path.join(tmp, 'calls.log');
+Object.assign(process.env, { AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_STORY: 'courier', FAKE_GH_STATE: STATE, FAKE_GH_OUT: MODE, FAKE_GH_LOG: LOG }); // read by the server the harness starts
 const { open, PHONE } = require('./harness');
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
@@ -28,9 +28,15 @@ const until = async (f, what, ms = 8000) => {
 const frame = (p = page) => p.frameLocator('#view .pane.on.plugin iframe');
 const text = (sel, p = page) => frame(p).locator(sel).first().innerText();
 const count = (sel, p = page) => frame(p).locator(sel).count();
+// The searches GitHub was asked: the words after the list's own, and the cursor.
+const searches = () => { try { return fs.readFileSync(LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l).args).filter((x) => x.some((y) => y.startsWith('q='))).map((x) => [x.find((y) => y.startsWith('q=')).slice(2), (x.find((y) => y.startsWith('after=')) || '').slice(6)]); } catch { return []; } };
 const posted = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return {}; } };
 const local = () => t.get(`${G}/pr/local?${Q}`);
 const toast = (re, p = page) => until(async () => re.test(await text('.toast', p)), `the toast says ${re}`);
+// The first click in a pane a phone has just shown: headless Chrome may not have learnt yet where that frame is,
+// and the click goes nowhere. It is made until it took; every one here is a tab or a segment, the same twice.
+const first = (loc, took, what) => until(async () => { await loc.click(); await new Promise((r) => setTimeout(r, 80)); return took(); }, what, 15000);
+const toFiles = (p) => first(frame(p).locator('.tab[data-t=files]'), async () => (await count('.tab.on[data-t=files]', p)) === 1, 'the Files tab is the one shown');
 const clean = () => assert.deepStrictEqual(t.errors.filter((e) => !/sandbox|Blocked a frame|Failed to load resource|net::ERR/i.test(e)), [], 'the console stayed clean');
 
 test.before(async () => {
@@ -399,7 +405,7 @@ test('long names in the list: the folder wraps after a slash, the name at a dot 
   await phone.evaluate(() => AM.phone('panes'));
   await t.api('/api/pane/open', { space: S, target: LONG });
   await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request with the long names');
-  await F.locator('.tab[data-t=files]').click();
+  await toFiles(phone);
   await F.locator('.fr[data-f="1"]').waitFor();
   for (const [f, name] of [[0, 'InvoiceTableRowWithInlineActions.tsx'], [1, TEST], [3, PY]]) {
     const fn = await box(F.locator(`.fr[data-f="${f}"] .fn`));
@@ -428,7 +434,7 @@ test('a long name in the diff\'s header: two lines, the folder cut at its start,
   await phone.evaluate(() => AM.phone('panes'));
   await t.api('/api/pane/open', { space: S, target: LONG });
   await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request with the long names');
-  await F.locator('.tab[data-t=files]').click();
+  await toFiles(phone);
   await F.locator('.fr[data-f="1"]').click();
   await F.locator('.pfh').waitFor();
   const name = () => box(F.locator('.pfh .pnm')), dir = () => box(F.locator('.pfh .pth'));
@@ -517,7 +523,7 @@ test('split or unified by the pane\'s width: a phone on its side shows two colum
   await phone.evaluate(() => AM.phone('panes'));
   await t.api('/api/pane/open', { space: S, target: LONG });
   await until(async () => /#31/.test(await text('.ph h1', phone)), 'the pull request');
-  await F.locator('.tab[data-t=files]').click();
+  await toFiles(phone);
   await F.locator('.fr[data-f="1"]').click();
   await F.locator('body.phone .pfh').waitFor();
   await F.locator('.ln2').first().waitFor();
@@ -539,6 +545,69 @@ test('split or unified by the pane\'s width: a phone on its side shows two colum
   // The setting says what it is for.
   const pl = (await t.get('/api/plugins')).plugins.find((p) => p.id === 'github');
   assert.match(JSON.stringify(pl), /Diff layout when the pane is wide[\s\S]*Narrow panes always show unified/);
+  clean();
+});
+
+// kestrel-labs/depot: a made-up repository with 120 open pull requests, which the stand-in gives a page at a time.
+test('the list is a search on GitHub: how many there are in all, the next page, and the words typed in the field', async () => {
+  await cli('gh', 'prs', 'kestrel-labs/depot');
+  const open = frame().locator('[data-a=lseg][data-v=here]'), rows = () => count('[data-a=open-pr]'), field = frame().locator('input[data-a=lq]');
+  await open.click();
+  await until(async () => (await rows()) === 50, 'the first fifty of the repository');
+  assert.match(await text('.lgh'), /Open in depot · 50 of 120/i, 'the list says how many there are');
+  assert.match(await open.innerText(), /Open\s*120/);
+  assert.match(await text('[data-a=lmore]'), /Showing 50 of 120 · Load 50 more/);
+  await frame().locator('[data-a=lmore]').click();
+  await until(async () => (await rows()) === 100, 'the next fifty, under the first');
+  assert.match(await text('.lgh'), /100 of 120/i);
+  assert.match(await text('[data-a=lmore]'), /Showing 100 of 120 · Load 20 more/);
+  await frame().locator('[data-a=lmore]').click();
+  await until(async () => (await rows()) === 120, 'and the last twenty');
+  assert.strictEqual(await count('[data-a=lmore]'), 0, 'nothing more to load');
+  assert.match(await text('.lgh'), /Open in depot · 120$/i);
+  const ns = await frame().locator('[data-a=open-pr]').evaluateAll((l) => l.map((b) => Number(b.dataset.n)));
+  assert.deepStrictEqual([ns[0], ns.at(-1), new Set(ns).size], [900, 781, 120], 'in order, each once');
+  assert.deepStrictEqual(searches().filter(([q]) => /repo:kestrel-labs\/depot$/.test(q) && !/@me/.test(q)).map((x) => x[1]), ['', 'c50', 'c100'], 'each page was asked once, by the cursor of the one before');
+
+  // The field: GitHub's own qualifiers, asked once the typing pauses, and shown as the filter in force.
+  await field.click();
+  await page.keyboard.type('author:maya-okafor draft:false', { delay: 15 });
+  await until(async () => (await rows()) === 26, 'only maya-okafor\'s, drafts left out');
+  assert.match(await text('.lfilter'), /author:maya-okafor draft:false[\s\S]*Clear/);
+  assert.match(await open.innerText(), /Open\s*26/);
+  assert.match(await text('.lgh'), /Open in depot · 26$/i);
+  assert.ok((await frame().locator('[data-a=open-pr] .sub').allInnerTexts()).every((x) => /maya-okafor/.test(x)));
+  assert.deepStrictEqual([await field.inputValue(), await field.evaluate((e) => e === document.activeElement)], ['author:maya-okafor draft:false', true], 'the field kept its words and the caret');
+  assert.strictEqual(searches().filter(([q]) => /repo:kestrel-labs\/depot author:/.test(q) && !/@me/.test(q)).length, 1, 'one search for the whole phrase, not one a letter');
+  // More words, and Enter does not wait.
+  await page.keyboard.type(' retry');
+  await page.keyboard.press('Enter');
+  await until(async () => (await rows()) === 8, 'free text is looked for too');
+  assert.ok((await frame().locator('[data-a=open-pr] .t').allInnerTexts()).every((x) => /^Retry/.test(x)));
+  assert.ok(searches().some(([q]) => q === 'is:pr is:open archived:false sort:updated-desc repo:kestrel-labs/depot author:maya-okafor draft:false retry'), 'the words go to GitHub after the list\'s own');
+  await field.fill('nothing-like-this');
+  await until(async () => /No open pull request matches/.test(await text('.scr')), 'a search with no answer says so');
+  await frame().locator('[data-a=lq-clear]').click();
+  await until(async () => (await rows()) === 50, 'cleared: the list as it was');
+  assert.deepStrictEqual([await field.inputValue(), await count('.lfilter')], ['', 0]);
+  // Yours and the review requests are counted the same way, inside the repository.
+  assert.match(await frame().locator('[data-a=lseg][data-v=mine]').innerText(), /Yours\s*30/);
+  assert.match(await frame().locator('[data-a=lseg][data-v=req]').innerText(), /Review requests\s*8/);
+
+  // On a phone: the same field, the same button.
+  const phone = await t.newPage({ viewport: PHONE, hasTouch: true }), F = frame(phone), n = () => count('[data-a=open-pr]', phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await F.locator('body.phone input[data-a=lq]').waitFor();
+  await first(F.locator('[data-a=lseg][data-v=here]'), async () => (await count('[data-a=lseg][data-v=here].on', phone)) === 1, 'the repository\'s open ones are the list shown');
+  await until(async () => (await n()) === 50, 'fifty on the phone');
+  assert.match(await text('.lgh', phone), /50 of 120/i);
+  await F.locator('[data-a=lmore]').click();
+  await until(async () => (await n()) === 100, 'fifty more');
+  await F.locator('input[data-a=lq]').fill('label:bug');
+  await until(async () => (await n()) === 12, 'the label, searched on GitHub');
+  assert.match(await text('.lfilter', phone), /label:bug/);
+  assert.deepStrictEqual(await F.locator('.scr').evaluate((s) => [s.scrollWidth <= s.clientWidth, getComputedStyle(document.querySelector('input[data-a=lq]')).fontSize]), [true, '16px'], 'nothing scrolls sideways, and the field does not zoom the page');
+  await phone.context().close();
   clean();
 });
 

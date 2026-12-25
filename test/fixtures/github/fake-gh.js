@@ -5,7 +5,8 @@
 // Two made-up stories: acme/rocket (small, never changes) and kestrel-labs/courier (courier/: the pull request
 // the views are drawn against). What is posted to courier is kept in FAKE_GH_STATE, a JSON file, and shows in
 // the next answer, so a test sees its reply, its resolved thread and its review. FAKE_GH_STORY=courier makes
-// the lists courier's.
+// the lists courier's. A list is a search: the words the user added filter it, and it comes a page at a time
+// (kestrel-labs/depot, made here, has 120 open pull requests).
 const fs = require('fs');
 const path = require('path');
 
@@ -61,6 +62,27 @@ function courierIssue() {
   for (const c of (state().said || []).filter((x) => x.n === 467)) { const node = { __typename: 'IssueComment', id: `IC_${c.id}`, databaseId: c.id, author: ME, bodyHTML: html(c.body), createdAt: c.at, url: `${i.url}#issuecomment-${c.id}` }; i.comments.nodes.push(node); i.comments.totalCount++; i.timelineItems.nodes.push(node); }
   return d;
 }
+// ---- a search, as GitHub answers it: what the words and the qualifiers leave, a page at a time ----
+// The words after the list's own (is:, archived:, sort:, repo:, author:@me, review-requested:@me) are the user's:
+// author:, label:, draft: and free text, which is looked for in the title. The cursor is where the page starts.
+function found(nodes, f) {
+  const mine = String(f.q || '').split(/\s+/).filter((w) => w && !/^(is:|archived:|sort:|repo:|author:@me$|review-requested:@me$)/.test(w));
+  const keep = (p) => mine.every((w) => {
+    const m = /^(author|label|draft):(.+)$/.exec(w);
+    if (!m) return String(p.title || '').toLowerCase().includes(w.toLowerCase());
+    return m[1] === 'author' ? p.author && p.author.login === m[2] : m[1] === 'draft' ? String(!!p.isDraft) === m[2] : (p.labels || []).includes(m[2]);
+  });
+  const all = mine.length ? nodes.filter((p) => p.number && keep(p)) : nodes, from = /^c(\d+)$/.test(f.after || '') ? Number(f.after.slice(1)) : 0, to = from + Number(f.first || 50);
+  return { issueCount: all.filter((p) => p.number).length, pageInfo: { hasNextPage: to < all.length, endCursor: all.length ? `c${Math.min(to, all.length)}` : null }, nodes: all.slice(from, to).map(({ labels, ...p }) => p) };
+}
+// kestrel-labs/depot: a made-up repository with 120 open pull requests, more than a page holds.
+function depot(which, f) {
+  const WHO = ['maya-okafor', 'tomas-lind', 'octo-tester', 'ines-duarte'], WHAT = ['Retry', 'Cache', 'Index', 'Ledger', 'Queue', 'Shelf'], HOW = ['warm-up', 'eviction', 'compaction', 'metrics', 'timeouts'];
+  const all = Array.from({ length: 120 }, (x, i) => ({ number: 900 - i, title: `${WHAT[i % 6]}: ${HOW[i % 5]} for bay ${i + 1}`, url: `https://github.com/kestrel-labs/depot/pull/${900 - i}`, isDraft: i % 7 === 3, state: 'OPEN',
+    updatedAt: new Date(Date.now() - (i + 1) * 3600e3).toISOString(), additions: 10 + i, deletions: i % 9, reviewDecision: [null, 'APPROVED', 'REVIEW_REQUIRED'][i % 3], author: { __typename: 'User', login: WHO[i % 4], avatarUrl: null },
+    repository: { nameWithOwner: 'kestrel-labs/depot' }, comments: { totalCount: i % 4 }, commits: { nodes: [{ commit: { statusCheckRollup: { state: ['SUCCESS', 'FAILURE', 'PENDING'][i % 3] } } }] }, labels: i % 10 === 0 ? ['bug'] : [], asked: i % 15 === 1 }));
+  return found(all.filter((p) => (which === 'mine' ? p.author.login === 'octo-tester' : which === 'asked' ? p.asked : true)).map(({ asked, ...p }) => p), f);
+}
 const made = (id) => process.stdout.write(JSON.stringify({ id, html_url: `https://github.com/kestrel-labs/courier/pull/482#made-up-${id}` }));
 const nextId = (s) => { s.seq = (s.seq || 6000) + 1; return s.seq; };
 
@@ -75,7 +97,7 @@ if (route === 'graphql') {
   else if (f.owner === 'kestrel-labs' && f.name === 'courier' && q.includes('issueOrPullRequest') && f.n === '482') process.stdout.write(JSON.stringify({ data: { viewer: { login: 'octo-tester' }, repository: { nameWithOwner: 'kestrel-labs/courier', issueOrPullRequest: { __typename: 'PullRequest', number: 482 } } } }));
   else if (q.includes('search(') && process.env.FAKE_GH_STORY === 'courier') {
     const which = /author:@me/.test(f.q) ? 'mine' : /review-requested:@me/.test(f.q) ? 'asked' : 'here';
-    process.stdout.write(JSON.stringify({ data: { search: story('list.json').data[which] } }));
+    process.stdout.write(JSON.stringify({ data: { search: /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : found(story('list.json').data[which].nodes, f) } }));
   } else if (q.includes('pullRequest(number')) {
     if (f.name === 'nowhere') die(1, "gh: Could not resolve to a Repository with the name 'acme/nowhere'.", JSON.stringify({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: "Could not resolve to a Repository with the name 'acme/nowhere'." }] }));
     else if (f.owner === 'acme' && f.name === 'rocket' && ['12', '31', '99'].includes(f.n)) process.stdout.write(read('pr-12.json').replace(/"number": 12/, `"number": ${f.n}`));
@@ -87,7 +109,7 @@ if (route === 'graphql') {
   } else if (q.includes('search(')) {
     const which = /author:@me/.test(f.q) ? 'mine' : /review-requested:@me/.test(f.q) ? 'asked' : 'here';
     if (/repo:acme\/broken/.test(f.q)) die(1, 'gh: HTTP 502', '<html><body>502 Bad Gateway</body></html>');
-    process.stdout.write(JSON.stringify({ data: { search: JSON.parse(read('list.json')).data[which] } }));
+    process.stdout.write(JSON.stringify({ data: { search: /repo:kestrel-labs\/depot/.test(f.q) ? depot(which, f) : found(JSON.parse(read('list.json')).data[which].nodes, f) } }));
   } else die(1, 'fake gh: a query it has no answer for');
 } else if (route === 'user') process.stdout.write('octo-tester\n');
 else if (route === `${CR}/pulls/482` && /diff/.test(accept)) {

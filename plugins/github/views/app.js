@@ -12,7 +12,7 @@ const S = {
   fopen: {}, exp: {}, loaded: {}, more: {}, fview: 'tree', ffilter: 'all', dview: 'unified',
   sel: null, compose: null, draft: '', cdraft: '', reply: null, open: {}, focus: null,
   rv: null, submitted: null, sheet: null, pathf: 0, toast: null, toastWarn: false, slide: '', ck: {}, bot: {},
-  lseg: 'req', lscope: 'all', goto: null, busy: false, loading: false, expanding: null,
+  lseg: 'req', lscope: 'all', lq: '', lmore: null, goto: null, busy: false, loading: false, expanding: null,
 };
 const D = {
   kind: 'pr', repo: '', n: 0, viewer: null, err: null, at: 0, origin: 'https://github.com', want: null,
@@ -133,15 +133,34 @@ async function loadIssue(fresh) {
   } catch (e) { if (D.issue) say(e.message, 1); else D.err = e; }
   render(); applyLink();
 }
+// The lists are searches: what is typed in the field (S.lq) goes with them, and so does the scope, so that the
+// totals GitHub gives are of what is shown. Only the answer to the last one asked is drawn.
+let listSeq = 0, lqAsked = '', lqT = null;
 async function loadList(fresh) {
+  const seq = ++listSeq, was = D.list ? D.list.q || '' : null, q = (lqAsked = S.lq.trim());
+  clearTimeout(lqT);
   S.loading = true; if (D.list) render();
   try {
-    const l = await A.get('/prs', { repo: A.params.repo, space: A.space && A.space.id, fresh: fresh ? 1 : '' });
-    if (!D.list && l.repo && A.params.repo) S.lscope = 'repo';
+    const l = await A.get('/prs', { repo: A.params.repo, space: A.space && A.space.id, q, scope: S.lscope === 'repo' ? 'repo' : '', fresh: fresh ? 1 : '' });
+    if (seq !== listSeq) return;
     Object.assign(D, { list: l, viewer: l.viewer, err: null, at: Date.now() });
     A.setPane({ title: 'Pull requests' }).catch(() => {});
-  } catch (e) { if (D.list) say(e.message, 1); else D.err = e; }
-  S.loading = false; render();
+  } catch (e) { if (seq !== listSeq) return; if (D.list) say(e.message, 1); else D.err = e; }
+  S.loading = false; S.lmore = null; render(was != null && was !== q); // other words: the answer is read from its top
+}
+// The field is asked of GitHub once the typing pauses, or at once on Enter.
+const searchNow = () => { clearTimeout(lqT); if (D.kind === 'prs' && D.list && S.lq.trim() !== lqAsked) loadList(); };
+// The next page of one list goes under what is there.
+function loadMore(k) {
+  const L = D.list, pg = L && L.pages && L.pages[k], seq = listSeq;
+  if (!pg || !pg.cursor || S.lmore) return;
+  S.lmore = k;
+  A.get('/prs/page', { list: k, repo: L.repo, q: L.q, scope: L.scope === 'repo' ? 'repo' : '', after: pg.cursor }).then((p) => {
+    if (seq !== listSeq) return;
+    const have = new Set(L[k].map((x) => `${x.repo}#${x.n}`));
+    L[k].push(...p.rows.filter((x) => !have.has(`${x.repo}#${x.n}`)));
+    L.pages[k] = { total: p.total, cursor: p.cursor };
+  }, (e) => { if (seq === listSeq) say(e.message, 1); }).finally(() => { if (seq === listSeq) { S.lmore = null; render(); } });
 }
 const load = (fresh) => (D.kind === 'pr' ? loadPr(fresh) : D.kind === 'issue' ? loadIssue(fresh) : loadList(fresh));
 async function loadCheck(c) {
@@ -159,7 +178,7 @@ let last = null;
 const slotHtml = (v) => v.slots.map(([id, h]) => `<div class="slot" data-slot="${id}">${h}</div>`).join('');
 function render(reset) {
   const root = $('#app'), v = view(DEV), act = document.activeElement;
-  const keep = act && act.matches && act.matches('textarea[data-a]') ? { a: act.dataset.a, s: act.selectionStart, e: act.selectionEnd } : null;
+  const keep = act && act.matches && act.matches('textarea[data-a], input[data-a]') ? { a: act.dataset.a, s: act.selectionStart, e: act.selectionEnd } : null;
   let scr = $('.scr', root);
   const same = !!last && !!scr && last.key === v.key && last.slots.length === v.slots.length && last.slots.every((s, i) => s[0] === v.slots[i][0]) && !!last.grid === !!v.grid && (!v.grid || last.grid.cards.length === v.grid.cards.length);
   const top = scr ? scr.scrollTop : 0;
@@ -181,6 +200,7 @@ function render(reset) {
     if (last.toast !== v.toast) $('.ovl.tst', root).innerHTML = v.toast;
   }
   last = v;
+  const lq = $('input[data-a="lq"]', root); if (lq && lq.value !== S.lq) lq.value = S.lq; // the field is drawn empty: what was typed is put back
   fitAll();
   scr.style.scrollBehavior = 'auto';
   scr.scrollTop = reset ? 0 : top;
@@ -192,7 +212,7 @@ function render(reset) {
   }
   scr.style.scrollBehavior = '';
   S.goto = null; S.slide = '';
-  if (keep) { const ta = $(`textarea[data-a="${keep.a}"]`, root); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(keep.s, keep.e); } catch {} } }
+  if (keep) { const ta = $(`textarea[data-a="${keep.a}"], input[data-a="${keep.a}"]`, root); if (ta && ta !== document.activeElement) { ta.focus(); try { ta.setSelectionRange(keep.s, keep.e); } catch {} } }
   // An open failing check reads its log the first time it shows.
   if (D.kind === 'pr' && D.pr && S.tab === 'checks') for (const c of D.pr.checks.items) if (c.state === 'fail' && S.ck[checkKey(c)]) loadCheck(c);
 }
@@ -366,7 +386,8 @@ const ACT = {
   prev: () => setFile(S.file - 1, -1), next: () => setFile(S.file + 1, 1),
   ck: (d) => { S.ck[d.id] = !S.ck[d.id]; }, bot: (d) => { S.bot[d.id] = !S.bot[d.id]; },
   'ck-chat': (d) => { const c = D.pr.checks.items.find((x) => checkKey(x) === d.id); A.sendToConversation(GH.chatCheck({ repo: D.repo, n: D.n }, c, D.checks[d.id])); say('Sent the failing log to the chat'); },
-  lseg: (d) => { S.lseg = d.v; }, lscope: (d) => { S.lscope = d.v; },
+  lseg: (d) => { S.lseg = d.v; }, lscope: (d) => { if (S.lscope !== d.v) { S.lscope = d.v; loadList(); } },
+  lmore: (d) => loadMore(d.l), 'lq-clear': () => { S.lq = ''; loadList(); },
   'post-comment': () => {
     const body = S.cdraft.trim(); if (!body) return say('Write something first', 1);
     send(async () => { await A.post('/issue/comment', { ...Q(), body }); S.cdraft = ''; await load(true); }, () => say(`Comment posted to #${D.n}`));
@@ -395,7 +416,9 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const a = e.target.dataset && e.target.dataset.a;
   if (a === 'draft') S.draft = e.target.value; else if (a === 'cdraft') S.cdraft = e.target.value; else if (a === 'rv-body' && S.rv) S.rv.body = e.target.value;
+  else if (a === 'lq') { S.lq = e.target.value; clearTimeout(lqT); lqT = setTimeout(searchNow, 400); }
 });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.a === 'lq') { e.preventDefault(); searchNow(); } });
 // A broken avatar gives way to the initials under it.
 document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.av')) e.target.remove(); }, true);
 
@@ -465,6 +488,7 @@ addEventListener('resize', layout);
   const p = A.params || {};
   Object.assign(D, { kind: A.view === 'issue' ? 'issue' : A.view === 'prs' ? 'prs' : 'pr', repo: p.repo || '', n: Number(p.n) || 0 });
   S.dview = (A.settings || {}).layout === 'split' ? 'split' : 'unified';
+  if (D.kind === 'prs' && p.repo) S.lscope = 'repo';
   D.origin = `https://${String((A.settings || {}).host || 'github.com').trim() || 'github.com'}`;
   D.want = A.link || null;
   A.on('link', (d) => { D.want = d && d.url; applyLink(); });
@@ -480,7 +504,9 @@ addEventListener('resize', layout);
   render();
   await load();
   // Checks that are still running are asked again while the pane is the one showing and nobody is writing.
-  const idle = () => !S.busy && !S.rv && !S.compose && !S.reply && !S.sel && !drag && !(document.activeElement && document.activeElement.matches('textarea'));
+  // Not either while a list has more than its first page on screen or is being searched: a refresh starts it over.
+  const paged = () => D.kind === 'prs' && D.list && (S.lmore || ['mine', 'asked', 'here'].some((k) => D.list.pages && D.list.pages[k] && D.list[k].length > 50));
+  const idle = () => !S.busy && !S.rv && !S.compose && !S.reply && !S.sel && !drag && !paged() && !(document.activeElement && document.activeElement.matches('textarea, input'));
   setInterval(() => { if (A.visible !== false && D.kind === 'pr' && D.pr && D.pr.checks.pending && idle()) loadPr(true); }, 30000);
   A.on('visible', (v) => { if (v && D.at && Date.now() - D.at > 60000 && idle()) load(); });
 })();

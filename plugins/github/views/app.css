@@ -527,6 +527,24 @@ button.gap:hover { background: var(--acc-soft); color: var(--fg); }
 /* ---------- PR list ---------- */
 .lhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 16px 0 10px; }
 .lhead h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.018em; flex: 1; white-space: nowrap; }
+/* the search goes to GitHub: words and its own qualifiers; under it, what is being shown */
+.lsearch { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; margin: 0 0 10px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); color: var(--fg-3); cursor: text; }
+.lsearch:focus-within { border-color: var(--acc-line); }
+.lsearch svg { width: 16px; height: 16px; }
+.lsearch input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font-size: 13.5px; color: var(--fg); }
+.lsearch input::placeholder { color: var(--fg-3); }
+.phone .lsearch { height: 44px; border-radius: 12px; }
+.phone .lsearch input { font-size: 16px; }
+.lfilter { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; padding: 7px 10px; border-radius: 10px; background: var(--acc-soft); font-size: 12.5px; color: var(--fg-2); min-width: 0; }
+.lfilter svg { width: 14px; height: 14px; color: var(--acc); }
+.lfilter span { min-width: 0; overflow-wrap: anywhere; }
+.lfilter code { color: var(--fg); font-size: 12px; }
+.lfilter .lk { margin-left: auto; flex: none; color: var(--fg); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.phone .lfilter .lk { min-height: 32px; padding: 0 6px; }
+.lmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; margin-top: 10px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); font-size: 13px; font-weight: 600; color: var(--fg-2); }
+.lmore:hover { background: var(--surface-2); color: var(--fg); }
+.lmore:disabled { opacity: .6; }
+.phone .lmore { min-height: 48px; font-size: 14px; }
 .lgh { display: flex; align-items: center; gap: 8px; margin: 16px 2px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
 .lgh i { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); }
 .lgh i.acc { background: var(--acc); } .lgh i.ok { background: var(--ok); } .lgh i.bad { background: var(--bad); }

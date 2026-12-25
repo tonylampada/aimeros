@@ -150,5 +150,10 @@ function row(p) {
   };
 }
 const rows = (search) => nodes(search).filter((p) => p.number).map(row);
+// One page of a list: its rows, how many the search has in all, and where the next page starts (null: no more).
+function page(search) {
+  const r = rows(search), info = (search && search.pageInfo) || {};
+  return { rows: r, total: Math.max(Number(search && search.issueCount) || 0, r.length), cursor: info.hasNextPage && info.endCursor ? String(info.endCursor) : null };
+}
 
-module.exports = { pr, issue, rows, checks, isGenerated };
+module.exports = { pr, issue, rows, page, checks, isGenerated };
