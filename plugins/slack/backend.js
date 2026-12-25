@@ -1,0 +1,451 @@
+// The Slack plugin's backend (docs/plugins.md): threads, an inbox and search for its views, read through
+// Slack's Web API as the user whose token is in the plugin's settings (lib/api.js). Mounted at
+// /api/plugins/slack/ while the plugin is on.
+//  - The token never leaves the server: a view gets names, words and the ids of files, and a file's bytes come
+//    through GET /file, fetched here with the token.
+//  - Nothing is posted to Slack but by POST /send, which a pane sends after the user confirmed. An agent can
+//    leave a draft (`aimeros slack draft`); it cannot send one.
+//  - What Slack says is kept in memory for a moment and, for drafts and followed threads, in ctx.dataDir. None
+//    of it is logged.
+const fs = require('fs');
+const path = require('path');
+const { Readable } = require('stream');
+const { isChannel, tsOf, pOf, parseLink, permalink } = require('./lib/ref');
+const shape = require('./lib/shape');
+const makeApi = require('./lib/api');
+const L = require('./views/lib.js');
+
+const TTL = 15000;                  // how long a thread is kept
+const PAGE = 20;                    // rows a page of a list
+const TEXT_MAX = 12000;             // a reply, a draft
+const FILE_MAX = 30 * 1024 * 1024;  // a file shown or handed over through here
+const DM_MAX = 40;                  // direct conversations asked for what is unread in them
+const FOLLOW_MAX = 50;
+// The user scopes the plugin asks for (SETUP.md has the same list in its manifest).
+const NEEDED = ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write'];
+const USAGE = {
+  thread: 'aimeros slack thread <permalink>',
+  draft: 'aimeros slack draft <permalink> "<text>"',
+};
+
+// One per server: the plugin's own state, made when it is loaded and gone when it is turned off.
+function make(ctx) {
+  const S = makeApi(ctx), fail = ctx.fail;
+
+  // ---- a small cache: answers by key, the newest `max` of them, each for `ttl` ms ----
+  function cache(max, ttl) {
+    const m = new Map();
+    return {
+      get(key, fresh, load) {
+        const hit = m.get(key);
+        if (hit && !fresh && Date.now() - hit.at < ttl) { m.delete(key); m.set(key, hit); return hit.value; }
+        // The promise is kept, so two asks at once are one call to Slack. A failure is not kept.
+        const value = Promise.resolve().then(load);
+        const rec = { at: Date.now(), value };
+        m.set(key, rec);
+        value.catch(() => { if (m.get(key) === rec) m.delete(key); });
+        while (m.size > max) m.delete(m.keys().next().value);
+        return value;
+      },
+      peek(key) { const hit = m.get(key); return hit ? hit.value : null; },
+      drop(prefix = '') { for (const k of [...m.keys()]) if (k.startsWith(prefix)) m.delete(k); },
+    };
+  }
+  const threads = cache(40, TTL), people = cache(3000, 3600000), convs = cache(600, 600000), lists = cache(60, 30000), dms = cache(1, 120000);
+  const files = new Map(); // a file's id → where Slack has it. Never sent to a view.
+  const keepFile = (id, src) => { files.delete(id); files.set(id, src); while (files.size > 3000) files.delete(files.keys().next().value); };
+  // A few at a time: a thread of two hundred people is not two hundred calls at once.
+  async function each(list, n, fn) {
+    const out = new Array(list.length);
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const at = i++; out[at] = await fn(list[at]); } }));
+    return out;
+  }
+  // A lookup that failed for its own reasons (a user that is gone, a scope the token lacks) costs a name, not
+  // the page. A token Slack refuses, or a "slow down", stops everything.
+  const hard = (e) => e.status === 401 || e.status === 429 || e.slack === 'network';
+
+  // ---- who the token is ----
+  let who = null;
+  async function auth(fresh) {
+    const key = S.key();
+    if (who && who.key !== key) { who = null; S.forget(); for (const c of [threads, people, convs, lists, dms]) c.drop(); files.clear(); }
+    if (who && !fresh && Date.now() - who.at < 300000) return who.value;
+    const d = await S.call('auth.test');
+    who = { key, at: Date.now(), value: { id: String(d.user_id), user: String(d.user || ''), team: String(d.team || ''), teamId: String(d.team_id || ''), url: String(d.url || '').replace(/\/+$/, '') } };
+    return who.value;
+  }
+  const nobody = (id) => ({ id, name: id, avatar: null, bot: false });
+  // A picture's address goes to the browser as it is: only an https one (or the tests' stand-in's own).
+  const https = (u) => (typeof u === 'string' && (/^https:\/\//i.test(u) || (process.env.AIMEROS_SLACK_API && u.startsWith(new URL(process.env.AIMEROS_SLACK_API).origin + '/'))) ? u : null);
+  async function person(id) {
+    if (!id) return null;
+    try {
+      return await people.get(id, false, async () => {
+        const u = (await S.call('users.info', { user: id })).user || {}, p = u.profile || {};
+        return { id, name: String(p.display_name || u.real_name || p.real_name || u.name || id), avatar: https(p.image_72) || https(p.image_48), bot: !!u.is_bot };
+      });
+    } catch (e) { if (hard(e)) throw e; return nobody(id); }
+  }
+  const peopleOf = async (ids) => Object.fromEntries((await each([...new Set(ids.filter(Boolean))], 6, person)).map((p) => [p.id, p]));
+  // A conversation by its id → { id, kind, name, label }: "#deploys", "@Ines Calder".
+  async function conv(id) {
+    try {
+      return await convs.get(id, false, async () => dressConv(shape.conversation((await S.call('conversations.info', { channel: id })).channel)));
+    } catch (e) { if (hard(e) || e.status === 404) throw e; return { id, kind: 'channel', name: id, label: id }; }
+  }
+  async function dressConv(c) {
+    const other = c.kind === 'dm' && c.user ? await person(c.user) : null;
+    return { id: c.id, kind: c.kind, name: c.name, label: shape.label(c, other && other.name) };
+  }
+
+  // ---- what a request names: a conversation and a message in it ----
+  function target(q) {
+    const channel = String(q.channel || ''), ts = tsOf(q.ts);
+    if (!isChannel(channel)) throw fail(400, 'need channel: the id of a conversation (C…, D…, G…)');
+    if (!ts) throw fail(400, 'need ts: a message\'s timestamp (p1700000000123456 or 1700000000.123456)');
+    return { channel, ts, key: `${channel}/${ts}` };
+  }
+  const words = (v, what = 'text') => {
+    const s = typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : '';
+    if (!s) throw fail(400, `need ${what}: what to say`);
+    if (s.length > TEXT_MAX) throw fail(400, `${what} is over ${TEXT_MAX} characters`);
+    return s;
+  };
+
+  // ---- a thread ----
+  // `ts` is the thread's first message, or a reply in it (a reply's permalink): the whole thread comes either way.
+  async function loadThread(channel, ts) {
+    const me = await auth();
+    const get = (t) => S.all('conversations.replies', { channel, ts: t, limit: 200 }, 'messages', 1000);
+    let got = await get(ts), first = got.items[0];
+    if (!first) throw fail(404, 'no such message in that conversation');
+    const root = first.thread_ts && first.thread_ts !== first.ts ? String(first.thread_ts) : String(first.ts);
+    if (root !== String(first.ts)) { got = await get(root); first = got.items[0]; if (!first) throw fail(404, 'no such message in that conversation'); }
+    const shaped = got.items.map((m) => shape.message(m, me.id));
+    for (const s of shaped) for (const [id, src] of Object.entries(s.files)) keepFile(id, src);
+    const msgs = shaped.map((s) => s.view);
+    const ids = new Set([me.id]), chans = new Set();
+    for (const m of msgs) {
+      if (m.user) ids.add(m.user);
+      const n = shape.named([m.text, ...m.attachments.map((a) => a.text)].join('\n'));
+      n.users.forEach((x) => ids.add(x)); n.channels.forEach((x) => chans.add(x));
+    }
+    const [c, ppl, chs] = await Promise.all([conv(channel), peopleOf([...ids].slice(0, 300)), each([...chans].slice(0, 40), 4, (id) => conv(id).catch((e) => { if (hard(e)) throw e; return { id, name: id }; }))]);
+    for (const m of msgs) {
+      const p = m.user ? ppl[m.user] : null;
+      m.name = m.bot || (p && p.name) || m.user || 'someone';
+      m.avatar = m.bot ? https(m.icon) : (p && p.avatar) || null;
+      m.app = !!m.bot || !!(p && p.bot);
+      m.mine = !!m.user && m.user === me.id;
+      m.permalink = permalink(me.url, channel, m.ts, root);
+      delete m.icon; delete m.bot;
+    }
+    const names = { users: Object.fromEntries(Object.values(ppl).map((p) => [p.id, p.name])), channels: Object.fromEntries(chs.filter((x) => x && x.name).map((x) => [x.id, x.name])) };
+    return { channel: c, team: { name: me.team, url: me.url }, me: { id: me.id, name: (ppl[me.id] && ppl[me.id].name !== me.id && ppl[me.id].name) || me.user }, root, permalink: permalink(me.url, channel, root), messages: msgs, names, more: got.more, at: Date.now() };
+  }
+  const getThread = (channel, ts, fresh) => threads.get(`${channel}/${ts}`, fresh, () => loadThread(channel, ts));
+  const lastOf = (t) => t.messages[t.messages.length - 1].ts;
+
+  // ---- what this machine keeps: the drafts of replies, the threads that are followed ----
+  const localFile = () => path.join(ctx.dataDir, 'local.json');
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const readLocal = () => { let v = {}; try { v = obj(JSON.parse(fs.readFileSync(localFile(), 'utf8'))); } catch {} return { drafts: obj(v.drafts), follows: obj(v.follows) }; };
+  function writeLocal(v) {
+    const old = (o, n) => Object.keys(o).sort((a, b) => (o[a].at || 0) - (o[b].at || 0)).slice(0, Math.max(0, Object.keys(o).length - n));
+    for (const k of old(v.drafts, 200)) delete v.drafts[k];
+    const tmp = `${localFile()}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 });
+    fs.renameSync(tmp, localFile());
+  }
+  const patch = (fn) => { const v = readLocal(); const r = fn(v); writeLocal(v); return r; };
+  // A draft waits under its thread's first message. `by` says who wrote it last: the agent, or the user.
+  function putDraft(channel, root, text, by) {
+    return patch((v) => {
+      const k = `${channel}/${root}`;
+      if (!text) { delete v.drafts[k]; return null; }
+      return (v.drafts[k] = { text: String(text).slice(0, TEXT_MAX), by: by === 'agent' ? 'agent' : 'user', at: Date.now() });
+    });
+  }
+  const stateOf = (channel, root) => { const v = readLocal(), k = `${channel}/${root}`; return { draft: v.drafts[k] || null, following: !!v.follows[k] }; };
+
+  // ---- lists: search hits, dressed with who wrote them and where ----
+  async function dress(rows) {
+    // Who wrote each, who a direct message is with, and who the words name.
+    const ppl = await peopleOf([...rows.flatMap((r) => [r.user, r.channel.user]), ...rows.flatMap((r) => shape.named(r.text).users.slice(0, 5))].slice(0, 300));
+    // And the channels they name: a few, each asked once and kept.
+    const ids = [...new Set(rows.flatMap((r) => shape.named(r.text).channels.slice(0, 3)))].slice(0, 20);
+    const chs = Object.fromEntries((await each(ids, 4, (id) => conv(id).then((c) => [id, c.name], (e) => { if (hard(e)) throw e; return [id, null]; }))).filter((x) => x[1]));
+    return rows.map((r) => {
+      const p = r.user ? ppl[r.user] : null, other = r.channel.user ? ppl[r.channel.user] : null, n = shape.named(r.text);
+      const names = { users: Object.fromEntries(n.users.filter((id) => ppl[id]).map((id) => [id, ppl[id].name])), channels: Object.fromEntries(n.channels.filter((id) => chs[id]).map((id) => [id, chs[id]])) };
+      return { channel: { id: r.channel.id, kind: r.channel.kind, label: shape.label(r.channel, other && other.name) }, ts: r.ts, root: r.root, at: pOf(r.root), name: (p && p.name) || r.handle || 'app', avatar: (p && p.avatar) || null, text: r.text, names, permalink: r.permalink, ...(r.unread ? { unread: r.unread } : {}) };
+    });
+  }
+  const typed = (q) => String(q || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const pageOf = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n >= 1 && n <= 100 ? n : 1; };
+  // One page of a search, kept on its own: asking for the next one never reads the first again.
+  const search = (query, page, sort, fresh, keep = () => true) => lists.get(`${sort} ${page} ${query}`, fresh, async () => {
+    const d = await S.call('search.messages', { query, count: PAGE, page, sort: sort === 'best' ? 'score' : 'timestamp', sort_dir: 'desc' });
+    const ms = d.messages || {}, paging = ms.paging || {};
+    const rows = await dress((ms.matches || []).map(shape.match).filter((r) => r && keep(r)));
+    const pages = Number(paging.pages) || 1;
+    return { rows, total: Number(ms.total != null ? ms.total : paging.total) || 0, page, pages, done: page >= pages || !(ms.matches || []).length };
+  });
+  // The direct conversations with something unread: each is asked (Slack says what is unread only one
+  // conversation at a time), the ones with recent messages first, DM_MAX of them at most.
+  const unread = (fresh) => dms.get('dms', fresh, async () => {
+    const me = await auth();
+    const [mine, recent] = await Promise.all([
+      S.all('users.conversations', { types: 'im,mpim', exclude_archived: true, limit: 200 }, 'channels', 600),
+      S.call('search.messages', { query: 'is:dm', count: 60, page: 1, sort: 'timestamp', sort_dir: 'desc' }).then((d) => ((d.messages || {}).matches || []).map((m) => m.channel && m.channel.id).filter((id) => /^[DG]/.test(id || '')), (e) => { if (hard(e)) throw e; return []; }),
+    ]);
+    const known = new Set(mine.items.map((c) => c.id));
+    const order = [...new Set([...recent.filter((id) => known.has(id)), ...mine.items.map((c) => c.id)])].slice(0, DM_MAX);
+    const infos = await each(order, 4, (id) => S.call('conversations.info', { channel: id }).then((d) => d.channel, (e) => { if (hard(e)) throw e; return null; }));
+    const open = infos.filter((c) => c && Number(c.unread_count_display) > 0 && c.latest && c.latest.ts);
+    // What is unread in each: the messages after the last one read, a few of them; else the latest one alone.
+    const news = await each(open, 4, (c) => (c.last_read
+      ? S.call('conversations.history', { channel: c.id, oldest: c.last_read, limit: 10 }).then((d) => (d.messages || []).filter((m) => m.ts && m.user !== me.id && !/_join$|_leave$/.test(m.subtype || '')), (e) => { if (hard(e)) throw e; return []; })
+      : Promise.resolve([])));
+    const rows = [];
+    open.forEach((c, i) => {
+      const list = news[i].length ? news[i] : [c.latest], n = Number(c.unread_count_display), k = shape.conversation(c);
+      list.forEach((m, j) => rows.push({ channel: k, ts: String(m.ts), root: String(m.thread_ts || m.ts), user: m.user || null, handle: m.username || null, text: String(m.text || ''), permalink: permalink(me.url, c.id, String(m.ts), m.thread_ts), ...(j === 0 ? { unread: n } : {}) }));
+    });
+    return { rows: await dress(rows), done: true, checked: order.length, of: known.size };
+  });
+
+  // ---- followed threads: asked now and then, and a new reply is a notification ----
+  const every = () => Number(process.env.AIMEROS_SLACK_POLL_MS) || Math.min(60, Math.max(1, Number(ctx.settings().poll) || 2)) * 60000;
+  let timer = null, polling = false, stopped = false;
+  function arm() { clearTimeout(timer); if (stopped) return; timer = setTimeout(tick, every()); if (timer.unref) timer.unref(); }
+  async function tick() {
+    if (polling || stopped) return;
+    polling = true;
+    try {
+      const follows = Object.entries(readLocal().follows);
+      if (!follows.length || S.tokenProblem() || S.waiting()) return;
+      const me = await auth();
+      for (const [k, f] of follows) {
+        if (stopped) return;
+        let d;
+        try { d = await S.call('conversations.replies', { channel: f.channel, ts: f.ts, oldest: f.last, limit: 100 }); }
+        catch (e) {
+          if (e.status === 404) { patch((v) => { delete v.follows[k]; }); continue; }   // the thread is gone
+          ctx.log.warn(`followed thread: ${e.slack || e.status || 'failed'}`);
+          if (hard(e)) return;
+          continue;
+        }
+        const fresh = (d.messages || []).filter((m) => Number(m.ts) > Number(f.last)).sort((a, b) => Number(a.ts) - Number(b.ts));
+        if (!fresh.length) continue;
+        const last = String(fresh[fresh.length - 1].ts);
+        patch((v) => { if (v.follows[k]) v.follows[k].last = last; });
+        threads.drop(`${f.channel}/`);
+        // What the user wrote themselves is no news to them.
+        const theirs = fresh.filter((m) => m.user !== me.id);
+        if (!theirs.length) continue;
+        const m = theirs[theirs.length - 1], p = m.user ? await person(m.user).catch(() => null) : null;
+        const names = { users: Object.fromEntries(Object.entries(await peopleOf(shape.named(m.text).users.slice(0, 10)).catch(() => ({}))).map(([id, x]) => [id, x.name])) };
+        const name = (p && p.name) || m.username || 'Someone';
+        const msg = { title: `Slack · ${f.label || 'a thread'}`, body: `${name}: ${L.plain(m.text, names, 160) || 'sent a file'}${theirs.length > 1 ? ` (+${theirs.length - 1} more)` : ''}` };
+        try { await ctx.notify({ ...msg, space: f.space || undefined }); }
+        catch (e) { try { await ctx.notify(msg); } catch (e2) { ctx.log.warn(`followed thread: could not notify (${e2.status || 'failed'})`); } }   // its space is gone: it still tells
+      }
+    } catch (e) { ctx.log.warn(`followed threads: ${e.slack || e.status || 'failed'}`); }
+    finally { polling = false; arm(); }
+  }
+  arm();
+
+  // ---- is the token there, and whose is it ----
+  async function health(fresh) {
+    const bad = S.tokenProblem();
+    if (bad) return { ok: false, reason: bad.reason, error: bad.message };
+    try {
+      const me = await auth(fresh);
+      const p = await person(me.id).catch(() => null), have = S.scopes();
+      return { ok: true, user: (p && p.name !== me.id && p.name) || me.user, team: me.team, url: me.url, missing: have ? NEEDED.filter((x) => !have.includes(x)) : [] };
+    } catch (e) { return { ok: false, reason: e.slack || 'error', error: e.message }; }
+  }
+
+  return {
+    health, getThread, putDraft,
+    stop() { stopped = true; clearTimeout(timer); },
+    routes(router) {
+      // The views ask first, and say what to do when there is no token or Slack refuses it.
+      router.get('/status', ({ query }) => health(!!query.fresh));
+
+      router.get('/thread', async ({ query }) => {
+        const t = target(query), th = await getThread(t.channel, t.ts, !!query.fresh);
+        return { ...th, focus: th.root !== t.ts ? t.ts : null, ...stateOf(t.channel, th.root) };
+      });
+      // What changes without Slack being asked: the draft (an agent may have left one), whether the thread is
+      // followed, and the last reply this server has seen. A view asks it often; it costs nothing.
+      router.get('/thread/state', async ({ query }) => {
+        const t = target(query), hit = threads.peek(t.key);
+        let latest = null;
+        try { if (hit) latest = lastOf(await hit); } catch {}
+        // A followed thread's poller may have seen a newer one than the copy kept here.
+        const f = readLocal().follows[t.key];
+        if (f && f.last && (!latest || Number(f.last) > Number(latest))) latest = f.last;
+        return { ...stateOf(t.channel, t.ts), latest };
+      });
+
+      // The reply being written: kept here, so the phone and the desk see the same. An empty text forgets it.
+      router.post('/draft', ({ body }) => {
+        const t = target(body), text = typeof body.text === 'string' ? body.text.replace(/\r\n?/g, '\n') : '';
+        if (text.length > TEXT_MAX) throw fail(400, `text is over ${TEXT_MAX} characters`);
+        return { draft: putDraft(t.channel, t.ts, text.trim() ? text : '', 'user') };
+      });
+      // The one write to Slack: a reply in the thread, as the user. It needs the view's word that the user
+      // confirmed it, and a browser behind the request: the `aimeros` command and a script send no Origin, so
+      // neither can post. (It is a bar, not a wall: whatever runs as the user on this machine could read the token.)
+      router.post('/send', async ({ body, req }) => {
+        const t = target(body), text = words(body.text);
+        if (body.confirm !== true) throw fail(428, 'not sent: a reply is posted only after the user confirmed it');
+        if (!req || !req.headers || !req.headers.origin) throw fail(403, 'not sent: a reply is posted from the pane, by the user');
+        const th = await getThread(t.channel, t.ts);
+        // The words go as they were typed: Slack reads &, < and > as markup unless they are escaped.
+        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, text: text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') });
+        putDraft(t.channel, th.root, '', 'user');
+        threads.drop(`${t.channel}/`);
+        return { ok: true, ts: d.ts || null };
+      });
+
+      // { channel, ts, on, space }: follow the thread, or stop. `space` is where the pane is: a tap on the
+      // notification leads there.
+      router.post('/follow', async ({ body }) => {
+        const t = target(body);
+        if (typeof body.on !== 'boolean') throw fail(400, 'need on: true or false');
+        if (!body.on) { patch((v) => { delete v.follows[t.key]; }); return { following: false }; }
+        const th = await getThread(t.channel, t.ts);
+        if (th.root !== t.ts) throw fail(400, 'ts: the thread\'s first message');
+        patch((v) => {
+          if (!v.follows[t.key] && Object.keys(v.follows).length >= FOLLOW_MAX) throw fail(409, `${FOLLOW_MAX} threads are followed already: stop following one first`);
+          v.follows[t.key] = { channel: t.channel, ts: t.ts, space: typeof body.space === 'string' ? body.space.slice(0, 100) : '', last: lastOf(th), label: th.channel.label, at: Date.now() };
+        });
+        return { following: true };
+      });
+
+      // The inbox: where I am mentioned, the direct messages I have not read, and what I marked with the
+      // bookmark reaction. Three lists, asked at once, each a page at a time; the view makes them one.
+      // ?mentions=<page>&saved=<page>&dms=1 says which to ask (a "Load more" asks only what has more).
+      router.get('/inbox', async ({ query }) => {
+        const me = await auth(), fresh = !!query.fresh;
+        const mark = String(ctx.settings().saved || 'bookmark').trim().replace(/^:|:$/g, '');
+        const asks = {};
+        if (query.mentions !== '0') asks.mentions = search(`<@${me.id}>`, pageOf(query.mentions), 'new', fresh, (r) => r.text.includes(`<@${me.id}`));
+        if (query.saved !== '0' && /^[a-z0-9_+'-]+$/.test(mark)) asks.saved = search(`hasmy::${mark}:`, pageOf(query.saved), 'new', fresh);
+        if (query.dms !== '0') asks.dms = unread(fresh);
+        const names = Object.keys(asks), got = await Promise.all(names.map((n) => asks[n].then((v) => ({ n, v }), (error) => ({ n, error }))));
+        const failed = got.filter((g) => g.error);
+        // The token refused, or nothing came at all: that is the answer. One list missing: the others still show.
+        if (failed.length && (failed.length === got.length || hard(failed[0].error))) throw failed[0].error;
+        return { me: { id: me.id }, team: { name: me.team, url: me.url }, mark, sources: Object.fromEntries(got.filter((g) => !g.error).map((g) => [g.n, g.v])), failed: Object.fromEntries(failed.map((g) => [g.n, g.error.message])) };
+      });
+
+      // Slack's own search, with its operators (in:, from:, after:, has:), a page at a time.
+      router.get('/search', async ({ query }) => {
+        const q = typed(query.q);
+        if (!q) throw fail(400, 'need q: what to search for');
+        const me = await auth();
+        return { q, sort: query.sort === 'best' ? 'best' : 'new', team: { name: me.team, url: me.url }, ...(await search(q, pageOf(query.page), query.sort === 'best' ? 'best' : 'new', !!query.fresh)) };
+      });
+
+      // A file's bytes, fetched from Slack with the token and handed on without it. ?id=F…&v=thumb|full. Only a
+      // picture is shown in place; anything else is a download, so nothing of Slack's ever runs as this site.
+      router.get('/file', async ({ query, res }) => {
+        const id = String(query.id || '');
+        if (!/^F[A-Z0-9]{2,24}$/.test(id)) throw fail(400, 'need id: a file');
+        let src = files.get(id);
+        if (!src) {
+          const f = shape.file((await S.call('files.info', { file: id })).file);
+          if (!f) throw fail(404, 'Slack has no such file');
+          keepFile(id, src = f.src);
+        }
+        const thumb = query.v !== 'full', url = thumb ? src.thumb : src.url;
+        if (!url) throw fail(404, 'this file is kept outside Slack: open it there');
+        const r = await S.download(url);
+        const type = String(r.headers.get('content-type') || src.type || '').split(';')[0].trim().toLowerCase();
+        const len = Number(r.headers.get('content-length')) || 0, inline = shape.INLINE.test(type);
+        const drop = (status, message) => { if (r.body) r.body.cancel().catch(() => {}); return fail(status, message); };
+        if (len > FILE_MAX) throw drop(413, 'too big to show here: open it in Slack');
+        if (thumb && !inline) throw drop(415, 'not a picture');
+        // A page where the file should be: Slack's login, shown to a token that may not read files.
+        if (type === 'text/html' && !/html/i.test(src.type)) throw drop(403, 'Slack did not give the file: the token needs the scope files:read');
+        res.writeHead(200, {
+          'content-type': inline ? type : 'application/octet-stream',
+          'content-disposition': inline ? 'inline' : `attachment; filename="${src.name.replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file'}"`,
+          'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
+          ...(len ? { 'content-length': len } : {}),
+        });
+        if (!r.body) return void res.end();
+        let sent = 0;
+        const body = Readable.fromWeb(r.body);
+        body.on('data', (d) => { sent += d.length; if (sent > FILE_MAX) { body.destroy(); res.destroy(); } });
+        body.on('error', () => res.destroy());
+        res.on('close', () => body.destroy());
+        body.pipe(res);
+      });
+
+      // "Investigate": the message goes to the agent the user has beside the pane, as a reference with its words
+      // and its address. `terminal` is the conversation on screen (A.conv), `pane` the pane itself, which stands
+      // for the agent that opened it. Only a tap in the view asks this.
+      router.post('/investigate', async ({ body }) => {
+        const t = target(body), root = tsOf(body.root) || t.ts;
+        const th = await getThread(t.channel, root), m = th.messages.find((x) => x.ts === t.ts);
+        if (!m) throw fail(404, 'no such message in that thread');
+        const whom = typeof body.terminal === 'string' && body.terminal ? { terminal: body.terminal } : { pane: String(body.pane || '') };
+        const agent = await ctx.agent(whom);
+        if (!agent) throw fail(409, 'no agent to tell: open a conversation with an agent in this space first');
+        if (agent.status === 'blocked') throw fail(409, `${agent.title} is showing a dialog or a menu: answer it first`);
+        const ref = L.refOf({ ...m, names: th.names }, th.channel.label);
+        const src = `plugin:${ctx.id}/thread?channel=${t.channel}&ts=${pOf(th.root)}`;
+        const prompt = String(ctx.settings().prompt || '').replace(/\s+/g, ' ').trim() || 'Investigate this Slack message:';
+        // Typed in the background: it waits while a person has a draft in that terminal.
+        ctx.tell(whom, `${prompt} ${L.paneRef(ref, String(body.title || 'Slack').slice(0, 80), src)}`).catch((e) => ctx.log.warn(`investigate: not told (${e.status || 'failed'})`));
+        return { ok: true, agent: { name: agent.name, title: agent.title } };
+      });
+    },
+  };
+}
+
+let live = null;
+exports.routes = (router, ctx) => { live = make(ctx); live.routes(router); };
+exports.dispose = () => { if (live) live.stop(); live = null; };
+
+// aimeros slack thread <permalink> | draft <permalink> "<text>" | inbox | search <words>. A draft is left in the
+// thread's pane for the user to read, change and send: this command never posts.
+exports.cli = async (verb, { args }, ctx) => {
+  if (verb === 'inbox') {
+    if (args.length) throw ctx.fail(400, 'aimeros slack inbox');
+    return { open: { view: 'inbox', params: {} } };
+  }
+  if (verb === 'search') {
+    const q = args.join(' ').trim();
+    return { open: { view: 'search', params: q ? { q: q.slice(0, 500) } : {} } };
+  }
+  if (verb !== 'thread' && verb !== 'draft') return undefined;
+  const link = parseLink(args[0]);
+  if (!link || (verb === 'thread' && args.length !== 1)) throw ctx.fail(400, `${USAGE[verb]}\n  <permalink>: a message's address in Slack (https://<workspace>.slack.com/archives/C…/p…), as "Copy link" gives it`);
+  if (verb === 'thread') return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(link.ts) } } };
+  const text = args.slice(1).join(' ').trim();
+  if (!text) throw ctx.fail(400, `${USAGE.draft}\n  the text is the reply to propose`);
+  if (text.length > TEXT_MAX) throw ctx.fail(400, `the draft is over ${TEXT_MAX} characters`);
+  const th = await live.getThread(link.channel, link.thread || link.ts);
+  live.putDraft(link.channel, th.root, text, 'agent');
+  return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(th.root) } }, out: [`Draft left in the pane of the thread in ${th.channel.label}. Nothing was posted: the user reads it, changes it and sends it.`] };
+};
+
+// Settings → Plugins: whose token it is, or what is wrong with it.
+exports.status = async () => {
+  const s = await live.health(true), apps = 'https://api.slack.com/apps';
+  if (s.ok && !s.missing.length) return { ok: true, text: `Connected as ${s.user} in ${s.team}`, detail: `${s.url.replace(/^https?:\/\//, '')} · the token is kept on this machine and never sent to a browser` };
+  if (s.ok) {
+    const n = s.missing.length;
+    return { ok: false, text: `Connected as ${s.user} in ${s.team}, but the token lacks ${n === 1 ? 'a scope' : `${n} scopes`}`, title: `The token lacks ${n === 1 ? 'the scope' : 'the scopes'} ${s.missing.join(', ')}`,
+      detail: `Connected as ${s.user} in ${s.team}. In the app's page, add ${n === 1 ? 'it' : 'them'} under OAuth & Permissions → User Token Scopes, reinstall the app to the workspace, and paste the new User OAuth Token here.`, hint: apps };
+  }
+  if (s.reason === 'no-token') return { ok: false, text: 'No token yet', title: 'Slack needs a token', detail: 'Open "How to set this up" below: it creates a Slack app of your own and gives the User OAuth Token (xoxp-…) to paste in the Token field.', hint: apps };
+  return { ok: false, text: s.reason === 'ratelimited' ? 'Slack asked to slow down' : 'Slack refused the token', title: s.error.replace(/^./, (c) => c.toUpperCase()), detail: s.reason === 'network' || s.reason === 'ratelimited' ? 'Check again in a moment.' : 'Paste the User OAuth Token (xoxp-…) of your Slack app in the Token field. "How to set this up" below says where to find it.', hint: s.reason === 'network' || s.reason === 'ratelimited' ? null : apps };
+};

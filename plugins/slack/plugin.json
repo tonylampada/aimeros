@@ -1,0 +1,110 @@
+{
+  "id": "slack",
+  "name": "Slack",
+  "version": "1.0.0",
+  "icon": "chat",
+  "description": "Slack threads, an inbox and search in a pane",
+  "help": "SETUP.md",
+  "settings": {
+    "token": {
+      "type": "string",
+      "secret": true,
+      "label": "Token",
+      "description": "The User OAuth Token (xoxp-…) of a Slack app of your own. Kept on this machine, never sent to a browser. \"How to set this up\" above says how to get one."
+    },
+    "links": {
+      "type": "boolean",
+      "label": "Open Slack links here",
+      "description": "A link to a message or a thread opens in a pane. Cmd or Ctrl+click goes to Slack.",
+      "default": true
+    },
+    "confirm": {
+      "type": "boolean",
+      "label": "Ask before posting a reply",
+      "description": "Always on. A reply is posted as you, only when you press Send and confirm.",
+      "default": true,
+      "readonly": true
+    },
+    "saved": {
+      "type": "string",
+      "label": "Inbox reaction",
+      "description": "Messages you reacted to with this emoji are in the inbox",
+      "default": "bookmark",
+      "placeholder": "bookmark"
+    },
+    "poll": {
+      "type": "select",
+      "label": "Check followed threads every",
+      "options": [
+        { "value": "1", "label": "1 minute" },
+        { "value": "2", "label": "2 minutes" },
+        { "value": "5", "label": "5 minutes" },
+        { "value": "15", "label": "15 minutes" }
+      ],
+      "default": "2"
+    },
+    "prompt": {
+      "type": "string",
+      "label": "Investigate prompt",
+      "description": "What the agent is told before the message, when you press Investigate",
+      "default": "Investigate this Slack message:"
+    }
+  },
+  "contributes": {
+    "views": {
+      "thread": {
+        "title": "Slack thread",
+        "entry": "app.html",
+        "icon": "chat"
+      },
+      "inbox": {
+        "title": "Slack inbox",
+        "entry": "app.html",
+        "icon": "chat",
+        "launcher": true,
+        "description": "Mentions, unread direct messages and what you bookmarked"
+      },
+      "search": {
+        "title": "Slack search",
+        "entry": "app.html",
+        "icon": "search",
+        "launcher": true,
+        "description": "Search Slack, with in:, from:, after:, has:"
+      }
+    },
+    "links": [
+      {
+        "match": "https://*.slack.com/archives/:channel([CDG][A-Z0-9]+)/:ts(p\\d+)",
+        "view": "thread",
+        "params": {
+          "channel": ":channel",
+          "ts": ":ts"
+        },
+        "when": "links"
+      }
+    ],
+    "backend": "backend.js",
+    "cli": {
+      "command": "slack",
+      "verbs": {
+        "thread": {
+          "usage": "aimeros slack thread <permalink>",
+          "description": "Open a message's thread beside the conversation"
+        },
+        "draft": {
+          "usage": "aimeros slack draft <permalink> \"<text>\"",
+          "description": "Leave a reply in the thread's pane for the user to edit and send. It never posts."
+        },
+        "inbox": {
+          "usage": "aimeros slack inbox",
+          "description": "Open the inbox: mentions, unread direct messages, bookmarks"
+        },
+        "search": {
+          "usage": "aimeros slack search <words>",
+          "description": "Open Slack's search on these words"
+        }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

@@ -28,6 +28,7 @@ Read this before enabling a plugin you did not write.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
 - **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
 - **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
+- **A backend can send you a notification** (`ctx.notify`): a push to your devices, like `aimeros notify`. A muted space stays quiet.
 - **Secrets** stay on the server. A setting marked `"secret": true` is never sent to a browser; the backend reads it. Prefer a credential the machine already has (the GitHub plugin runs the logged-in `gh` and never sees a token).
 
 ## The folder
@@ -51,6 +52,7 @@ Read this before enabling a plugin you did not write.
   "name": "Chess",
   "version": "0.1.0",
   "description": "A chess board in a pane: you move, the agent answers.",
+  "help": "SETUP.md",
   "settings": {
     "side": { "type": "select", "label": "You play", "options": ["white", "black"], "default": "white" }
   },
@@ -71,6 +73,7 @@ Read this before enabling a plugin you did not write.
 | `id` | Required. 2 to 32 of `a-z 0-9 -`, starting with a letter. **The folder has the same name.** |
 | `name`, `version`, `description` | Shown in Settings → Plugins and in `aimeros plugins`. |
 | `icon` | One of the app's icons (the list under `contributes.views`), beside the name in Settings → Plugins. |
+| `help` | A Markdown file in the folder (`.md`) that says how to set the plugin up: where to get a key, what to install. Settings → Plugins shows it on the plugin's page under "How to set this up", folded, before the plugin is on too. See "Setup notes". |
 | `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser; `readonly: true` on a setting that is shown and cannot be changed. |
 | `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"). |
 | `contributes.links` | Web addresses that are one of the plugin's views: a click on one opens the view in a pane. See "Links". |
@@ -79,6 +82,16 @@ Read this before enabling a plugin you did not write.
 | `contributes.skill` | A Markdown file for agents: when to use the plugin and its commands. `aimeros plugins skill <id>` prints it, and `aimeros skill install` makes it a skill of the agent's own. See "The skill". |
 
 A manifest that does not hold is listed in Settings → Plugins with what is wrong, and cannot be enabled. AimerOS reads `plugin.json` again each time the list is shown, so fix it and look again.
+
+### Setup notes
+
+A plugin that needs something from the user before it works (a token, a program, an account) says how in a Markdown file named by `"help"`, and not in chat: the steps are where the field is. Settings → Plugins shows the file on the plugin's page, right under its status, as a folded "How to set this up".
+
+- Plain Markdown: headings, numbered steps, tables, links (they open in the browser), code. **A fenced block gets a Copy button**, so put what the user must paste somewhere (a manifest, a command) in one block of its own.
+- No images, forms or HTML of your own: the page keeps the text and drops the rest.
+- Write it for someone who has never seen the other site: name each button as it is labelled, say which of several tokens is the right one, and what goes wrong when a step is skipped.
+- It is read while the plugin is off, so it must not depend on the backend. What is wrong *now* (no token, a refused one, a missing scope) is the job of `exports.status`, which shows just above it.
+- `GET /api/plugin/help?id=<id>` is what the page asks: `{ id, text }`, or 404 when the plugin has none.
 
 ## A view
 
@@ -117,8 +130,9 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `A.theme` | `{ key, name, light, vars, ansi }`. The bridge already sets `vars` on `:root`; `ansi` is the theme's 16 terminal colours, for a view that colours code. The theme is the space's, and light or dark is the app's: a view has no theme switch of its own. |
 | `A.link` | The web address that opened this pane, when a link did (see "Links"), else `null`. |
 | `A.space`, `A.pane` | `{ id, name, folder }` and `{ id, title, file }`. |
+| `A.conv` | The conversation on screen beside the pane, when it is one of this pane's space: `{ terminal, title }`, else `null`. It is who the user is talking to now; a view sends `A.conv.terminal` to its backend to tell *that* agent (see "Telling the agent"). |
 | `A.phone`, `A.visible` | Whether the app is in its phone layout; whether this pane is the one showing. |
-| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk), `link` (`{ url }`: a link to this pane was clicked while it was open). Returns a function that removes the listener. |
+| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk), `link` (`{ url }`: a link to this pane was clicked while it was open), `conv` (the user went to another conversation: `A.conv` changed). Returns a function that removes the listener. |
 | `await A.get(path, query)` | `GET /api/plugins/<id><path>` on the plugin's own backend → the JSON. Throws an `Error` with `.status` on a refusal. |
 | `await A.post(path, body)` | The same with `POST`. |
 | `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
@@ -263,6 +277,7 @@ exports.dispose = () => {};
 | `await ctx.openPane(who, view, params, { title, background })` | Opens one of the plugin's views in the caller's space → `{ id, existed }`, the pane. `who` is what `cli()` gets, or `{ space: <id> }` (a view sends its `A.space.id`). |
 | `await ctx.agent(who)` | The agent behind a caller → `{ terminal, name, title, agent, status }` (`name`: "Claude Code"; `title`: the conversation's; `agent`: `claude-code`, `codex`, `antigravity`…; `status`: `idle`, `working`, `blocked` or `null`), or `null` when there is none. `who` is what `cli()` gets (`{ terminal }`), or `{ pane: <id> }`: one of this plugin's panes, which stands for the agent that opened it. |
 | `await ctx.tell(who, text)` | Types the text into that agent's conversation and sends it → the agent, as `ctx.agent` gives it. See "Telling the agent". |
+| `await ctx.notify({ title, body, space, url })` | A push notification to the user's devices ([notifications.md](notifications.md)), the way `aimeros notify` sends one → `{ sent, … }`. `space` (an id) names the space it is about: a tap goes there, and a muted space sends nothing. It rejects with 404 when that space is gone. For what happens while nobody is looking (a reply arrived, a build ended); never for what the user just did themselves. |
 
 - **`cli()`** returns `{ open: { view, params, title } }` to open a view in the caller's space, `{ out }` to print a line or lines, both, or nothing to let the manifest's verb do its default (its words become the params named in `args`). It may return a promise. `cwd` is where the command ran; `who` is the caller: `{ terminal }` (the terminal the command ran in, when it ran in one) and `{ space }` when `--space` named one. Throw `ctx.fail(400, 'aimeros chess play <file>')` for wrong words: the command prints the message (it may have several lines) and exits 1, which is how an agent learns to try again.
 - **After you change a backend**, run `aimeros plugins reload <id>` (or Reload in Settings → Plugins): the module is read again. A view file needs nothing: reload the pane.
@@ -289,7 +304,7 @@ exports.routes = (router, ctx) => {
 };
 ```
 
-- **Who is told.** `{ terminal }` from `cli()`'s `who`, kept by the backend (in `ctx.dataDir`, so a restart does not lose it), or `{ pane }`: the id the view sends (`A.pane.id`), which stands for the agent whose command opened that pane. A pane the user opened has nobody behind it.
+- **Who is told.** `{ terminal }` from `cli()`'s `who`, kept by the backend (in `ctx.dataDir`, so a restart does not lose it), or `{ pane }`: the id the view sends (`A.pane.id`), which stands for the agent whose command opened that pane. A pane the user opened has nobody behind it. For a thing the user does in a pane they opened themselves ("hand this to the agent"), the view sends `A.conv.terminal`, the conversation on screen in that space, and the backend tells `{ terminal }`: check `ctx.agent` first and say so in the view when there is nobody ("open a conversation with an agent first").
 - **It is refused**, with a message to show the user, when there is no agent to tell (`409`: a shell, a conversation that ended, a pane the user opened), when the agent is showing a dialog or a menu (`409`: the user answers it first), when the pane is another plugin's (`404`), and for an empty text or one past 4000 characters (`400`).
 - **It can take a while.** The line is typed the way `hc send` types it: it waits while a person has an unfinished draft in that terminal (up to a minute). An agent in the middle of a turn takes the line when the turn ends. So do not make the user's own action wait for it: answer the route, tell in the background, and give the view a way to learn how it went (a second route it awaits).
 - **Write the line for an agent that knows nothing**: what happened, and the exact command to answer with. It arrives as a message of the user's, so it works with any agent, with or without the plugin's skill.
@@ -353,6 +368,7 @@ A plugin can say that some web addresses are its views. While it is on, a plain 
 | Key | Meaning |
 |---|---|
 | `match` | An address, `https://host/path`. A path part `:name` takes one segment; `:n(\\d+)` takes one that fits the expression (no brackets inside); a closing `/*` takes whatever follows, or nothing. `{settings.key}` is that setting's value (a host or a name: letters, digits, `.`, `-`, `_`, `~`, and a `:port`). The host matches with or without `www.`, in any case; the query and the fragment never count. |
+| | A host that opens with `*.` is any host under it: `https://*.chat.example/archives/:room` takes `acme.chat.example` and `eu.acme.chat.example`, not `chat.example` itself and not `chat.example.evil.io`. For a service where each customer has a host of their own. Only the manifest can say it (a setting cannot), and the name after it has a dot (`*.com` is refused). |
 | `view` | The view to open. Not a view of a file. |
 | `params` | The pane's params, as text with `:name` filled in: `{ "repo": ":owner/:repo" }`. Left out, every name is a param. |
 | `when` | A boolean setting: the link is taken only while it is on. Give the user this switch. |
@@ -450,3 +466,32 @@ The views (`plugins/github/views`, one page for the three):
 **Links.** With the plugin on, a click on a `github.com` address of a pull request, an issue or a list of pull requests opens the view here: `…/pull/7/files#diff-…R12` lands on that file and line, `#discussion_r…` on that thread, `#issuecomment-…` on that comment. A repository, code, a commit, Actions and the rest still go to GitHub, and so does Cmd or Ctrl+click. The setting "Open GitHub links here" turns it off.
 
 Its settings: the diff layout when the pane is wide, whether generated and lock files are folded, more patterns to treat as generated, how many changed lines make a file large, "Open GitHub links here", and `host` for a GitHub Enterprise host. Its backend caches a pull request for 20 seconds and a diff for as long as the head commit stays. What was marked viewed and the comments that wait for a review are kept on the machine that runs AimerOS, so the phone and the desk see the same.
+
+## The Slack plugin
+
+Built in, off by default. It reads Slack as the user, with the **user token** (`xoxp-…`) of a Slack app the user creates in their own workspace: there is no shared app, no bot in the channels, and nothing between the machine and Slack. The token is a secret setting: it stays on the server, is sent only to Slack (in the `Authorization` header) and is never logged. "How to set this up" on its page in Settings → Plugins has the steps and the app manifest to paste (`plugins/slack/SETUP.md`), and the status line says "Connected as <user> in <team>", or what is wrong: no token, a bot token, a token Slack refuses, or the scopes it lacks.
+
+```sh
+aimeros slack thread <permalink>           # a thread, or one message, in a pane
+aimeros slack draft <permalink> "<text>"   # leaves a reply as a draft in that pane. It never posts.
+aimeros slack inbox                        # mentions, unread direct messages, bookmarks
+aimeros slack search in:#deploys timeout   # Slack's own search
+```
+
+The views (`plugins/slack/views`, one page for the three):
+
+- **A thread**: who wrote what and when (names and pictures), Slack's mrkdwn as text (bold, italic, strike, code, quotes, mentions and channels by name, links, the common emoji), pictures and files, reactions (yours marked), a bot's attachments, and "Open in Slack". A permalink of a reply opens its thread on that reply. A message nobody answered is a thread of one.
+- **Pictures and files come through the backend** (`GET /file?id=F…`): the view names a file by its id and never sees an address of Slack's. Only a png, jpeg, gif or webp is shown in place; anything else is a download, served as a file and never as a page. A file kept outside Slack (a Google Doc) is a link to it, and is never fetched with the token.
+- **Pointing at a message** (the target in the address line) gives "Slack · #channel · author · time", its words and its permalink. A row of the inbox or of a search is pointable too.
+- **A reply is posted only by the user.** The box under the thread holds a draft, kept on the server (`ctx.dataDir`). An agent can leave one with `aimeros slack draft`: the pane opens, says the draft is the agent's, and waits. **Send…** asks first ("Post this reply in #channel as you?"), and only **Post reply** posts it (`chat.postMessage` in the thread, as the user). The route refuses a call that does not say it was confirmed, and one that does not come from a browser, so no verb and no script posts. Changing the text after Send takes the question away. (It guards against an agent or a script posting by habit or by mistake. A program on the machine that sets out to pass for the browser is not stopped by it: it runs as the user, like the server, and could read the token itself.)
+- **Follow** on a thread: the backend asks Slack for its new replies now and then (the "Check followed threads every" setting; it backs off when Slack says to slow down), and a new reply from someone else is a notification (`ctx.notify`): "Slack · #channel" and who said what. No agent is involved. An open pane of that thread shows the reply by itself.
+- **Investigate** on a message sends it to the conversation on screen in that space (`A.conv`, `ctx.tell`), as one line: the words of the "Investigate prompt" setting, then the message as a reference with its text and permalink. Only on that press. With no agent there, the view says so.
+- **The inbox**: mentions of the user, unread direct messages and the messages the user marked with a reaction (🔖 `:bookmark:` unless the "Inbox reaction" setting names another), in one list, newest first, with filters; "Load more" asks each list for its next page, and a tap opens the thread on that message. Unread channels are not listed.
+- **Search**: Slack's own, with its operators (`in:#channel`, `from:@name`, `after:2031-03-01`, `has:link`…), newest first or by relevance, twenty at a time.
+- **A GitHub link** to a pull request or an issue is a chip, and a plain link: with the GitHub plugin on, a click opens its view.
+
+**Links.** With the plugin on, a click on `https://<workspace>.slack.com/archives/<channel>/p<ts>` opens the thread here, in any workspace (the `*.` host); Cmd or Ctrl+click and "Open Slack links here" off leave it to the browser. The workspace's own address comes from the token, so there is nothing to configure.
+
+**What it asks of Slack** (`plugins/slack/lib/api.js`): `auth.test`, `conversations.replies`, `conversations.info`, `conversations.history`, `users.conversations`, `users.info`, `search.messages`, `files.info`, and `chat.postMessage` for a reply. Twelve user scopes, the ones in the manifest of `SETUP.md`, and the status check names any that are missing. Names are kept for an hour and a thread for fifteen seconds, in memory; the drafts and the followed threads are in `ctx.dataDir`, readable only by the user. Nothing Slack said goes to the log.
+
+**Its tests** run on a stand-in for Slack's Web API (`test/fixtures/slack/fake-slack.js`, the workspace "acme"): `AIMEROS_SLACK_API` names where Slack is, `AIMEROS_SLACK_POLL_MS` how often followed threads are asked. The real Slack is never called by a test.

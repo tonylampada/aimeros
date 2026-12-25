@@ -105,6 +105,9 @@ export function mount(AM) {
     return { key: t.key, name: t.name, light: !!t.light, vars, ansi: Array.isArray(t.ansi) ? t.ansi : [] };
   }
   const shown = (frame) => { const n = frame.closest('.pane'); return !document.hidden && !!n && n.classList.contains('on') && frame.getClientRects().length > 0; };
+  // The conversation the user has on screen, when it is one of the pane's space: what a view names to its
+  // backend when the user asks it to tell "the agent beside me" (ctx.tell({ terminal })).
+  const convFor = (space) => { const c = AM.conv(); return c && space && (space.convs || []).some((x) => x.address === c.address) ? { terminal: c.address, title: c.title || '' } : null; };
 
   // ---------- what features/panes.js asks ----------
   AM.plugins = {
@@ -148,6 +151,7 @@ export function mount(AM) {
     switch (m.type) {
       case 'hello': {
         said.add(frame);
+        told.set(frame, JSON.stringify(convFor(space)));
         const came = arriving.get(pane.url);
         if (came) arriving.delete(pane.url);
         return {
@@ -155,6 +159,7 @@ export function mount(AM) {
           plugin: { id, name: hit.pl.name, version: hit.pl.version }, view: hit.t.view, params: hit.t.params, settings: hit.pl.settings,
           theme: themeFor(), space: { id: space.id, name: space.name, folder: space.folder || '' },
           pane: { id: pane.id, title: pane.title, file: pane.path || null }, phone: isPhone(), visible: shown(frame),
+          conv: convFor(space),
         };
       }
       // An address, opened the way the app opens one: as a view when a plugin takes it. → whether one did.
@@ -245,9 +250,19 @@ export function mount(AM) {
     for (const f of frames()) { const v = shown(f); if (seen.get(f) !== v) { seen.set(f, v); post(f, { event: 'visible', data: v }); } }
   }
   const soon = () => setTimeout(tellVisible, 0); // after panes.js drew
+  const told = new WeakMap(); // frame -> the conversation it was last told, as text
+  function tellConv() {
+    for (const f of frames()) {
+      if (!said.has(f)) continue;
+      const found = findPane(f.closest('.pane').dataset.pane), c = found ? convFor(found.space) : null, sig = JSON.stringify(c);
+      if (told.get(f) !== sig) { told.set(f, sig); post(f, { event: 'conv', data: c }); }
+    }
+  }
   let lastSettings = '', lastLinks = '[]';
+  AM.on('select', tellConv);
   AM.on('state', () => {
     soon();
+    tellConv();
     for (const id of links.keys()) if (!findPane(id)) links.delete(id);
     deliver();
     const pat = JSON.stringify(patterns());
@@ -288,6 +303,8 @@ async function refresh(AM) {
   } catch {} finally { asking = false; if (again) { again = false; refresh(AM); } }
 }
 const SOURCE = { builtin: 'Built in', example: 'Example', user: 'Yours' };
+// A plugin's setup notes (manifest `help`): which are unfolded, and their Markdown once it was asked for.
+const helpOpen = new Set(), helpText = new Map(), helpAsked = new Set();
 const SEARCH_OVER = 8; // more plugins than this, and the list gets a field to find one
 
 export function mountPluginSettings(AM, box, nav) {
@@ -355,9 +372,12 @@ export function mountPluginSettings(AM, box, nav) {
         + (cmd ? `<div class="cmd"><span class="p">$</span><code>${esc(h.hint)}</code><button type="button" class="btn" data-plugin-copy="${esc(h.hint)}">${icon('copy')}Copy</button></div>` : '')
         + `<div class="acts">${again.replace('class="btn"', 'class="btn pri"')}${cmd ? `<button type="button" class="btn" data-plugin-term>${icon('term')}Open a terminal</button>` : h.hint ? `<a class="btn" href="${esc(h.hint)}" target="_blank" rel="noopener">${esc(h.hint.replace(/^https?:\/\//, ''))}</a>` : ''}</div></div>`;
     }
+    // How to set it up, in the plugin's own words (its manifest's `help`): folded until asked for, and there
+    // while the plugin is off too, since it is what says how to get it going.
+    const help = p.help ? `<details class="phelp" data-plugin-help="${esc(p.id)}"${helpOpen.has(p.id) ? ' open' : ''}><summary>${icon('chev')}How to set this up</summary><div class="phelpb">${helpText.has(p.id) ? helpText.get(p.id) : '<p class="dim">Loading…</p>'}</div></details>` : '';
     // A part of the page under its title. Off, it is there to be read, dimmed: nothing in it works yet.
     const part = (title, body, hint = '') => `<section class="ppart${off ? ' off' : ''}" data-part="${title.toLowerCase()}"><h4 class="sgh">${title}</h4>${hint}<div class="sgroup${off ? ' pdim' : ''}">${body}</div></section>`;
-    let out = warn + group(rows);
+    let out = warn + group(rows) + help;
     const sets = bad ? [] : Object.entries(p.settings);
     if (sets.length) out += part('Settings', sets.map(([k, s]) => row(esc(s.label), field(p, k, s), { sub: s.description ? note(esc(s.description)) : '', cls: 'pset' })).join(''), off ? '<p class="phint" data-plugin-offhint>Turn it on to configure.</p>' : '');
     if (!bad && p.cli) out += part('Commands', row('', '', { sub: `<ul class="pcmds">${Object.values(p.cli.verbs).map((v) => `<li><code>${esc(v.usage)}</code>${v.description ? ` <small>${esc(v.description)}</small>` : ''}</li>`).join('')}</ul>`, cls: 'pwide' }));
@@ -369,6 +389,38 @@ export function mountPluginSettings(AM, box, nav) {
       + row('Folder', p.enabled ? `<button type="button" class="btn" data-plugin-reload="${esc(p.id)}" title="Read the plugin's files again">Reload</button>` : '', { sub: `<small><code>${esc(p.dir)}</code></small>` }))}</section>`;
     return `<button type="button" class="pback" data-plugin-back>${icon('left')}Plugins</button><div class="pcard" data-plugin="${esc(p.id)}" data-status="${esc(p.status)}" data-on="${p.enabled ? 1 : 0}">${out}</div>`;
   }
+
+  // The notes are Markdown, made safe: links leave for a new tab, and a block of code gets a Copy button
+  // (a manifest to paste, a command to run).
+  function helpHtml(text) {
+    if (!window.marked || !window.DOMPurify) return `<pre>${esc(text)}</pre>`;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = window.DOMPurify.sanitize(window.marked.parse(String(text || ''), { gfm: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'img'] });
+    for (const a of tpl.content.querySelectorAll('a[href]')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); a.setAttribute('data-outside', ''); }
+    for (const pre of tpl.content.querySelectorAll('pre')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'pcode';
+      pre.replaceWith(wrap);
+      wrap.innerHTML = `<button type="button" class="btn" data-help-copy>${icon('copy')}Copy</button>`;
+      wrap.append(pre);
+    }
+    return tpl.innerHTML;
+  }
+  async function loadHelp(id) {
+    if (helpText.has(id) || helpAsked.has(id)) return;
+    helpAsked.add(id);
+    try { helpText.set(id, helpHtml((await send('GET', `/api/plugin/help?id=${encodeURIComponent(id)}`)).text)); }
+    catch (e) { helpText.set(id, `<p class="perr">${esc(e.message || 'Could not read the notes')}</p>`); setTimeout(() => helpText.delete(id), 3000); }
+    finally { helpAsked.delete(id); }
+    redraw();
+  }
+  // `toggle` does not bubble: it is caught on its way down.
+  box.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (drawing || !d.dataset || !d.dataset.pluginHelp) return;
+    const id = d.dataset.pluginHelp;
+    if (d.open) { helpOpen.add(id); loadHelp(id); } else helpOpen.delete(id);
+  }, true);
 
   const TYPED = /^(text|password|number|search)$/;
   const scroller = () => box.closest('.spage') || box;
@@ -422,8 +474,11 @@ export function mountPluginSettings(AM, box, nav) {
   const typed = (t) => {
     if (drawing || !t || !t.dataset || !t.dataset.pluginSet || !TYPED.test(t.type) || t.value === t.defaultValue) return;
     if (t.type === 'password' && !t.value) return;
+    const value = t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value;
     t.defaultValue = t.value;
-    save(t, t.type === 'number' ? (t.value === '' ? null : Number(t.value)) : t.value);
+    // A secret leaves the field as soon as it is on its way: the page does not keep it, focused or not.
+    if (t.type === 'password') { t.value = ''; t.defaultValue = ''; }
+    save(t, value);
   };
   box.addEventListener('focusout', (e) => typed(e.target));
   box.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) typed(e.target); };
@@ -433,8 +488,10 @@ export function mountPluginSettings(AM, box, nav) {
     const ln = e.target.closest('.plist .prow');
     if (ln) { if (!e.target.closest('[data-plugin-on]')) { const p = data.plugins.find((x) => x.id === ln.dataset.plugin); if (p) { nav.into(p.id, p.name); draw(); } } return; }
     const r = e.target.closest('[data-plugin-reload]');
-    if (r) return act(send('POST', '/api/plugin/reload', { id: r.dataset.pluginReload }).then(() => { AM.plugins.reload(r.dataset.pluginReload); toast('Reloaded'); }));
+    if (r) return act(send('POST', '/api/plugin/reload', { id: r.dataset.pluginReload }).then(() => { helpText.delete(r.dataset.pluginReload); AM.plugins.reload(r.dataset.pluginReload); toast('Reloaded'); }));
     if (e.target.closest('[data-plugin-check]')) return refresh(AM).then(() => toast('Checked again'));
+    const hc = e.target.closest('[data-help-copy]');
+    if (hc) { const code = hc.parentElement.querySelector('pre'); return navigator.clipboard.writeText(code ? code.textContent.replace(/\n$/, '') : '').then(() => toast('Copied'), () => toast('Could not copy')); }
     const cp = e.target.closest('[data-plugin-copy]');
     if (cp) return navigator.clipboard.writeText(cp.dataset.pluginCopy).then(() => toast(`Copied: ${cp.dataset.pluginCopy}`), () => toast('Could not copy'));
     // A terminal in the space on screen, to run the command in; Settings gets out of its way.

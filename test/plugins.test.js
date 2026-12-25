@@ -299,6 +299,35 @@ test('linkPattern: names, a narrowed name, the rest, a setting; and what it will
   assert.strictEqual(plugins.linkPattern('https://{settings.host}/g', { host: 'evil.example/x' }), null, 'a setting cannot widen the host into a path');
 });
 
+test('linkPattern: a host that opens with "*." is any host under it, and only under it', () => {
+  const p = plugins.linkPattern('https://*.chat.example/archives/:room/:at(p\\d+)', {}), re = new RegExp(p.re, 'i');
+  assert.deepStrictEqual({ ...re.exec('https://acme.chat.example/archives/R1/p12?thread=1#x').groups }, { room: 'R1', at: 'p12' });
+  assert.ok(re.test('https://a.b.Chat.Example/archives/R1/p12'));
+  for (const no of ['https://chat.example/archives/R1/p12', 'https://evilchat.example/archives/R1/p12', 'https://acme.chat.example.evil.io/archives/R1/p12', 'https://evil.io/acme.chat.example/archives/R1/p12', 'https://acme.chat.example/archives/R1', 'http://acme.chat.example/archives/R1/p12', 'https://a_b.chat.example/archives/R1/p12'])
+    assert.strictEqual(re.test(no), false, no);
+  for (const bad of ['https://*.example/g', 'https://*/g', 'https://a.*.example/g', 'https://**.a.example/g', 'https://*.{settings.host}/g'])
+    assert.strictEqual(plugins.linkPattern(bad, {}), null, bad);
+  assert.strictEqual(plugins.linkPattern('https://{settings.host}/g', { host: '*.dice.example' }), null, 'a setting cannot widen a host: only the manifest says "any host under"');
+});
+
+test('help: setup notes in Markdown, named by the manifest, read on or off, and only from the plugin\'s folder', () => {
+  const HELP = { ...DICE, 'plugin.json': { ...DICE['plugin.json'], help: 'SETUP.md' }, 'SETUP.md': '# Setting up\n\n1. Find a dealer.\n' };
+  const { P, user } = manager({ dice: HELP, plain: { 'plugin.json': { id: 'plain', name: 'Plain' } } });
+  assert.deepStrictEqual(P.list().map((x) => [x.id, x.help]), [['dice', true], ['plain', false]]);
+  assert.strictEqual(P.help('dice'), '# Setting up\n\n1. Find a dealer.\n', 'before it is turned on: it is what says how');
+  P.enable('dice', true);
+  assert.strictEqual(P.help('dice'), '# Setting up\n\n1. Find a dealer.\n');
+  assert.throws(() => P.help('plain'), { status: 404, message: 'the plain plugin has no setup notes' });
+  assert.throws(() => P.help('nope'), { status: 404 });
+  const dir = path.join(user, 'dice'), check = (help) => plugins.validate({ ...HELP['plugin.json'], help }, dir).errors;
+  assert.deepStrictEqual(check('SETUP.md'), []);
+  assert.deepStrictEqual(check('backend.js'), ['help: a Markdown file (.md)']);
+  assert.match(check('NOPE.md').join(), /help: no such file/);
+  assert.match(check('../../etc/passwd.md').join(), /help: /);
+  assert.strictEqual(plugins.validate(DICE['plugin.json'], dir).manifest.help, null);
+  P.close();
+});
+
 const LINKED = () => {
   const m = structuredClone(DICE['plugin.json']);
   m.settings.host = { type: 'string', label: 'Host', default: 'dice.example' };
@@ -437,6 +466,18 @@ test('ctx.agent and ctx.tell: asked of the server in the plugin\'s own name', as
   assert.deepStrictEqual(JSON.parse((await P.cli({ command: 'dc', verb: 'who', who: { terminal: 't7' } })).out[0]), { who: { terminal: 't7' }, agent: { terminal: 't7', title: 'Seven', agent: 'codex', status: 'idle' } });
 });
 
+test('ctx.notify: a notification to the user\'s devices, with only what a notification has', async () => {
+  const root = tmp(), state = tmp(), user = tmp(), sent = [];
+  made.push(root, state, user);
+  fs.mkdirSync(path.join(root, 'plugins', 'examples'), { recursive: true });
+  write(user, 'bell', { 'plugin.json': { id: 'bell', name: 'Bell', contributes: { backend: 'backend.js' } }, 'backend.js': 'exports.routes = (router, ctx) => { router.post("/ring", ({ body }) => ctx.notify(body)); };' });
+  const P = plugins.create({ ROOT: root, STATE: state, store: storeIn(state), dir: user, log: { log() {}, warn() {}, error() {} }, hooks: { notify: async (b) => { sent.push(b); return { sent: 2 }; } } });
+  P.enable('bell', true);
+  assert.deepStrictEqual(await P.handle('bell', 'POST', 'ring', { url: url(), body: { title: 'Bell', body: 'ding', space: 'sp1', url: '/x', terminal: 't1', icon: 'x' } }), { sent: 2 });
+  assert.deepStrictEqual(sent, [{ title: 'Bell', body: 'ding', space: 'sp1', url: '/x' }]);
+  P.close();
+});
+
 // ---------- the CLI's grammar ----------
 test('cli parse: a word that is no command of aimeros goes to the plugins, with its words as they came', () => {
   assert.deepStrictEqual(parse(['gh', 'pr', '123', '--space', 'Review', '--draft', '--background', '--title=PR'], { HC_TERMINAL_ID: 't7' }, '/w'), {
@@ -487,7 +528,7 @@ test('http', async (h) => {
   await h.test('the list: built-ins and the folder of the user, everything off', async () => {
     const { dir, plugins: list } = await t.get('/api/plugins');
     assert.strictEqual(dir, t.pluginsDir);
-    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['github', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
+    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['github', 'builtin', 'disabled'], ['slack', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
     assert.deepStrictEqual((await t.get('/api/state')).plugins, []);
     assert.strictEqual((await raw('/api/plugins/dice/roll')).status, 404);
     assert.strictEqual((await raw('/plugins/dice/board.html')).status, 404);
@@ -517,6 +558,10 @@ test('http', async (h) => {
     for (const p2 of ['/api/state', '/api/plugins?health=1', '/api/settings']) assert.ok(!(await (await raw(p2)).text()).includes('hunter2'), `${p2} must not carry the secret`);
     assert.strictEqual((await t.get('/api/plugins/dice/roll')).key, 'hunter2');
     assert.deepStrictEqual(await t.get('/api/plugin/skill?id=dice'), { id: 'dice', text: '# Dice\n\n`aimeros dc board <game>` opens the board.\n' });
+    // Setup notes: a plugin that has none says so; one that has them gives them, on or off.
+    assert.strictEqual((await raw('/api/plugin/help?id=dice')).status, 404);
+    assert.strictEqual((await raw('/api/plugin/help?id=nope')).status, 404);
+    assert.match((await t.get('/api/plugin/help?id=slack')).text, /### 1\. Create the app/);
   });
 
   await h.test('view files: served sandboxed from views/ and from nowhere else', async () => {

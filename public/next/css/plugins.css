@@ -26,6 +26,26 @@
 #plugins .pwarn .btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 #plugins .pwarn .btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #plugins .pwarn .btn.pri { background: var(--acc); border-color: transparent; color: var(--acc-fg, #fff); }
+/* The plugin's setup notes: folded under its header, Markdown inside. */
+#plugins .phelp { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+#plugins .phelp > summary { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px 0 10px; cursor: pointer; list-style: none; font: 600 13.5px var(--sans); color: var(--acc); user-select: none; }
+#plugins .phelp > summary::-webkit-details-marker { display: none; }
+#plugins .phelp > summary svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+#plugins .phelp[open] > summary svg { transform: rotate(90deg); }
+#plugins .phelpb { padding: 2px 16px 12px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.55; color: var(--fg-2); overflow-wrap: anywhere; }
+#plugins .phelpb :is(h1, h2, h3) { margin: 14px 0 6px; font-size: 14px; font-weight: 650; color: var(--fg); }
+#plugins .phelpb :is(p, ul, ol) { margin: 8px 0; }
+#plugins .phelpb :is(ul, ol) { padding-left: 22px; }
+#plugins .phelpb li { margin: 4px 0; }
+#plugins .phelpb :is(b, strong) { color: var(--fg); font-weight: 650; }
+#plugins .phelpb a { color: var(--acc); }
+#plugins .phelpb code { font: 12px var(--mono); color: var(--fg); background: var(--surface-2); border-radius: 5px; padding: 1px 5px; }
+#plugins .phelpb .pcode { position: relative; margin: 8px 0; }
+#plugins .phelpb pre { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); }
+#plugins .phelpb pre code { background: none; padding: 0; white-space: pre; }
+#plugins .phelpb .pcode .btn { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: 12px; }
+#plugins .phelpb .pcode .btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#plugins .phelpb .perr { display: block; }
 #plugins .pset .tog:disabled { opacity: .55; cursor: default; }
 #plugins .pver { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); white-space: nowrap; }
 #plugins .pstat { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--surface-2); color: var(--fg-3); white-space: nowrap; }

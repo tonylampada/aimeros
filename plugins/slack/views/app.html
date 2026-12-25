@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slack</title>
+<link rel="stylesheet" href="/assets/aimeros-plugin.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<!-- The Slack plugin's one page: a thread, the inbox or search, by the view the pane names. lib.js works things
+     out (no DOM); app.js holds the state, asks the plugin's backend through the bridge and acts on clicks. -->
+<body>
+<div class="app" id="app"><div class="empty wait"><span class="spinner"></span>Loading…</div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="/assets/aimeros-plugin.js"></script>
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

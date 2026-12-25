@@ -5,7 +5,8 @@
 //   const A = window.aimeros;
 //   await A.ready;                         // → { plugin, view, params, settings, theme, space, pane, phone, visible }
 //   A.params, A.settings, A.theme, A.space, A.pane, A.plugin, A.phone, A.visible     // the same, kept current
-//   A.on('theme' | 'settings' | 'visible' | 'file', fn)
+//   A.on('theme' | 'settings' | 'visible' | 'file' | 'link' | 'conv', fn)
+//   A.conv                                 // { terminal, title }: the conversation on screen in this space, or null
 //   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
 //   await A.openPane('view', { id: 7 }, { title, background })    // another view of this plugin, as a pane
@@ -29,7 +30,7 @@
   const waiting = new Map();
   const handlers = {};
   let seq = 0;
-  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null };
+  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null, conv: null };
   let taken = []; // the addresses the plugins that are on take, as regular expressions
 
   function paint(theme) {
@@ -40,7 +41,7 @@
     root.dataset.theme = theme.key || '';
   }
   function take(info) {
-    for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible', 'link']) if (k in info) A[k] = info[k];
+    for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible', 'link', 'conv']) if (k in info) A[k] = info[k];
     if (Array.isArray(info.links)) learn(info.links);
     paint(A.theme);
   }
@@ -72,6 +73,7 @@
     else if (m.event === 'visible') A.visible = !!m.data;
     else if (m.event === 'links') learn(Array.isArray(m.data) ? m.data : []);
     else if (m.event === 'link') A.link = m.data && m.data.url;
+    else if (m.event === 'conv') A.conv = m.data || null;
     emit(m.event, m.data);
   });
 
