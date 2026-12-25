@@ -200,6 +200,15 @@ export function mount(AM) {
         if (typeof m.link === 'string' && /^https?:\/\//i.test(m.link)) { if (links.get(pane.id) !== m.link) { links.set(pane.id, m.link); AM.emit('plugins'); } }
         else if (m.link === null && links.delete(pane.id)) AM.emit('plugins');
         if (title && title !== pane.title) await send('POST', '/api/pane/rename', { space: space.id, pane: pane.id, title });
+        // What the pane shows now, as its view says it: the target changes under the frame, which stays as it
+        // is. The pane's node already carries the new address when the state comes, so it is not drawn again.
+        if (m.params && typeof m.params === 'object') {
+          const n = frame.closest('.pane'), was = n.dataset.url, url = formatTarget(id, hit.t.view, m.params);
+          if (url !== pane.url) {
+            n.dataset.url = url;
+            try { await send('POST', '/api/pane/params', { space: space.id, pane: pane.id, params: m.params }); } catch (e) { n.dataset.url = was; throw e; }
+          }
+        }
         return true;
       }
       case 'toast': toast(String(m.text || '').slice(0, 300)); return true;

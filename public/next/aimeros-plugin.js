@@ -11,7 +11,8 @@
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
 //   await A.openPane('view', { id: 7 }, { title, background })    // another view of this plugin, as a pane
 //   await A.openPane('https://example.com')                       // or a web page
-//   A.setPane({ title, link })             // this pane's handle; `link` is the "open in browser" address
+//   A.setPane({ title, link, params })     // this pane's handle; `link` is the "open in browser" address; `params`
+//                                          // is what the pane shows now: a page loaded again starts the view with them
 //   A.toast('Saved')
 //   await A.store.get('key'), A.store.set('key', value)           // small values kept in this browser, per plugin
 //   await A.file.read()                    // a view bound to a file (`file: true`): → { text, version, editable }
@@ -90,7 +91,10 @@
     get: (path, q) => call('fetch', { path: path + query(q), method: 'GET' }).then(asked),
     post: (path, body) => call('fetch', { path, method: 'POST', body: body || {} }).then(asked),
     openPane: (view, params, opts) => call('openPane', { view, params: params || {}, ...(opts || {}) }),
-    setPane: (to) => call('setPane', to || {}),
+    setPane: (to) => {
+      if (to && to.params && typeof to.params === 'object') A.params = Object.fromEntries(Object.entries(to.params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
+      return call('setPane', to || {});
+    },
     // An address, opened the way the app opens one: as a view in a pane when a plugin that is on takes it
     // (→ true). When none does (→ false) nothing happened, and the view opens it itself.
     openLink: (url) => call('openLink', { url: String(url) }),

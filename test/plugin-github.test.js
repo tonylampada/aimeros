@@ -97,6 +97,10 @@ test('shape.issue and shape.rows', () => {
   assert.deepStrictEqual(shape.rows(l.asked).map((r) => [r.repo, r.n, r.state, r.checks, r.review, r.comments]), [['acme/rocket', 12, 'open', 'fail', 'changes_requested', 1]], 'a search hit that is no pull request is left out');
   assert.deepStrictEqual(shape.rows(l.mine).map((r) => [r.n, r.state, r.checks]), [[15, 'draft', 'pending']]);
   assert.deepStrictEqual(shape.rows(l.here).map((r) => r.checks), ['fail', 'none']);
+  // A row carries its labels with GitHub's colours, and says when it is no longer open (a search may ask for those).
+  const hit = (more) => shape.rows({ nodes: [{ ...l.mine.nodes[0], ...more }] })[0];
+  assert.deepStrictEqual(hit({ labels: { nodes: [{ name: 'bot-deps', color: '0e8a16' }, { name: 'needs a human', color: 'ededed' }] } }).labels, [{ name: 'bot-deps', color: '0e8a16' }, { name: 'needs a human', color: 'ededed' }]);
+  assert.deepStrictEqual([hit({}).labels, hit({ state: 'MERGED' }).state, hit({ state: 'CLOSED', isDraft: false }).state], [[], 'merged', 'closed']);
 });
 
 test('isGenerated: lock files, build output and snapshots, not the code beside them', () => {
@@ -265,6 +269,38 @@ test('backend', async (h) => {
     await assert.rejects(() => t.get(`${G}/prs/page?list=here&after=c50`), { status: 400, message: /need repo/ });
   });
 
+  // "acme" and its bot are made up (fake-gh.js): 64 pull requests of app/acme-bot in four repositories, six of a person's.
+  await h.test('a search of the user\'s own: one list across repositories, with each row\'s labels, a page at a time', async () => {
+    const BOT = 'org:acme author:app/acme-bot', at = (q, more = '') => t.get(`${G}/prs?q=${encodeURIComponent(q)}${more}`);
+    const qs = () => calls().map((c) => c.args.find((a) => a.startsWith('q=')).slice(2)).filter((q) => !/@me/.test(q));
+    reset();
+    const all = await at(BOT);
+    assert.deepStrictEqual([all.q, all.repo, all.found.length, all.pages.found, all.failed], [BOT, null, 50, { total: 64, cursor: 'c50' }, {}]);
+    assert.deepStrictEqual([...new Set(all.found.map((p) => p.repo))].sort(), ['acme/docs-site', 'acme/launchpad', 'acme/rocket', 'acme/telemetry'], 'the rows say which repository each is in');
+    assert.deepStrictEqual([all.found[0].n, all.found[0].author, all.found[0].labels], [2000, { login: 'acme-bot', avatar: null, bot: true }, [{ name: 'bot-flaky-tests', color: 'd93f0b' }, { name: 'automerge', color: 'fbca04' }]]);
+    assert.ok(all.found.every((p) => p.labels.length >= 1), 'every row has the label that says its kind');
+    assert.deepStrictEqual(qs(), [`is:pr is:open ${BOT} sort:updated-desc`], 'pull requests, open, the last touched first: only what the words leave unsaid');
+    // The next page, and a label more.
+    const two = await t.get(`${G}/prs/page?list=found&q=${encodeURIComponent(BOT)}&after=c50`);
+    assert.deepStrictEqual([two.rows.length, two.total, two.cursor, two.rows.at(-1).n], [14, 64, null, 1937]);
+    const deps = await at(`${BOT} label:bot-deps`);
+    assert.deepStrictEqual([deps.pages.found.total, deps.found.every((p) => p.labels.some((x) => x.name === 'bot-deps'))], [21, true]);
+    assert.strictEqual((await at('org:acme label:"needs a human"')).pages.found.total, 1, 'a label with a space, in quotes');
+    assert.strictEqual((await at('org:acme')).pages.found.total, 70);
+    // What the words say themselves is not said twice.
+    reset();
+    await at('org:acme is:merged sort:created-asc');
+    await at('type:pr state:closed org:acme');
+    await at('-is:open org:acme');
+    assert.deepStrictEqual(qs(), ['is:pr org:acme is:merged sort:created-asc', 'type:pr state:closed org:acme sort:updated-desc', 'is:pr -is:open org:acme sort:updated-desc']);
+    // Kept to a repository, the repository's list is that search already.
+    reset();
+    const kept = await at('label:bug', '&repo=kestrel-labs/depot&scope=repo');
+    assert.deepStrictEqual([kept.found, kept.pages.found, kept.pages.here.total, qs().filter((q) => !/repo:/.test(q))], [[], undefined, 12, []]);
+    assert.deepStrictEqual([(await t.get(`${G}/prs`)).found, (await t.get(`${G}/prs`)).pages.found], [[], undefined], 'no words, no such list');
+    await assert.rejects(() => t.get(`${G}/prs/page?list=found&after=c50`), { status: 400, message: /need q/ });
+  });
+
   await h.test('what this machine remembers of a pull request: viewed files and comments not yet sent', async () => {
     assert.deepStrictEqual(await t.get(`${G}/pr/local?${PR}`), { viewed: {}, drafts: [] });
     await t.api(`${G}/pr/local`, { repo: 'acme/rocket', n: 12, viewed: { 'src/engine.js': 'aaaaaaa', 'docs/nozzle.md': 'aaaaaaa' } });
@@ -388,6 +424,26 @@ test('backend', async (h) => {
     assert.deepStrictEqual((await open(['gh', 'pr', 'https://github.com/acme/rocket/issues/8']))[2], 'plugin:github/issue?n=8&repo=acme/rocket');
     assert.deepStrictEqual(await open(['gh', 'prs']), ['plugin', 'Pull requests', 'plugin:github/prs']);
     assert.deepStrictEqual((await open(['gh', 'prs', 'acme/rocket']))[2], 'plugin:github/prs?repo=acme/rocket');
+    // --search: the list opens on a search, which is the pane's `q`. The same search twice is one pane.
+    assert.deepStrictEqual(await open(['gh', 'prs', '--search', 'org:acme  author:app/acme-bot']), ['plugin', 'Pull requests', 'plugin:github/prs?q=org:acme%20author:app/acme-bot']);
+    assert.deepStrictEqual((await open(['gh', 'prs', '--search=org:acme author:app/acme-bot']))[2], 'plugin:github/prs?q=org:acme%20author:app/acme-bot');
+    assert.deepStrictEqual((await open(['gh', 'prs', '--search', 'label:"needs a human"', 'acme/rocket']))[2], 'plugin:github/prs?q=label:%22needs%20a%20human%22&repo=acme/rocket');
+    assert.strictEqual((await t.get(`/api/pane/list?space=${space}`)).panes.filter((p) => /github\/prs\?q=org/.test(p.url)).length, 1);
+    for (const [args, said] of [[['gh', 'prs', '--search'], /--search needs a query: aimeros gh prs \[owner\/repo\] \[--search "<query>"\]/], [['gh', 'prs', '--search', '  '], /--search needs a query/], [['gh', 'prs', '--search', 'x'.repeat(201)], /200 characters at most/], [['gh', 'prs', 'a/b', 'c/d'], /aimeros gh prs \[owner\/repo\]/]]) {
+      const r = await run(args);
+      assert.strictEqual(r.code, 1, args.join(' ').slice(0, 40));
+      assert.match(r.stderr, said);
+    }
+
+    // A view says what its pane shows now (A.setPane({ params })): the pane's target follows, the pane stays.
+    const panes = async () => (await t.get(`/api/pane/list?space=${space}`)).panes;
+    const list = (await panes()).find((p) => p.url === 'plugin:github/prs?q=org:acme%20author:app/acme-bot');
+    const moved = await t.api('/api/pane/params', { space, pane: list.id, params: { q: 'org:acme label:bot-deps', repo: '', n: null } });
+    assert.deepStrictEqual(moved, { id: list.id, url: 'plugin:github/prs?q=org:acme%20label:bot-deps' });
+    assert.deepStrictEqual((await panes()).filter((p) => p.id === list.id).map((p) => [p.kind, p.title, p.url]), [['plugin', 'Pull requests', 'plugin:github/prs?q=org:acme%20label:bot-deps']]);
+    await assert.rejects(() => t.api('/api/pane/params', { space, pane: list.id, params: { repo: 'acme/rocket' } }), { status: 409, message: /another pane of this space already shows that/ });
+    await assert.rejects(() => t.api('/api/pane/params', { space, pane: 'nope', params: {} }), { status: 404, message: /no plugin pane "nope"/ });
+    await assert.rejects(() => t.api('/api/pane/params', { space, pane: list.id, params: { q: 'x'.repeat(2100) } }), { status: 400, message: /2000 characters/ });
 
     const none = await run(['gh', 'pr', '34']);
     assert.strictEqual(none.code, 1);
@@ -413,7 +469,8 @@ test('backend', async (h) => {
       assert.match(r.stderr, said);
     }
     assert.match((await run(['plugins'])).stdout, /^github {2}enabled {2}GitHub 1\.0\.0 .*\n {2}aimeros gh pr <url \| owner\/repo#n \| n> {3}Open a pull request beside the conversation/m);
-    assert.match((await run(['plugins', 'skill', 'github'])).stdout, /^# GitHub plugin/);
+    assert.match((await run(['plugins'])).stdout, /^ {2}aimeros gh prs \[owner\/repo\] \[--search "<query>"\] {3}Open the list/m);
+    assert.match((await run(['plugins', 'skill', 'github'])).stdout, /^# GitHub plugin[^]*aimeros gh prs --search "/);
   });
 
   await h.test('the view files are served, and the secret in a remote never is', async () => {

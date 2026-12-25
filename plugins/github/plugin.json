@@ -141,8 +141,8 @@
           "description": "Open an issue"
         },
         "prs": {
-          "usage": "aimeros gh prs [owner/repo]",
-          "description": "Open the list: review requests, yours, and the repo's open ones"
+          "usage": "aimeros gh prs [owner/repo] [--search \"<query>\"]",
+          "description": "Open the list: review requests, yours, the repo's open ones, or a search of GitHub's across repos"
         }
       }
     },

@@ -306,7 +306,13 @@
     for (const p of rows) g[p.state === 'draft' ? 3 : p.review === 'changes_requested' ? 1 : p.review === 'approved' ? 0 : 2][2].push(p);
     return g.filter((x) => x[2].length);
   }
-  const reviewWord = (p) => (p.state === 'draft' ? ['', 'Draft'] : p.review === 'approved' ? ['ok', 'Approved'] : p.review === 'changes_requested' ? ['bad', 'Changes requested'] : p.review === 'review_required' ? ['', 'Review required'] : ['', 'No reviews yet']);
+  const reviewWord = (p) => (p.state === 'merged' ? ['', 'Merged'] : p.state === 'closed' ? ['', 'Closed'] : p.state === 'draft' ? ['', 'Draft'] : p.review === 'approved' ? ['ok', 'Approved'] : p.review === 'changes_requested' ? ['bad', 'Changes requested'] : p.review === 'review_required' ? ['', 'Review required'] : ['', 'No reviews yet']);
+  // The search with one more label in it, as GitHub writes one: label:bug, label:"good first issue". Once.
+  function withLabel(q, name) {
+    const s = String(q || '').replace(/\s+/g, ' ').trim(), n = String(name || '').replace(/"/g, '').trim();
+    const word = `label:${/\s/.test(n) ? `"${n}"` : n}`;
+    return !n || ` ${s.toLowerCase()} `.includes(` ${word.toLowerCase()} `) ? s : `${s} ${word}`.trim();
+  }
   const checkWord = (s) => ({ pass: ['ok', 'check', 'Checks pass'], fail: ['bad', 'x', 'Failing'], pending: ['warn', 'clock', 'Running'] }[s] || null);
 
   // The next file that is not viewed, after `from` and then from the top; -1 when all are.
@@ -368,5 +374,5 @@
   const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
 
   Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
-    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
+    checkLine, reviewLine, mineGroups, reviewWord, checkWord, withLabel, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
 })(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));

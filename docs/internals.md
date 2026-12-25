@@ -167,6 +167,7 @@ module.exports = (ctx) => {
 | `POST /api/pane/close` | `{space\|terminal, pane}` | `{id}` |
 | `POST /api/pane/rename` | `{space\|terminal, pane, title}` | `{id}` |
 | `POST /api/pane/order` | `{space, ids}` | `{ok}` |
+| `POST /api/pane/params` | `{space\|terminal, pane, params}` | `{id, url}`: a plugin's pane becomes the same view with these params (`A.setPane({ params })`); 409 when another pane of the space is that target |
 | `GET /pane/<id>/raw` | | the pane's file |
 | `GET /pane/<id>/f/<relpath>` | | a file under the pane file's folder |
 | `GET /api/files/list` | `?space=\|terminal=&dir=&hidden=1` | `{folder, dir, git, entries: [{name, dir, link?}]}`: one folder, folders first |

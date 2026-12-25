@@ -238,10 +238,15 @@ function make(ctx) {
       // `q` is what the user typed in the list's search: free text and GitHub's own qualifiers (author:, label:,
       // draft:false), added to each list's search. `scope=repo` keeps mine and asked to the repository too. Each
       // list comes a page of PAGE at a time, with how many there are in all and the cursor of the next page.
+      // With words and no repository to keep to there is a fourth list, `found`: the words alone, as GitHub's own
+      // search takes them, so one list across repositories (org:acme author:app/acme-bot). It assumes only what a
+      // list of pull requests does when the words do not say: pull requests, open ones, the last touched first.
       const OPEN = 'is:pr is:open archived:false sort:updated-desc';
-      const LISTS = { mine: () => 'author:@me', asked: () => 'review-requested:@me', here: (repo) => `repo:${repo}` };
+      const LISTS = { mine: () => 'author:@me', asked: () => 'review-requested:@me', here: (repo) => `repo:${repo}`, found: () => '' };
       const typed = (q) => String(q || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-      const listQuery = (name, repo, scoped, text) => [OPEN, LISTS[name](repo), scoped && repo && name !== 'here' ? `repo:${repo}` : '', text].filter(Boolean).join(' ');
+      const says = (text, re) => new RegExp(`(^|\\s)-?(${re})`, 'i').test(text);
+      const anywhere = (text) => [says(text, '(is|type):(pr|pull-request)\\b') ? '' : 'is:pr', says(text, 'is:(open|closed|merged|unmerged)\\b|state:') ? '' : 'is:open', text, says(text, 'sort:') ? '' : 'sort:updated-desc'].filter(Boolean).join(' ');
+      const listQuery = (name, repo, scoped, text) => (name === 'found' ? anywhere(text) : [OPEN, LISTS[name](repo), scoped && repo && name !== 'here' ? `repo:${repo}` : '', text].filter(Boolean).join(' '));
       // One page, kept on its own: asking for the next one never reads the first again.
       const listPage = (q, after, fresh) => meta.get(`prs ${gh.host()} ${q}${after ? ` after ${after}` : ''}`, fresh, async () => shape.page((await gh.graphql(Q.SEARCH, { q, first: PAGE, ...(after ? { after } : {}) })).search));
       const repoOf = async (query) => {
@@ -253,21 +258,22 @@ function make(ctx) {
         const repo = await repoOf(query), text = typed(query.q), scoped = query.scope === 'repo';
         // Three lists, three calls at once, each kept on its own: one that fails or is slow costs only itself.
         const list = (name) => listPage(listQuery(name, repo, scoped, text), null, !!query.fresh).then((page) => ({ name, page }), (error) => ({ name, error }));
-        const got = await Promise.all([list('mine'), list('asked'), ...(repo ? [list('here')] : [])]);
+        const got = await Promise.all([list('mine'), list('asked'), ...(repo ? [list('here')] : []), ...(text && !(scoped && repo) ? [list('found')] : [])]);
         const failed = got.filter((g) => g.error);
         // Not logged in, or nothing came at all: that is the answer. One list missing: the others still show.
         if (failed.length && (failed.length === got.length || failed[0].error.reason !== 'github')) throw failed[0].error;
-        const out = { repo, viewer: (await gh.status()).user, q: text, scope: scoped && repo ? 'repo' : 'all', mine: [], asked: [], here: [], pages: {}, failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
+        const out = { repo, viewer: (await gh.status()).user, q: text, scope: scoped && repo ? 'repo' : 'all', mine: [], asked: [], here: [], found: [], pages: {}, failed: Object.fromEntries(failed.map((g) => [g.name, g.error.message])) };
         for (const g of got) if (!g.error) { out[g.name] = g.page.rows; out.pages[g.name] = { total: g.page.total, cursor: g.page.cursor }; }
         return out;
       });
       // The next page of one list: the same search, after the cursor the page before ended on.
       router.get('/prs/page', async ({ query }) => {
-        if (!LISTS[query.list]) throw fail(400, 'need list: mine, asked or here');
+        if (!LISTS[query.list]) throw fail(400, 'need list: mine, asked, here or found');
         const after = String(query.after || '');
         if (!after || after.length > 200) throw fail(400, 'need after: the cursor of the page before');
         const repo = await repoOf(query);
         if (query.list === 'here' && !repo) throw fail(400, 'need repo: owner/repo');
+        if (query.list === 'found' && !typed(query.q)) throw fail(400, 'need q: what to search for');
         return listPage(listQuery(query.list, repo, query.scope === 'repo', typed(query.q)), after, !!query.fresh);
       });
 
@@ -331,12 +337,22 @@ let live = null;
 exports.routes = (router, ctx) => { live = make(ctx); live.routes(router); };
 exports.dispose = () => { live = null; };
 
-// aimeros gh pr <ref> | issue <ref> | prs [owner/repo]. A number alone is a pull request or issue of the
-// repository the caller's folder (else the space's) was cloned from. A URL says itself which of the two it is.
+// aimeros gh pr <ref> | issue <ref> | prs [owner/repo] [--search "<query>"]. A number alone is a pull request
+// or issue of the repository the caller's folder (else the space's) was cloned from. A URL says itself which of
+// the two it is. --search opens the list on a search of GitHub's: its words are the list's search field (`q`).
 exports.cli = async (verb, { args, cwd, who }, ctx) => {
   if (verb === 'prs') {
-    if (args.length > 1 || (args[0] && !isRepo(args[0]))) throw ctx.fail(400, 'aimeros gh prs [owner/repo]');
-    return { open: { view: 'prs', params: args[0] ? { repo: args[0] } : {} } };
+    const usage = 'aimeros gh prs [owner/repo] [--search "<query>"]', words = [];
+    let q = null;
+    for (let i = 0; i < args.length; i++) {
+      const m = /^--search(?:=([^]*))?$/.exec(args[i]);
+      if (!m) { words.push(args[i]); continue; }
+      q = (m[1] != null ? m[1] : args[++i] || '').replace(/\s+/g, ' ').trim();
+      if (!q) throw ctx.fail(400, `--search needs a query: ${usage}`);
+      if (q.length > 200) throw ctx.fail(400, '--search: 200 characters at most');
+    }
+    if (words.length > 1 || (words[0] && !isRepo(words[0]))) throw ctx.fail(400, usage);
+    return { open: { view: 'prs', params: { ...(words[0] ? { repo: words[0] } : {}), ...(q ? { q } : {}) } } };
   }
   if (verb !== 'pr' && verb !== 'issue') return undefined;
   if (args.length !== 1) throw ctx.fail(400, `aimeros gh ${verb} <${USAGE}>`);

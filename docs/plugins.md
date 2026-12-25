@@ -140,7 +140,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
 | `await A.openPane(view, params, { title, background })` | Opens another view of this plugin as a pane, or a web page when `view` is an `http(s)` address. |
 | `await A.openLink(url)` | Opens a web address the way the app does: as a pane when a plugin that is on takes it → `true`; else nothing happened → `false`, and the view opens it itself (`window.open`). |
-| `A.setPane({ title, link })` | Names this pane's handle; `link` is where "open in the browser" leads. |
+| `A.setPane({ title, link, params })` | Names this pane's handle; `link` is where "open in the browser" leads. `params` says what the pane shows now (a search, a filter, a tab): the pane's target becomes this view with them, the frame stays as it is, `A.params` follows, and a page loaded again starts the view there. Refused when another pane of the space already shows that, and for a view of a file. |
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
 | `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
@@ -470,6 +470,8 @@ aimeros gh pr owner/repo#123            # or named
 aimeros gh pr https://github.com/owner/repo/pull/123
 aimeros gh issue 45
 aimeros gh prs                          # yours, the ones waiting for your review, the repository's open ones
+aimeros gh prs --search "org:acme author:app/acme-bot"   # one list across repositories: a search of GitHub's
+aimeros gh prs --search "org:acme author:app/acme-bot label:bot-deps"
 ```
 
 The views (`plugins/github/views`, one page for the three):
@@ -481,6 +483,8 @@ The views (`plugins/github/views`, one page for the three):
 - **Long names.** In a list a folder wraps after a `/` and a name at a `.`, `-`, `_` or a capital, never inside a word, and nothing is cut. Above a diff the path is one line (two on a phone: the folder, then the name alone): what does not fit is measured and cut, the folder at its start and then the name in its middle so that its end stays (`.test.tsx`), again when the width or the font changes. A click or a tap on it shows the whole path, to copy or to open on GitHub.
 - **Keys** in the diff: `j` `k` file, `n` `p` comment, `v` viewed, `u` `s` unified or split, `r` review, `Esc` closes.
 - **An issue** and **the list** (review requests, yours, the repository's open ones). Each list is a search on GitHub, fifty at a time: its header says how many there are in all ("50 of 512"), and "Load more" at its end asks for the next page by the cursor of the one before (`GET /prs/page`), each page cached on its own. The field at the top is added to that search, once the typing pauses or on Enter: words, and GitHub's own qualifiers (`author:`, `label:`, `draft:false`); the filter in force is shown under it, with Clear. With a repository picked, yours and the review requests are searched inside it too, so the counts are of what is shown.
+- **A search across repositories.** With words in the field and no repository picked there is a third list, **All**: the words alone, as GitHub's own search takes them (`org:acme author:app/acme-bot`, `label:bot-deps`, `is:merged`), in any repository. It adds only what a list of pull requests assumes when the words do not say: `is:pr`, `is:open` (unless they have `is:open|closed|merged|unmerged` or `state:`) and `sort:updated-desc` (unless they have `sort:`). `aimeros gh prs --search "<query>"` opens the list on it. The search is the pane's `q` (`plugin:github/prs?q=…`): the field shows it, typing in the field changes it (`A.setPane({ params })`), and a page loaded again finds the list on it.
+- **Labels.** Every row of every list shows the pull request's labels (the first ten, asked in the same search), each a tint of its GitHub colour so it reads on a dark theme and on a light one; they wrap under the row. A click on one adds `label:<name>` to the search. A row says its repository with the owner (`acme/rocket#12`) when the list spans more than one, and "Merged" or "Closed" when a search asked for those.
 - **Pointing at a thing** (the target in the address line; "What the user points at") names it in full, with its address on GitHub: a line of the diff is "PR #482 · src/queue/retry.ts · line 12 (+)" and its code; a comment of a thread is the file and line, who wrote it and what; a check is its name, its state, the step that failed and the address of its log; a file, a commit, a comment, a review and the description say whose and of which pull request or issue; a row of the list, a linked card and a title are "owner/repo#N · title". Anything else is the block of text, as in any pane.
 - Every view has "Open on GitHub".
 

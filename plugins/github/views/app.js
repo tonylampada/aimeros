@@ -183,6 +183,8 @@ async function loadList(fresh) {
     if (seq !== listSeq) return;
     Object.assign(D, { list: l, viewer: l.viewer, err: null, at: Date.now() });
     A.setPane({ title: 'Pull requests' }).catch(() => {});
+    // The search is the pane's own (its `q`): a page loaded again, or the app opened elsewhere, finds the list on it.
+    if ((A.params.q || '') !== q) A.setPane({ params: { repo: A.params.repo, q } }).catch(() => {});
   } catch (e) { if (seq !== listSeq) return; if (D.list) say(e.message, 1); else D.err = e; }
   S.loading = false; S.lmore = null; render(was != null && was !== q); // other words: the answer is read from its top
 }
@@ -426,6 +428,8 @@ const ACT = {
   'ck-chat': (d) => { const c = D.pr.checks.items.find((x) => checkKey(x) === d.id); A.sendToConversation(GH.chatCheck({ repo: D.repo, n: D.n }, c, D.checks[d.id])); say('Sent the failing log to the chat'); },
   lseg: (d) => { S.lseg = d.v; }, lscope: (d) => { if (S.lscope !== d.v) { S.lscope = d.v; loadList(); } },
   lmore: (d) => loadMore(d.l), 'lq-clear': () => { S.lq = ''; loadList(); },
+  // A label of a row: the search keeps to it too.
+  llabel: (d) => { const q = GH.withLabel(S.lq, d.l); if (q !== S.lq.trim()) { S.lq = q; loadList(); } },
   'post-comment': () => {
     const body = S.cdraft.trim(); if (!body) return say('Write something first', 1);
     send(async () => { await A.post('/issue/comment', { ...Q(), body }); S.cdraft = ''; await load(true); }, () => say(`Comment posted to #${D.n}`));
@@ -528,6 +532,8 @@ addEventListener('resize', layout);
   Object.assign(D, { kind: A.view === 'issue' ? 'issue' : A.view === 'prs' ? 'prs' : 'pr', repo: p.repo || '', n: Number(p.n) || 0 });
   S.dview = (A.settings || {}).layout === 'split' ? 'split' : 'unified';
   if (D.kind === 'prs' && p.repo) S.lscope = 'repo';
+  // Opened on a search (aimeros gh prs --search "…"): the field says it, and the list is what it finds.
+  if (D.kind === 'prs' && p.q) { S.lq = String(p.q); S.lseg = 'found'; }
   D.origin = `https://${String((A.settings || {}).host || 'github.com').trim() || 'github.com'}`;
   D.want = A.link || null;
   A.on('link', (d) => { D.want = d && d.url; applyLink(); });
@@ -544,7 +550,7 @@ addEventListener('resize', layout);
   await load();
   // Checks that are still running are asked again while the pane is the one showing and nobody is writing.
   // Not either while a list has more than its first page on screen or is being searched: a refresh starts it over.
-  const paged = () => D.kind === 'prs' && D.list && (S.lmore || ['mine', 'asked', 'here'].some((k) => D.list.pages && D.list.pages[k] && D.list[k].length > 50));
+  const paged = () => D.kind === 'prs' && D.list && (S.lmore || ['mine', 'asked', 'here', 'found'].some((k) => D.list.pages && D.list.pages[k] && D.list[k].length > 50));
   const idle = () => !S.busy && !S.rv && !S.compose && !S.reply && !S.sel && !drag && !paged() && !(document.activeElement && document.activeElement.matches('textarea, input'));
   setInterval(() => { if (A.visible !== false && D.kind === 'pr' && D.pr && D.pr.checks.pending && idle()) loadPr(true); }, 30000);
   A.on('visible', (v) => { if (v && D.at && Date.now() - D.at > 60000 && idle()) load(); });

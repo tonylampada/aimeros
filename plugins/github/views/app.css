@@ -560,6 +560,13 @@ button.gap:hover { background: var(--acc-soft); color: var(--fg); }
 .pr .chips { grid-column: 2 / -1; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; align-items: center; }
 .pr time { font-size: calc(12px * var(--ts)); color: var(--fg-3); white-space: nowrap; padding-top: 2px; }
 .pr .av { grid-row: span 2; margin-top: 1px; }
+/* the labels of a row, under its chips: as many lines as they need; a click searches for the label too */
+.pr .labs { grid-column: 2 / -1; margin-top: 5px; gap: 5px; min-width: 0; }
+.pr .lb { display: inline-block; max-width: 100%; height: 20px; line-height: 18px; padding: 0 8px; font-size: calc(11px * var(--ts, 1)); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+/* the name is in the theme's own ink, whatever the label's colour (a pale yellow on a light theme): the colour is the dot and the tint */
+.pr .lb::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 18%, transparent); }
+.pr .lb:hover { border-color: color-mix(in srgb, var(--c) 70%, transparent); background: color-mix(in srgb, var(--c) 28%, transparent); }
+.phone .pr .lb { height: 24px; line-height: 22px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } .scr { scroll-behavior: auto; } }
 

@@ -151,6 +151,16 @@ test('Send to chat: a thread with its code and who said what; a failing check wi
   assert.strictEqual(G.draftHtml('Use `x` <now>\nok'), '<p>Use <code>x</code> &lt;now&gt;<br>ok</p>');
 });
 
+test('the list: a label clicked joins the search once, as GitHub writes it; a row that is not open says so', () => {
+  assert.strictEqual(G.withLabel('', 'bot-deps'), 'label:bot-deps');
+  assert.strictEqual(G.withLabel(' org:acme   author:app/acme-bot ', 'bot-deps'), 'org:acme author:app/acme-bot label:bot-deps');
+  assert.strictEqual(G.withLabel('org:acme', 'needs a human'), 'org:acme label:"needs a human"', 'a name with a space goes in quotes');
+  assert.strictEqual(G.withLabel('org:acme label:bot-deps', 'Bot-Deps'), 'org:acme label:bot-deps', 'already there: nothing changes');
+  assert.strictEqual(G.withLabel('label:"needs a human" org:acme', 'needs a human'), 'label:"needs a human" org:acme');
+  assert.strictEqual(G.withLabel('label:bot-deps-old', 'bot-deps'), 'label:bot-deps-old label:bot-deps', 'another label that starts the same is another label');
+  assert.deepStrictEqual([G.reviewWord({ state: 'merged', review: 'approved' }), G.reviewWord({ state: 'closed' }), G.reviewWord({ state: 'open', review: 'approved' })], [['', 'Merged'], ['', 'Closed'], ['ok', 'Approved']]);
+});
+
 test('long names: where a folder and a name may wrap, and how a name is cut in the middle', () => {
   assert.deepStrictEqual(G.dirParts('web/src/dead-letter/'), ['web/', 'src/', 'dead-letter/'], 'a folder only after a slash');
   assert.deepStrictEqual(G.dirParts('/'), ['/']);

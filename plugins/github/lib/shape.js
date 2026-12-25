@@ -143,8 +143,9 @@ function row(p) {
   const roll = last && last.commit && last.commit.statusCheckRollup;
   return {
     repo: p.repository && p.repository.nameWithOwner, n: p.number, url: p.url, title: p.title,
-    state: p.isDraft ? 'draft' : 'open', author: person(p.author), updatedAt: p.updatedAt,
+    state: p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open', author: person(p.author), updatedAt: p.updatedAt,
     additions: p.additions || 0, deletions: p.deletions || 0, comments: (p.comments && p.comments.totalCount) || 0,
+    labels: nodes(p.labels).map((l) => ({ name: l.name, color: l.color })),
     review: p.reviewDecision ? lower(p.reviewDecision) : null,
     checks: !roll ? 'none' : { SUCCESS: 'pass', FAILURE: 'fail', ERROR: 'fail', PENDING: 'pending', EXPECTED: 'pending' }[roll.state] || 'none',
   };

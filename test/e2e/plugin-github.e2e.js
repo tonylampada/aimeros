@@ -548,6 +548,90 @@ test('split or unified by the pane\'s width: a phone on its side shows two colum
   clean();
 });
 
+// The organization "acme" and its bot are made up (fake-gh.js): 64 pull requests of app/acme-bot in four
+// repositories, each with the label of its kind.
+test('a search across repositories: opened with --search, each row with its repository and labels, kept by the pane', async () => {
+  const BOT = 'org:acme author:app/acme-bot';
+  const id = await cli('gh', 'prs', '--search', BOT);
+  const field = frame().locator('input[data-a=lq]'), rows = () => count('[data-a=open-pr]'), all = frame().locator('[data-a=lseg][data-v=found]');
+  const url = () => page.evaluate((x) => AM.space().panes.find((p) => p.id === x).url, id);
+  await until(async () => (await rows()) === 50, 'the first fifty the search finds');
+  assert.strictEqual(await url(), 'plugin:github/prs?q=org:acme%20author:app/acme-bot');
+  assert.strictEqual(await field.inputValue(), BOT, 'the field says what the list is');
+  assert.deepStrictEqual([await count('[data-a=lseg].on'), await all.getAttribute('class')].join(' '), '1 grow on', 'All is the list shown');
+  assert.match(await all.innerText(), /All\s*64/);
+  assert.match(await text('.lgh'), /Everything that matches · 50 of 64/i);
+  assert.match(await text('.lfilter'), /org:acme author:app\/acme-bot[\s\S]*Clear/);
+  // One list, four repositories: each row says whose it is, owner and all.
+  const subs = await frame().locator('[data-a=open-pr] .sub code').allInnerTexts();
+  assert.deepStrictEqual([...new Set(subs.map((x) => x.replace(/#\d+$/, '')))].sort(), ['acme/docs-site', 'acme/launchpad', 'acme/rocket', 'acme/telemetry']);
+  assert.strictEqual(subs[0], 'acme/rocket#2000');
+  // The labels, in GitHub's colours.
+  const labels = (n) => frame().locator(`[data-a=open-pr][data-n="${n}"] .lb`).evaluateAll((l) => l.map((e) => [e.textContent, e.style.getPropertyValue('--c')]));
+  assert.deepStrictEqual(await labels(2000), [['bot-flaky-tests', '#d93f0b'], ['automerge', '#fbca04']]);
+  assert.deepStrictEqual(await labels(1999), [['bot-deps', '#0e8a16']]);
+  assert.strictEqual(await frame().locator('[data-a=open-pr]').evaluateAll((l) => l.filter((b) => !b.querySelector('.lb')).length), 0, 'every row has its labels');
+  // They read on a dark theme and on a light one: the text stands out from the row under it.
+  const contrast = () => frame().locator('[data-a=open-pr] .lb').evaluateAll((l) => {
+    const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgb = (v) => { c.clearRect(0, 0, 1, 1); c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const lum = (v) => { const [r, g, b] = rgb(v).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const under = lum(getComputedStyle(document.querySelector('.card')).backgroundColor);
+    return Math.min(...l.map((e) => { const a = lum(getComputedStyle(e).color); return (Math.max(a, under) + 0.05) / (Math.min(a, under) + 0.05); }));
+  });
+  assert.ok((await contrast()) >= 3, `dark: ${await contrast()}`);
+  await t.api('/api/space/theme', { space: S, theme: 'solarized-light' });
+  await until(async () => { const [r, g, b] = (await frame().locator('body').evaluate((x) => getComputedStyle(x).backgroundColor)).match(/\d+/g).map(Number); return r + g + b > 600; }, 'the light theme arrived');
+  assert.ok((await contrast()) >= 3, `light: ${await contrast()}`);
+  await t.api('/api/space/theme', { space: S, theme: null });
+
+  // The next page, by the cursor.
+  assert.match(await text('[data-a=lmore]'), /Showing 50 of 64 · Load 14 more/);
+  await frame().locator('[data-a=lmore]').click();
+  await until(async () => (await rows()) === 64, 'the other fourteen');
+  assert.strictEqual(await count('[data-a=lmore]'), 0);
+  assert.deepStrictEqual(searches().filter(([q]) => q === `is:pr is:open ${BOT} sort:updated-desc`).map((x) => x[1]), ['', 'c50'], 'the words alone went to GitHub, a page at a time');
+
+  // A click on a label: the search keeps to it, the row does not open, and the pane is that search now.
+  await frame().locator('body').evaluate(() => { window.sameFrame = true; });
+  await frame().locator('[data-a=open-pr][data-n="1999"] .lb', { hasText: 'bot-deps' }).click();
+  await until(async () => (await rows()) === 21, 'only the dependency bumps');
+  assert.strictEqual(await field.inputValue(), `${BOT} label:bot-deps`);
+  assert.match(await all.innerText(), /All\s*21/);
+  await until(async () => (await url()) === 'plugin:github/prs?q=org:acme%20author:app/acme-bot%20label:bot-deps', 'the pane\'s target follows the search');
+  assert.strictEqual(await page.evaluate((x) => AM.space().panes.filter((p) => /github\/prs/.test(p.url) && p.id === x).length, id), 1, 'the same pane, and no pull request opened');
+  assert.strictEqual(await frame().locator('body').evaluate(() => window.sameFrame === true), true, 'the view was not loaded again for it');
+  await frame().locator('[data-a=open-pr][data-n="1999"] .lb', { hasText: 'bot-deps' }).click();
+  assert.strictEqual(await field.inputValue(), `${BOT} label:bot-deps`, 'a label that is already searched for is not added twice');
+
+  // The page loaded again: the list is where it was left.
+  await page.reload();
+  await page.evaluate((x) => AM.select(x), { conv: A, mode: 'chat' });
+  await until(async () => (await rows()) === 21, 'the search came back with the page');
+  assert.deepStrictEqual([await field.inputValue(), await count('[data-a=lseg][data-v=found].on')], [`${BOT} label:bot-deps`, 1]);
+
+  // Typed in the field: the pane follows that too. Cleared: the plain list again, and no All.
+  await field.fill('org:acme label:bug');
+  await until(async () => (await rows()) === 6, 'another search, typed');
+  assert.match(await frame().locator('[data-a=open-pr] .sub').first().innerText(), /^rocket#300\s*mona-test$/, 'one repository: its name is enough');
+  await until(async () => (await url()) === 'plugin:github/prs?q=org:acme%20label:bug', 'and the pane is that one');
+  await frame().locator('[data-a=lq-clear]').click();
+  await until(async () => (await count('[data-a=lseg][data-v=found]')) === 0 && (await count('[data-a=lseg][data-v=req].on')) === 1, 'no words: review requests and yours');
+  await until(async () => (await url()) === 'plugin:github/prs', 'the pane is the plain list');
+
+  // On a phone the labels take the lines they need, and nothing scrolls sideways.
+  await field.fill(BOT);
+  await until(async () => (await url()) === 'plugin:github/prs?q=org:acme%20author:app/acme-bot', 'back on the bot');
+  const phone = await t.newPage({ viewport: PHONE, hasTouch: true }), F = frame(phone);
+  await phone.evaluate(() => AM.phone('panes'));
+  await F.locator('body.phone input[data-a=lq]').waitFor();
+  await until(async () => (await count('[data-a=open-pr]', phone)) === 50, 'fifty on the phone');
+  assert.strictEqual(await F.locator('input[data-a=lq]').inputValue(), BOT);
+  assert.deepStrictEqual(await F.locator('.scr').evaluate((s) => [s.scrollWidth <= s.clientWidth, [...document.querySelectorAll('.pr .lb')].every((e) => e.getBoundingClientRect().right <= innerWidth)]), [true, true]);
+  await phone.context().close();
+  clean();
+});
+
 // kestrel-labs/depot: a made-up repository with 120 open pull requests, which the stand-in gives a page at a time.
 test('the list is a search on GitHub: how many there are in all, the next page, and the words typed in the field', async () => {
   await cli('gh', 'prs', 'kestrel-labs/depot');
