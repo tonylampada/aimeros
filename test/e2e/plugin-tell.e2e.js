@@ -60,6 +60,12 @@ test.before(async () => {
     fs.writeFileSync(path.join(t.pluginsDir, 'nudge', name), body);
   }
   await t.api('/api/plugin/enable', { id: 'nudge' });
+  // hc learns a terminal's foreground program by sampling it: on a busy machine the stand-in is not yet known
+  // as an agent when the first view asks, and a view asks once. Wait until it is, as it always is in real use.
+  await until(async () => {
+    const fg = ((await t.hc.call('terminal.get', { terminal: agent })) || {}).foreground || {};
+    return /(^|[\s/])claude(\s|$)/.test([fg.name, ...(fg.argv || [])].join(' '));
+  }, 'hc sees the stand-in agent', 20000);
 });
 test.after(async () => { if (t) await t.stop(); fs.rmSync(HEARD, { force: true }); });
 
