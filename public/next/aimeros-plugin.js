@@ -9,6 +9,8 @@
 //   A.conv                                 // { terminal, title }: the conversation on screen in this space, or null
 //   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
+//   const s = A.stream('/watch', { id }, (msg) => …)             // POST …, answered as a stream (ctx.stream): each
+//                                          // message as it comes; s.close() ends it; await s.done → { ok, status, error }
 //   await A.openPane('view', { id: 7 }, { title, background })    // another view of this plugin, as a pane
 //   await A.openPane('https://example.com')                       // or a web page
 //   A.setPane({ title, link, params })     // this pane's handle; `link` is the "open in browser" address; `params`
@@ -33,6 +35,7 @@
   const handlers = {};
   let seq = 0;
   const A = { params: {}, settings: {}, theme: null, textScale: 1, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null, conv: null };
+  const streams = new Map(); // stream id -> { fn, end }: the routes that keep talking (A.stream)
   let taken = []; // the addresses the plugins that are on take, as regular expressions
 
   function paint(theme) {
@@ -64,6 +67,13 @@
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (e.source !== host || !m || m.aimerosPlugin !== 1) return;
+    if (m.stream != null) {
+      const st = streams.get(m.stream);
+      if (!st) return;
+      if (m.end) { streams.delete(m.stream); st.end({ ok: !m.error, status: m.status || 0, error: m.error || null }); }
+      else { try { st.fn(m.data); } catch (err) { console.error(err); } }
+      return;
+    }
     if (m.re != null) {
       const w = waiting.get(m.re);
       if (!w) return;
@@ -90,6 +100,17 @@
     fetch: (path, { method = 'GET', body } = {}) => call('fetch', { path, method, body }),
     get: (path, q) => call('fetch', { path: path + query(q), method: 'GET' }).then(asked),
     post: (path, body) => call('fetch', { path, method: 'POST', body: body || {} }).then(asked),
+    // A route that keeps talking: the backend answers with ctx.stream(res), and each thing it sends comes to
+    // `fn` as it is sent. It is a POST (it carries the body, and the browser's Origin). → { close(), done }:
+    // `done` resolves once it is over, with { ok, status, error }; it never rejects.
+    stream(path, body, fn) {
+      const sid = ++seq;
+      let end;
+      const done = new Promise((ok) => { end = ok; });
+      streams.set(sid, { fn: typeof fn === 'function' ? fn : () => {}, end });
+      call('stream', { sid, path, body: body || {} }).catch((e) => { if (streams.delete(sid)) end({ ok: false, status: e.status || 0, error: e.message }); });
+      return { done, close() { if (streams.delete(sid)) { end({ ok: true, status: 0, error: null }); call('stream.close', { sid }).catch(() => {}); } } };
+    },
     openPane: (view, params, opts) => call('openPane', { view, params: params || {}, ...(opts || {}) }),
     setPane: (to) => {
       if (to && to.params && typeof to.params === 'object') A.params = Object.fromEntries(Object.entries(to.params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));

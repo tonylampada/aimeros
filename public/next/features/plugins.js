@@ -20,6 +20,7 @@ export const formatTarget = (id, view, params = {}) => {
 };
 const SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 const STORE_MAX = 256 * 1024;
+const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // What a view asked of the device in its manifest (views.<name>.permissions) → the frame's `allow`. A view that
 // asked for nothing gets no `allow` at all. "motion" is the tilt of the device: the three sensors an
 // orientation event is made of. `*` because the frame's origin is opaque (the sandbox), and an allowlist of
@@ -149,8 +150,62 @@ export function mount(AM) {
     },
     // The file behind a bound view changed on disk: the view reads it again, the frame stays.
     fileChanged(n) { const f = n && n.querySelector('iframe.plframe'); if (f) post(f, { event: 'file', data: {} }); },
-    reload(id) { for (const f of frames()) { const hit = findPane(f.closest('.pane').dataset.pane); const t = hit && parseTarget(hit.pane.url); if (t && t.id === id) f.src = f.getAttribute('src'); } },
+    reload(id) { for (const f of frames()) { const hit = findPane(f.closest('.pane').dataset.pane); const t = hit && parseTarget(hit.pane.url); if (t && t.id === id) { for (const sid of [...(streams.get(f) || new Map()).keys()]) dropStream(f, sid); f.src = f.getAttribute('src'); } } },
   };
+
+  // ---------- streams: a route of the plugin's that keeps talking (A.stream, ctx.stream) ----------
+  // The frame cannot reach /api, so the app holds the request for it and hands each message on. One is ended
+  // when the view says so, when its frame is gone, and when the server ends it.
+  const streams = new Map(); // frame -> Map(sid -> AbortController)
+  const dropStream = (frame, sid) => { const mine = streams.get(frame), c = mine && mine.get(sid); if (c) { mine.delete(sid); if (!mine.size) streams.delete(frame); c.abort(); } };
+  const sweepStreams = () => { for (const [frame, mine] of streams) if (!frame.isConnected) for (const sid of [...mine.keys()]) dropStream(frame, sid); };
+  async function openStream(frame, id, m) {
+    const sid = m.sid;
+    if (typeof sid !== 'number') throw new Error('a stream needs its id');
+    const base = `/api/plugins/${id}/`;
+    const u = new URL(base + String(m.path || '').replace(/^\/+/, ''), location.origin);
+    if (u.origin !== location.origin || !u.pathname.startsWith(base)) throw new Error("a view reaches only its own plugin's routes");
+    const mine = streams.get(frame) || new Map();
+    if (mine.size >= STREAMS_MAX) throw new Error(`a view keeps ${STREAMS_MAX} streams open at most`);
+    const ctl = new AbortController();
+    streams.set(frame, mine); mine.set(sid, ctl);
+    let r;
+    try { r = await fetch(u.pathname + u.search, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(m.body == null ? {} : m.body), signal: ctl.signal }); }
+    catch (e) { dropStream(frame, sid); throw e; }
+    if (!r.ok || !r.body) {
+      dropStream(frame, sid);
+      let data = null;
+      try { data = await r.json(); } catch {}
+      throw Object.assign(new Error((data && data.error) || `${r.status}`), { status: r.status });
+    }
+    // Read in the background: the view already has its answer (the stream is open).
+    (async () => {
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = '', error = null;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (!frame.isConnected) { ctl.abort(); break; }
+          buf += dec.decode(value, { stream: true });
+          for (let at; (at = buf.indexOf('\n\n')) >= 0;) {
+            const block = buf.slice(0, at);
+            buf = buf.slice(at + 2);
+            const lines = block.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(l[5] === ' ' ? 6 : 5));
+            if (!lines.length) continue; // a comment: the server's heartbeat
+            let data = lines.join('\n');
+            try { data = JSON.parse(data); } catch {}
+            post(frame, { stream: sid, data });
+          }
+        }
+      } catch (e) { if (!ctl.signal.aborted) error = e.message || 'the stream broke'; }
+      const live = streams.get(frame) && streams.get(frame).get(sid) === ctl;
+      dropStream(frame, sid);
+      if (live) post(frame, { stream: sid, end: true, error });
+    })();
+    return true;
+  }
+  addEventListener('pagehide', () => { for (const [frame, mine] of streams) for (const sid of [...mine.keys()]) dropStream(frame, sid); });
 
   // ---------- the bridge ----------
   const storeOf = (id) => { try { const v = JSON.parse(localStorage.getItem(`aimeros.plugin.${id}`) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
@@ -158,6 +213,7 @@ export function mount(AM) {
     const id = hit.pl.id;
     switch (m.type) {
       case 'hello': {
+        for (const sid of [...(streams.get(frame) || new Map()).keys()]) dropStream(frame, sid); // a page loaded again
         said.add(frame);
         told.set(frame, JSON.stringify(convFor(space)));
         const came = arriving.get(pane.url);
@@ -185,6 +241,8 @@ export function mount(AM) {
         try { data = JSON.parse(text); } catch {}
         return { ok: r.ok, status: r.status, data };
       }
+      case 'stream': return openStream(frame, id, m);
+      case 'stream.close': dropStream(frame, m.sid); return true;
       case 'openPane': {
         const web = /^https?:\/\//i.test(String(m.view || ''));
         // A view of a file reads and writes that file with the app's hands. Which file is for the user, an agent
@@ -280,6 +338,7 @@ export function mount(AM) {
   AM.on('select', tellConv);
   AM.on('state', () => {
     soon();
+    setTimeout(sweepStreams, 0);
     tellConv();
     for (const id of links.keys()) if (!findPane(id)) links.delete(id);
     deliver();
@@ -320,6 +379,7 @@ async function refresh(AM) {
     if (JSON.stringify(r) !== JSON.stringify(data)) { data = r; redraw(); AM.emit('plugins'); }
   } catch {} finally { asking = false; if (again) { again = false; refresh(AM); } }
 }
+const CUSTOM = '\u001fcustom'; // the one choice of a select that asks for a value of the user's own (no stored value has a control character)
 const SOURCE = { builtin: 'Built in', example: 'Example', user: 'Yours' };
 // A plugin's setup notes (manifest `help`): which are unfolded, and their Markdown once it was asked for.
 const helpOpen = new Set(), helpText = new Map(), helpAsked = new Set();
@@ -332,7 +392,7 @@ export function mountPluginSettings(AM, box, nav) {
     const at = `data-plugin-set="${esc(p.id)}" data-key="${esc(k)}" aria-label="${esc(s.label)}"${s.readonly || !p.enabled ? ' disabled' : ''}`;
     const v = p.values[k];
     if (s.type === 'boolean') return `<input type="checkbox" class="tog" ${at}${v ? ' checked' : ''}>`;
-    if (s.type === 'select') return `<select ${at}>${s.options.map((o) => `<option value="${esc(o.value)}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
+    if (s.type === 'select') return `<select ${at}${s.custom ? ` data-custom="${esc(s.customPrompt || s.custom)}"` : ''}>${s.options.map((o) => `<option value="${esc(o.value)}"${o.value === v ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}${s.custom ? `<option value="${CUSTOM}">${esc(s.custom)}</option>` : ''}</select>`;
     if (s.type === 'number') return `<input type="number" step="any" ${at} value="${esc(String(v))}">`;
     // A secret never comes back from the server: the field is empty, and says whether one is kept.
     if (s.secret) return `<input type="password" autocomplete="off" ${at} placeholder="${p.secrets[k] ? '•••••••• kept on the server' : 'Not set'}">${p.secrets[k] ? `<button type="button" class="btn" data-plugin-clear="${esc(p.id)}" data-key="${esc(k)}"${p.enabled ? '' : ' disabled'}>Clear</button>` : ''}`;
@@ -481,6 +541,12 @@ export function mountPluginSettings(AM, box, nav) {
       // The built-in ones are AimerOS's own code; a folder of the user's with a backend is a program to trust.
       if (t.checked && t.dataset.source === 'user' && t.dataset.backend && !confirm(`Enable ${t.dataset.pluginOn}?\n\nIts backend is code that will run on the machine that runs AimerOS, as you. Enable it only if you trust where it came from.`)) { t.checked = false; return; }
       return act(send('POST', '/api/plugin/enable', { id: t.dataset.pluginOn, on: t.checked }));
+    }
+    if (t.dataset.pluginSet && t.value === CUSTOM) {
+      // "New…": the user types the value. Nothing typed puts the select back as it was.
+      const typed = (prompt(t.dataset.custom || 'A name') || '').trim();
+      if (!typed) return draw();
+      return save(t, typed);
     }
     if (t.dataset.pluginSet && !TYPED.test(t.type)) save(t, t.type === 'checkbox' ? t.checked : t.value);
   };

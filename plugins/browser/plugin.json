@@ -1,0 +1,133 @@
+{
+  "id": "browser",
+  "name": "Browser",
+  "version": "1.0.0",
+  "icon": "globe",
+  "description": "A real Chrome that agents drive and you watch, and take over, in a pane",
+  "help": "SETUP.md",
+  "settings": {
+    "profile": {
+      "type": "select",
+      "label": "Profile",
+      "dynamic": true,
+      "custom": "New profile…",
+      "customPrompt": "A name for the new profile (it is the plugin's own, kept apart from your browsers)",
+      "options": [
+        {
+          "value": "aimeros",
+          "label": "AimerOS (new, dedicated)"
+        }
+      ],
+      "default": "aimeros",
+      "description": "Where this browser keeps its logins. \"AimerOS\" and the ones you name are the plugin's own. A profile of yours is used as a copy, with its logins and cookies: it is a copy, so what you do here does not go back. Not in place: Chrome locks a profile while your browser is open with it, and since version 136 it refuses remote debugging in its own profile folder (\"in place\" is listed only for an older browser, closed). Changing it restarts this browser."
+    },
+    "port": {
+      "type": "number",
+      "label": "Debugging port",
+      "default": 9333,
+      "description": "Agents connect to http://127.0.0.1:<port>. It listens on this machine only (127.0.0.1): whoever reaches it controls this browser."
+    },
+    "autostart": {
+      "type": "boolean",
+      "label": "Start with AimerOS",
+      "default": true,
+      "description": "Off: Chrome starts when the pane opens or an agent asks for the endpoint."
+    },
+    "size": {
+      "type": "select",
+      "label": "Page size",
+      "default": "1280x800",
+      "options": [
+        {
+          "value": "1024x768",
+          "label": "1024 × 768"
+        },
+        {
+          "value": "1280x800",
+          "label": "1280 × 800"
+        },
+        {
+          "value": "1440x900",
+          "label": "1440 × 900"
+        },
+        {
+          "value": "1920x1080",
+          "label": "1920 × 1080"
+        }
+      ],
+      "description": "What a page gets to lay itself out in. The pane shows it scaled to fit."
+    },
+    "fps": {
+      "type": "select",
+      "label": "Pictures a second",
+      "default": "15",
+      "options": [
+        "10",
+        "15",
+        "20",
+        "30"
+      ],
+      "description": "At most: a page that stands still sends none."
+    },
+    "quality": {
+      "type": "select",
+      "label": "Picture quality",
+      "default": "medium",
+      "options": [
+        {
+          "value": "low",
+          "label": "Low (lighter on a phone's connection)"
+        },
+        {
+          "value": "medium",
+          "label": "Medium"
+        },
+        {
+          "value": "high",
+          "label": "High"
+        }
+      ]
+    },
+    "chrome": {
+      "type": "string",
+      "label": "Chrome program",
+      "placeholder": "Found automatically",
+      "description": "The path of a Chrome, Chromium or Brave to run instead of the one found."
+    },
+    "flags": {
+      "type": "string",
+      "label": "Extra flags",
+      "placeholder": "--lang=pt-BR",
+      "description": "More flags for Chrome, separated by spaces."
+    }
+  },
+  "contributes": {
+    "views": {
+      "live": {
+        "title": "Browser",
+        "icon": "globe",
+        "launcher": true,
+        "description": "The shared Chrome, live: watch the agent, or drive it yourself"
+      }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "command": "browser",
+      "verbs": {
+        "open": {
+          "usage": "aimeros browser open [url]",
+          "description": "Open the shared browser beside the conversation, on an address when one is given"
+        },
+        "endpoint": {
+          "usage": "aimeros browser endpoint",
+          "description": "Print the CDP address of the shared browser (starts it when needed)"
+        },
+        "status": {
+          "usage": "aimeros browser status",
+          "description": "Whether it is running, with which profile, and its tabs"
+        }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

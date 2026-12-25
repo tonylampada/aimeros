@@ -75,7 +75,7 @@ Read this before enabling a plugin you did not write.
 | `name`, `version`, `description` | Shown in Settings → Plugins and in `aimeros plugins`. |
 | `icon` | One of the app's icons (the list under `contributes.views`), beside the name in Settings → Plugins. |
 | `help` | A Markdown file in the folder (`.md`) that says how to set the plugin up: where to get a key, what to install. Settings → Plugins shows it on the plugin's page under "How to set this up", folded, before the plugin is on too. See "Setup notes". |
-| `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser; `readonly: true` on a setting that is shown and cannot be changed. |
+| `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser; `readonly: true` on a setting that is shown and cannot be changed. A select may be `dynamic: true` (its choices come from the backend) and may have `custom` (one more choice, which takes a value the user types): see "A select the backend fills". |
 | `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"); `permissions`: what the view may use of the device, by name (see "Device permissions"). |
 | `contributes.links` | Web addresses that are one of the plugin's views: a click on one opens the view in a pane. See "Links". |
 | `contributes.backend` | A Node module inside the folder. See "The backend". |
@@ -138,6 +138,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `await A.get(path, query)` | `GET /api/plugins/<id><path>` on the plugin's own backend → the JSON. Throws an `Error` with `.status` on a refusal. |
 | `await A.post(path, body)` | The same with `POST`. |
 | `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
+| `A.stream(path, body, fn)` | A route that keeps talking: `POST /api/plugins/<id><path>` with the body, answered by the backend's `ctx.stream(res)`; each thing it sends comes to `fn` as it is sent. → `{ close(), done }`: `close()` ends it, `done` resolves when it is over with `{ ok, status, error }` and never rejects. See "A stream". |
 | `await A.openPane(view, params, { title, background })` | Opens another view of this plugin as a pane, or a web page when `view` is an `http(s)` address. |
 | `await A.openLink(url)` | Opens a web address the way the app does: as a pane when a plugin that is on takes it → `true`; else nothing happened → `false`, and the view opens it itself (`window.open`). |
 | `A.setPane({ title, link, params })` | Names this pane's handle; `link` is where "open in the browser" leads. `params` says what the pane shows now (a search, a filter, a tab): the pane's target becomes this view with them, the frame stays as it is, `A.params` follows, and a page loaded again starts the view there. Refused when another pane of the space already shows that, and for a view of a file. |
@@ -279,6 +280,13 @@ exports.cli = (verb, { args }) => {
 // is wrong and `hint` is the command that fixes it (shown with Copy and "Open a terminal"), or a web address.
 exports.status = async (ctx) => ({ ok: true, text: 'Ready' });
 
+// options(key, ctx): the choices of a `dynamic` select, asked each time Settings shows it: [{ value, label }].
+exports.options = (key, ctx) => (key === 'board' ? boards().map((b) => ({ value: b.id, label: b.name })) : null);
+
+// configured(ctx): a setting was changed. For a backend that holds something a setting decides (a connection,
+// a program it started): act on it now. Most backends just read ctx.settings() at their next call.
+exports.configured = (ctx) => {};
+
 // dispose(ctx): the plugin was turned off or reloaded. Stop timers, close what you opened.
 exports.dispose = () => {};
 ```
@@ -298,12 +306,51 @@ exports.dispose = () => {};
 | `await ctx.openPane(who, view, params, { title, background })` | Opens one of the plugin's views in the caller's space → `{ id, existed }`, the pane. `who` is what `cli()` gets, or `{ space: <id> }` (a view sends its `A.space.id`). |
 | `await ctx.agent(who)` | The agent behind a caller → `{ terminal, name, title, agent, status }` (`name`: "Claude Code"; `title`: the conversation's; `agent`: `claude-code`, `codex`, `antigravity`…; `status`: `idle`, `working`, `blocked` or `null`), or `null` when there is none. `who` is what `cli()` gets (`{ terminal }`), or `{ pane: <id> }`: one of this plugin's panes, which stands for the agent that opened it. |
 | `await ctx.tell(who, text)` | Types the text into that agent's conversation and sends it → the agent, as `ctx.agent` gives it. See "Telling the agent". |
+| `ctx.stream(res)` | Answers the request as a stream of messages for the view's `A.stream` → `{ send(data), pending, closed, onClose(fn), close() }`. See "A stream". |
 | `await ctx.notify({ title, body, space, url })` | A push notification to the user's devices ([notifications.md](notifications.md)), the way `aimeros notify` sends one → `{ sent, … }`. `space` (an id) names the space it is about: a tap goes there, and a muted space sends nothing. It rejects with 404 when that space is gone. For what happens while nobody is looking (a reply arrived, a build ended); never for what the user just did themselves. |
 
 - **`cli()`** returns `{ open: { view, params, title } }` to open a view in the caller's space, `{ out }` to print a line or lines, both, or nothing to let the manifest's verb do its default (its words become the params named in `args`). It may return a promise. `cwd` is where the command ran; `who` is the caller: `{ terminal }` (the terminal the command ran in, when it ran in one) and `{ space }` when `--space` named one. Throw `ctx.fail(400, 'aimeros chess play <file>')` for wrong words: the command prints the message (it may have several lines) and exits 1, which is how an agent learns to try again.
 - **After you change a backend**, run `aimeros plugins reload <id>` (or Reload in Settings → Plugins): the module is read again. A view file needs nothing: reload the pane.
 - A backend that throws while loading shows its error in Settings → Plugins, and the plugin's routes answer 503 until it is fixed and reloaded.
 - No `npm install`: AimerOS has no dependencies to lend and a plugin folder has none. Use Node's standard library, `ctx.exec` and plain `fetch`. A library you need is copied into the folder, one file where it can be, with its licence beside it (`vendor/chess.js`, `vendor/LICENSE-chess.js.txt`), and the backend requires it by relative path. Everything the backend requires from its own folder is read again on a reload. Only `views/` reaches the browser: a library the page needs sits there.
+
+### A stream
+
+For what a view must hear as it happens, many times a second or once an hour: a picture that changes, a log that grows, a job's progress. A view cannot open a connection of its own (it reaches nothing but the bridge), so the app holds one for it.
+
+```js
+// backend.js
+router.post('/log', ({ body, req, res }) => {
+  const s = ctx.stream(res);                        // the answer is now a stream; return nothing
+  const off = tail(body.file, (line) => s.send({ line }));
+  s.onClose(off);                                   // the pane was closed, hidden or reloaded
+});
+// the view
+const s = A.stream('/log', { file: 'build.log' }, (m) => add(m.line));
+A.on('visible', (v) => { if (!v) s.close(); });     // and open it again when it shows
+s.done.then(({ ok, status, error }) => …);          // over: closed here, ended there, or refused (status)
+```
+
+- **It is a `POST`**, so it carries a body and the browser's `Origin`. A stream of something private checks it like any write (`if (!req.headers.origin) throw ctx.fail(403, …)`): the `aimeros` command and a script send none.
+- `s.send(data)` takes anything JSON holds; the view gets the same value. On the wire it is server-sent events (`text/event-stream`), with a comment line every 20 seconds so that nothing in between takes a quiet stream for a dead one.
+- **Something heavy and frequent skips when the browser is behind**: `s.pending` is how many bytes it has not taken yet. The Browser plugin sends a picture only while that is low, so a slow phone gets fewer pictures, never older ones.
+- The app ends a view's streams when its frame goes away or loads again, and when the view calls `close()`. A view keeps four open at most. Each is a request the browser holds open, and over plain HTTP a browser holds only six to one server: close a stream the user is not looking at (`A.on('visible')`).
+- A refusal (`throw ctx.fail(…)` before `ctx.stream`) reaches the view as `done` with that `status` and `error`.
+- There is no stream the other way: what the view has to say goes by `A.post`, in order (`plugins/browser/views/live.js` keeps a line of events and sends one batch at a time).
+
+### A select the backend fills
+
+A setting whose choices are not known when the manifest is written (the boards of an account, the profiles on this machine) is a select marked `dynamic`:
+
+```json
+"profile": { "type": "select", "label": "Profile", "dynamic": true, "options": [{ "value": "own", "label": "A new one" }], "default": "own",
+             "custom": "New profile…", "customPrompt": "A name for the new profile" }
+```
+
+- While the plugin is on, Settings asks the backend's `exports.options(key, ctx)` for the choices, each time the page is shown. It is not awaited: answer from what you have. Off, the manifest's own `options` are shown (they may be empty).
+- `custom` adds one more choice with that label. Choosing it asks the user for a value (`customPrompt` is the question) and stores what they typed.
+- Either way the stored value is a line of text the backend makes sense of: a `dynamic` or `custom` select takes any short line, not only a listed one. Whatever is stored is always among the choices shown, so the select never shows something else than what is set.
+- `exports.configured(ctx)` is called after any setting of the plugin changed.
 
 ### Telling the agent
 
@@ -543,3 +590,26 @@ The views (`plugins/slack/views`, one page for the three):
 **What it asks of Slack** (`plugins/slack/lib/api.js`): `auth.test`, `conversations.replies`, `conversations.info`, `conversations.history`, `users.conversations`, `users.info`, `search.messages`, `files.info`, and `chat.postMessage` for a reply. Twelve user scopes, the ones in the manifest of `SETUP.md`, and the status check names any that are missing. Names are kept for an hour and a thread for fifteen seconds, in memory; the drafts and the followed threads are in `ctx.dataDir`, readable only by the user. Nothing Slack said goes to the log.
 
 **Its tests** run on a stand-in for Slack's Web API (`test/fixtures/slack/fake-slack.js`, the workspace "acme"): `AIMEROS_SLACK_API` names where Slack is, `AIMEROS_SLACK_POLL_MS` how often followed threads are asked. The real Slack is never called by a test.
+
+## The Browser plugin
+
+Built in, off by default. One real Chrome runs headless on the machine that runs AimerOS. Agents drive it through its debugging port (the Chrome DevTools Protocol, on 127.0.0.1); the user watches the same page live in a pane and takes over with the mouse, the keyboard or a finger. It is the pattern for a view that shows something that changes many times a second (`A.stream`), and for a setting whose choices the backend knows (`dynamic`).
+
+```sh
+aimeros browser open [url]      # the pane, beside the conversation; with a url, the browser goes there first
+aimeros browser endpoint        # the CDP address, e.g. http://127.0.0.1:9333 (starts Chrome when needed)
+aimeros browser status          # running or not, the profile, the tabs
+```
+
+- **The browser** (`plugins/browser/lib/chrome.js`). The first found of Chrome, Chromium, Brave, Edge and the Chromium Playwright downloaded (or the path in "Chrome program"), started with `--headless=new`, `--remote-debugging-port` (the "Debugging port" setting, 9333) and a user-data-dir of the plugin's own. It starts when the plugin is turned on ("Start with AimerOS") or at first use, is started again when it dies (a little later each time it fails), and stops when the plugin is turned off. A Chrome of the plugin's left running by a server that went away is taken back; a browser of somebody else's already on that port is used and never stopped. A page gets exactly the "Page size" (the height Chrome keeps for itself is measured once).
+- **Agents** connect their own tool to the address: Playwright MCP with `--cdp-endpoint`, agent-browser with `--cdp`, Chrome DevTools MCP with `--browser-url`, a script with `connectOverCDP`. `SKILL.md` tells them how, and the rules: they never type the user's passwords or codes, and ask the user to log in in the pane.
+- **The pane** (`views/live.js`). `A.stream('/watch')` makes a viewer: a protocol session of its own on the tab it shows, `Page.startScreencast` at the pane's size (JPEG; "Pictures a second" is held by when each picture is acknowledged), and each picture sent down the stream unless the browser is behind. Two panes of two sizes each have their own. A page that stands still sends nothing, and a hidden pane closes its stream, so Chrome draws for nobody.
+- **The user's hands.** Mouse (move, press, drag, wheel, right button), keys (text, Enter, Tab, Backspace, shortcuts; a Mac's Command is Control on a browser that runs elsewhere), paste (this device's clipboard, typed whole), and on a phone: a tap is a click, a drag scrolls and coasts, two fingers zoom the picture on that device only, and the keyboard button opens the phone's keyboard on a field out of sight (a word being composed is corrected in the page as it changes). They go to `POST /input` in batches, one at a time, in the page's own coordinates (`views/lib.js` has the arithmetic, which node tests).
+- **Who is driving.** "You're driving" for four seconds after the user's last press, key, wheel or tap, on every pane; otherwise "Agent driving", with a dot that beats while the page changes. Nobody is ever locked out.
+- **Tabs.** The button lists them; the address field goes somewhere (words that are no address are searched for); back, forward, reload, new tab, close. "Follow agent" (on by default) shows the tab where something last happened: one made, or one that went somewhere. Choosing a tab by hand turns it off. Chrome tells of a tab's title only when it navigates, so titles are asked for while a pane is watching.
+- **Pointing** (the target in the address line). The picture is one element, so the view asks Chrome what is under the point (`DOM.getNodeForLocation`, then the element's role and name from the accessibility tree, its text, a CSS selector and its box), lays a box where the element is, and tells the target to look again. The reference is "Browser · <page title> · button "Pay now"", the element's text with `selector: …`, and the page's address. A password field's value is never read.
+- **A page that asks** (`alert`, `confirm`, `prompt`) is shown as a bar with OK and Cancel: a headless browser draws no box for it, and the page waits.
+- **The profile** (`lib/profiles.js`, the "Profile" setting). "AimerOS (new, dedicated)" is the default, in the plugin's data folder; "New profile…" makes another by name. The profiles of this machine's Chrome, Chromium, Brave and Edge are listed by name and e-mail (read from each `Local State` and its `Default` / `Profile N` folders; nothing else of them is read): one is used as **a copy**, made the first time it is chosen (the profile's folder and `Local State`, without caches), run with the browser it came from when that is installed. In place is offered only for a browser older than 136, and refused while that browser is open: Chrome locks a profile to one browser, and since 136 it ignores remote debugging in its own profile folder. Changing the profile restarts the plugin's Chrome. A dedicated profile keeps its cookies without the system keyring (`--password-store=basic`); a copy needs the keyring its cookies were written with.
+- **Safety.** The port is bound to 127.0.0.1. `/watch`, `/input`, `/pick`, `/nav`, `/tab`, `/tabs/*`, `/follow`, `/size`, `/dialog` and `/start` refuse a request without a browser's `Origin`: an agent has the debugging port and gets nothing more through the pane's routes. Nothing a page shows and nothing typed is logged. The profile keeps the logins made in it.
+
+**Its tests** (`test/plugin-browser.test.js`, `test/e2e/plugin-browser.e2e.js`) start a real headless Chrome on a port of their own (`AIMEROS_BROWSER_PORT`, `AIMEROS_BROWSER_BIN`), drive it with Playwright over CDP as an agent would, and open only pages the test serves. `AIMEROS_BROWSER_PROFILES` names stand-in profile folders ("chrome=/a/dir:brave=/b/dir"); under a test with none named, no profile of the user's is looked for at all.

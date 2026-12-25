@@ -386,6 +386,62 @@ test('the page\'s own copy (public/next/links.js): the same match, and the addre
   assert.deepStrictEqual(L.urlsIn('https:// nothing, ftp://x.example, example.com'), []);
 });
 
+test('a select the backend fills (dynamic), a value the user types (custom), and the backend told of a change', () => {
+  const root = tmp(), state = tmp(); made.push(root, state);
+  write(root, 'garage', {
+    'plugin.json': { id: 'garage', name: 'Garage', settings: {
+      car: { type: 'select', dynamic: true, custom: 'New car…', customPrompt: 'A name for the car', options: [{ value: 'none', label: 'No car' }], default: 'none' },
+      colour: { type: 'select', options: ['red', 'blue'] },
+    }, contributes: { backend: 'backend.js' } },
+    'backend.js': `global.__garage = { told: 0 };
+      exports.routes = () => {};
+      exports.options = (key, ctx) => (key === 'car' ? [{ value: 'none', label: 'No car' }, { value: 'mini', label: 'Mini (' + ctx.settings().colour + ')' }, 'van'] : null);
+      exports.configured = (ctx) => { global.__garage.told++; global.__garage.car = ctx.settings().car; };`,
+  });
+  const store = storeIn(state);
+  const P = plugins.create({ ROOT: path.join(root, 'none'), STATE: state, store, dir: root, log: { log() {}, warn() {}, error() {} } });
+  // Off: the manifest's own choices, and nothing asked of a backend that is not loaded.
+  assert.deepStrictEqual(P.get('garage').settings.car.options, [{ value: 'none', label: 'No car' }]);
+  assert.strictEqual(P.get('garage').settings.car.custom, 'New car…');
+  P.enable('garage', true);
+  assert.deepStrictEqual(P.get('garage').settings.car.options, [{ value: 'none', label: 'No car' }, { value: 'mini', label: 'Mini (red)' }, { value: 'van', label: 'van' }]);
+  // A value that is in no list is the user's own: kept, shown among the choices, and the backend is told.
+  P.setSettings('garage', { car: 'Beetle 1972' });
+  assert.strictEqual(P.get('garage').values.car, 'Beetle 1972');
+  assert.deepStrictEqual(P.get('garage').settings.car.options.pop(), { value: 'Beetle 1972', label: 'Beetle 1972' });
+  assert.deepStrictEqual(global.__garage, { told: 1, car: 'Beetle 1972' });
+  // An ordinary select still takes only its own.
+  assert.throws(() => P.setSettings('garage', { colour: 'green' }), /colour: not a select of red, blue/);
+  assert.throws(() => P.setSettings('garage', { car: 'a\nb' }), /car: not a select/);
+  P.close();
+  // A select with no choices of its own must say the backend gives them.
+  assert.match(plugins.validate({ id: 'x1', settings: { a: { type: 'select' } } }).errors.join(), /a select needs its options/);
+  assert.deepStrictEqual(plugins.validate({ id: 'x1', settings: { a: { type: 'select', dynamic: true } } }).errors, []);
+});
+
+test('ctx.stream: a route answers as a stream of messages, and hears when the browser let go', async () => {
+  const { EventEmitter } = require('events');
+  const root = tmp(), state = tmp(); made.push(root, state);
+  write(root, 'ticker', { 'plugin.json': { id: 'ticker', name: 'Ticker', contributes: { backend: 'backend.js' } }, 'backend.js': `exports.routes = (router, ctx) => { router.post('/ticks', ({ res }) => { const s = ctx.stream(res); global.__ticker = s; s.onClose(() => { global.__tickerClosed = true; }); s.send({ n: 1 }); s.send('two'); }); };` });
+  const store = storeIn(state);
+  store.apply({ op: 'plugin.set', id: 'ticker', on: true });
+  const P = plugins.create({ ROOT: path.join(root, 'none'), STATE: state, store, dir: root, log: { log() {}, warn() {}, error() {} } });
+  const res = Object.assign(new EventEmitter(), { wrote: [], writableLength: 7, writeHead(code, headers) { this.code = code; this.headers = headers; }, write(x) { this.wrote.push(x); return true; }, end() { this.ended = true; } });
+  const out = await P.handle('ticker', 'POST', 'ticks', { body: {}, url: new URL('http://x/'), req: {}, res });
+  assert.strictEqual(out, undefined);
+  assert.strictEqual(res.code, 200);
+  assert.match(res.headers['content-type'], /^text\/event-stream/);
+  assert.deepStrictEqual(res.wrote, [': open\n\n', 'data: {"n":1}\n\n', 'data: "two"\n\n']);
+  const s = global.__ticker;
+  assert.strictEqual(s.pending, 7);
+  assert.strictEqual(s.closed, false);
+  res.emit('close'); // the browser went away
+  assert.strictEqual(global.__tickerClosed, true);
+  assert.strictEqual(s.send({ n: 3 }), false);
+  assert.strictEqual(res.wrote.length, 3);
+  P.close();
+});
+
 test('a readonly setting is shown and never changed', () => {
   const m = structuredClone(DICE['plugin.json']);
   m.settings.fair = { type: 'boolean', label: 'Fair dice', default: true, readonly: true };
@@ -528,7 +584,7 @@ test('http', async (h) => {
   await h.test('the list: built-ins and the folder of the user, everything off', async () => {
     const { dir, plugins: list } = await t.get('/api/plugins');
     assert.strictEqual(dir, t.pluginsDir);
-    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['fly', 'builtin', 'disabled'], ['github', 'builtin', 'disabled'], ['slack', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
+    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['browser', 'builtin', 'disabled'], ['fly', 'builtin', 'disabled'], ['github', 'builtin', 'disabled'], ['slack', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
     assert.deepStrictEqual((await t.get('/api/state')).plugins, []);
     assert.strictEqual((await raw('/api/plugins/dice/roll')).status, 404);
     assert.strictEqual((await raw('/plugins/dice/board.html')).status, 404);
