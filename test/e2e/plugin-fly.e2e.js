@@ -8,16 +8,26 @@
 // Covered: the view loads from the server alone and its frame gets the motion permission, and no other
 // plugin's does; Begin; arrows and WASD steer while held; Space pauses; AimerOS's shortcuts stay quiet while
 // the flight has the keyboard and work again after; the music's switch, style and volume, its AudioContext,
-// and that it is remembered; a pane behind another fades it and stops the flight; tilt from made-up
-// `deviceorientation` events, its switch, recenter and the plugin's settings; a phone.
-// Screenshots go to .git/fly-shots/.
+// and that it is remembered; the Sound panel: a master and a slider with a mute for each of the page's own
+// sounds, each moving its own gain node, the four intensities, the keys it takes only while open, the
+// plugin's settings, and each style rendered and measured against Infinitary's own levels; a pane behind
+// another fades it and stops the flight; tilt from made-up `deviceorientation` events, its switch, recenter
+// and the plugin's settings; a phone.
+// Screenshots go to .git/fly-shots/, the Sound panel's to .git/flysound-shots/.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const { open, PHONE } = require('./harness');
 
-const SHOTS = path.join(__dirname, '..', '..', '.git', 'fly-shots');
+// The repository's .git, from a worktree too (there `.git` is a file that names it).
+const GIT = (() => {
+  const g = path.join(__dirname, '..', '..', '.git');
+  try { if (fs.statSync(g).isFile()) return path.resolve(path.dirname(g), /gitdir: (.*)/.exec(fs.readFileSync(g, 'utf8'))[1].trim(), '..', '..'); } catch {}
+  return g;
+})();
+const SHOTS = path.join(GIT, 'fly-shots');
+const SOUND_SHOTS = path.join(GIT, 'flysound-shots');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what, ms = 20000) => {
   let last;
@@ -27,7 +37,8 @@ const until = async (f, what, ms = 20000) => {
 const PANE = '#view .pane.on.plugin';
 const TARGET = 'plugin:fly/fly?seed=42';
 let t, page, S0, outside = [];
-const shot = async (name, p = page) => { try { fs.mkdirSync(SHOTS, { recursive: true }); await p.screenshot({ path: path.join(SHOTS, name) }); } catch {} };
+const shot = async (name, p = page, dir = SHOTS) => { try { fs.mkdirSync(dir, { recursive: true }); await p.screenshot({ path: path.join(dir, name) }); } catch {} };
+const soundShot = (name, p = page) => shot(name, p, SOUND_SHOTS);
 // The view's own window: Playwright reaches into the sandboxed frame, as the app cannot.
 const view = (p = page) => p.frames().find((f) => f.url().includes('/plugins/fly/fly.html'));
 const inView = (fn, arg, p = page) => view(p).evaluate(fn, arg);
@@ -57,6 +68,26 @@ const press = async (sel, p = page, opts = {}) => {
   await hold(p);
   await el(sel, p).click(opts);
   if (was && !opts.stay) await go(p);
+};
+// A slider moved, as a finger or a pointer moves it: its value, then the event the panel listens for.
+const slide = (id, value, p = page) => inView(([i, v]) => { const r = document.getElementById(i); r.value = String(v); r.dispatchEvent(new Event('input', { bubbles: true })); }, [id, value], p);
+const near = (a, b, eps = 0.012) => Math.abs(a - b) <= eps;
+const kept = (p = page) => p.evaluate(() => (JSON.parse(localStorage.getItem('aimeros.plugin.fly') || '{}'))['fly-sound']);
+// Wait for the view's reading to hold; when it never does, say what it last was.
+const seeing = async (pred, what, p = page) => {
+  let seen;
+  try { return await until(async () => { seen = await debug(p); return pred(seen) && seen; }, what); }
+  catch (e) { e.message += `\n  last: ${JSON.stringify(seen && { master: seen.master, buses: seen.buses, mix: seen.mix, sound: seen.sound, music: { status: seen.music.status, context: seen.music.context, level: seen.music.level, playerGain: seen.music.playerGain, gain: seen.music.gain, style: seen.music.playingStyle, contexts: seen.music.contexts }, audio: seen.playback })}`; throw e; }
+};
+// A click can be lost on a frame the browser has only just placed (after a space was left and come back to):
+// the press is repeated until the panel is open. A lost click never arrives, so it cannot close it again.
+const openSound = async (p = page) => {
+  const isOpen = () => inView(() => document.getElementById('soundPanel').classList.contains('open') && !document.getElementById('soundPanel').inert, undefined, p);
+  for (let i = 0; i < 4 && !(await isOpen()); i++) {
+    await press('#soundBtn', p);
+    for (const end = Date.now() + 3000; Date.now() < end && !(await isOpen());) await sleep(80);
+  }
+  assert.ok(await isOpen(), 'the Sound panel opened');
 };
 const focusFlight = async (p = page) => { await press('#c', p, { position: { x: 200, y: 200 }, stay: true }); await until(() => inView(() => document.activeElement && document.activeElement.id === 'c', undefined, p), 'the flight has the keyboard'); };
 
@@ -97,7 +128,7 @@ test('the view loads in the sandbox, from this server alone, and stands still be
     backend: window.__fly.backend, label: document.getElementById('backendLabel').textContent, running: window.__fly.running, seed: window.__fly.seed,
     veil: document.getElementById('loading').classList.contains('gone'), begin: !document.getElementById('beginBtn').disabled, hudInert: document.getElementById('hud').inert,
     origin: window.origin, title: document.getElementById('titleName').textContent, presents: document.getElementById('titlePresents').textContent,
-    credit: document.querySelector('#musicPanel .mcredit').textContent, birds: window.__fly.birds, biomes: window.__fly.library.biomes.length, plumages: window.__fly.plumages.length,
+    credit: document.querySelector('#soundPanel .mcredit').textContent, birds: window.__fly.birds, biomes: window.__fly.library.biomes.length, plumages: window.__fly.plumages.length,
     library: window.__fly.library.validate(), canvas: [document.getElementById('c').width, document.getElementById('c').height],
   }));
   assert.equal(st.origin, 'null', 'an opaque origin');
@@ -146,9 +177,11 @@ test('Begin: the flight runs, the canvas has the keyboard, the sound and the mus
   const st = await until(async () => { const d = await debug(); return d.music.status === 'playing' && d.music.context === 'running' && d; }, 'the music plays');
   assert.deepEqual([st.music.on, st.music.style, st.music.name, st.music.volume], [true, 'cold-sleep', 'Infinitary', 0.4], 'on, in Infinitary, at 40%');
   assert.deepEqual(st.music.contexts, { made: 1, closed: 0 }, 'one AudioContext for the music');
-  const eng = await inView(() => ({ audio: window.__fly.audioState, duck: window.__fly.audioDuck, focus: document.activeElement.id, hudInert: document.getElementById('hud').inert, music: document.getElementById('musicBtn').textContent, seed: document.getElementById('shareLink').textContent }));
-  assert.deepEqual(eng, { audio: 'running', duck: 0.55, focus: 'c', hudInert: false, music: 'music: infinitary', seed: 'seed 42' }, 'the page\'s own sound runs too, under the music');
-  await until(() => debug().then((d) => d.music.bars >= 1), 'bars are being composed');
+  assert.equal(st.music.sampleRate, 24000, 'at Infinitary\'s rate');
+  const eng = await inView(() => ({ audio: window.__fly.audioState, mix: window.__fly.audioMix, focus: document.activeElement.id, hudInert: document.getElementById('hud').inert, sound: document.getElementById('soundBtn').textContent, seed: document.getElementById('shareLink').textContent, own: [document.getElementById('muteBtn').hidden, document.getElementById('volume').hidden], volume: window.__fly.volume, muted: window.__fly.muted }));
+  assert.deepEqual(eng, { audio: 'running', mix: { out: 1, wind: 0.55, water: 0.55, wings: 0.55, chimes: 0 }, focus: 'c', hudInert: false, sound: 'music: infinitary', seed: 'seed 42', own: [true, true], volume: 0.5, muted: false }, 'the page\'s own sound runs too, under the music, its chimes at rest; its own mute and volume gave way to the panel');
+  const d = await seeing((x) => x.music.bars >= 1, 'bars are being composed');
+  assert.deepEqual([d.music.level, d.sound.music.intensity], [0, 'calm'], 'calm: Infinitary with nobody working');
   await shot('03-flying.png');
 });
 
@@ -266,8 +299,7 @@ test('AimerOS shortcuts stay quiet while the flight has the keyboard, and work a
 
 test('music: the switch, the ten styles under their groups, the volume; remembered', async () => {
   await until(() => view() && inView(() => !!window.__fly && window.__fly.running), 'the flight is there');
-  await press('#musicBtn');
-  await until(() => inView(() => document.getElementById('musicPanel').classList.contains('open') && !document.getElementById('musicPanel').inert), 'the control opened');
+  await openSound();
   const shown = await inView(() => [...document.querySelectorAll('#musicStyles .mgroup')].map((g) => [g.querySelector('.mgl').textContent, [...g.querySelectorAll('.mstyle')].map((b) => b.textContent)]));
   assert.deepEqual(shown, [
     ['Space', ['Star cruise', 'Deep drift', 'Infinitary']],
@@ -275,35 +307,245 @@ test('music: the switch, the ten styles under their groups, the volume; remember
     ['Nautical', ['Harbor dawn', 'Fair winds']],
     ['Island', ['Wayfinder night', 'Island morning']],
   ]);
-  assert.equal(await el('.mstyle[aria-checked="true"]').textContent(), 'Infinitary');
+  assert.equal(await el('#musicStyles .mstyle[aria-checked="true"]').textContent(), 'Infinitary');
   await shot('04-music.png');
   // Another style: the old one fades out, the new one starts from its first bar in a context of its own.
   await press('.mstyle[data-style="island-morning"]');
   let d = await until(async () => { const x = await debug(); return x.music.playingStyle === 'island-morning' && x.music.context === 'running' && x.music.contexts.closed === 1 && x; }, 'Island morning plays, and the old context closed');
   assert.deepEqual([d.music.style, d.music.name, d.music.contexts.made], ['island-morning', 'Island morning', 2]);
-  assert.equal(await el('#musicBtn').textContent(), 'music: island morning');
+  assert.equal(await el('#soundBtn').textContent(), 'music: island morning');
   assert.match(await el('#musicLine').textContent(), /marimba/);
   // Volume: it changes the level and never the switch.
-  await inView(() => { const v = document.getElementById('musicVolume'); v.value = '0.7'; v.dispatchEvent(new Event('input', { bubbles: true })); });
-  await until(() => debug().then((x) => x.music.volume === 0.7), 'the volume');
+  await slide('musicVolume', 70);
+  await until(() => debug().then((x) => x.music.volume === 0.7 && near(x.music.playerGain, 0.9 * 0.7)), 'the volume, and the player\'s own gain at 0.9 of it');
+  assert.equal(await el('[data-part="music"] .sval').textContent(), '70%');
   // Off: silence, its context closed, and the page's own sound back at full with its chimes.
   await press('#musicOn');
   d = await until(async () => { const x = await debug(); return x.music.status === 'off' && x.music.context === 'none' && x.music.contexts.closed === 2 && x; }, 'off');
-  assert.equal(await inView(() => window.__fly.audioDuck), 1);
-  assert.equal(await el('#musicBtn').textContent(), 'music off');
-  await inView(() => { const v = document.getElementById('musicVolume'); v.value = '0.5'; v.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.deepEqual(await inView(() => window.__fly.audioMix), { out: 1, wind: 0.55, water: 0.55, wings: 0.55, chimes: 1 }, 'the page\'s sound stays where its sliders are, and its chimes ring again');
+  assert.equal(await el('#soundBtn').textContent(), 'sound on');
+  assert.equal(await el('#chimesLine').isVisible(), false);
+  await slide('musicVolume', 50);
   await until(() => debug().then((x) => x.music.volume === 0.5 && x.music.status === 'off'), 'a volume change does not turn it on');
   // A pick while off turns it on.
   await press('.mstyle[data-style="fair-winds"]');
   d = await until(async () => { const x = await debug(); return x.music.status === 'playing' && x.music.playingStyle === 'fair-winds' && x.music.context === 'running' && x; }, 'a pick turned it on');
-  assert.equal(await inView(() => window.__fly.audioDuck), 0.55);
+  assert.equal(await inView(() => window.__fly.audioMix.chimes), 0, 'and the chimes rest again');
+  assert.equal(await el('#chimesLine').isVisible(), true, 'which the panel says');
   assert.equal(await inView(() => document.getElementById('musicOn').checked), true);
   // Kept by the app, for this plugin, in this browser.
-  await until(() => page.evaluate(() => JSON.stringify((JSON.parse(localStorage.getItem('aimeros.plugin.fly') || '{}'))['fly-music'])).then((s) => s === JSON.stringify({ on: true, style: 'fair-winds', volume: 0.5 })), 'remembered');
+  await until(() => kept().then((k) => JSON.stringify(k.music) === JSON.stringify({ on: true, style: 'fair-winds', volume: 0.5, intensity: 'calm' })), 'remembered');
   // Esc closes the control and gives the keyboard back to the flight.
   await page.keyboard.press('Escape');
-  await until(() => inView(() => !document.getElementById('musicPanel').classList.contains('open') && document.activeElement.id === 'c'), 'closed');
+  await until(() => inView(() => !document.getElementById('soundPanel').classList.contains('open') && document.activeElement.id === 'c'), 'closed');
   assert.deepEqual(t.errors, []);
+});
+
+test('the Sound panel: a master, and a slider with a mute for each of the page\'s own sounds, each on its own gain', async () => {
+  await go();
+  await openSound();
+  const rows = await inView(() => [...document.querySelectorAll('#soundPanel .srow')].map((r) => [r.dataset.part, (r.querySelector('.sname, .mswitch span') || {}).textContent, r.querySelector('input[type=range]').value, r.querySelector('.sval').textContent, r.querySelector('.smute') ? r.querySelector('.smute').getAttribute('aria-pressed') : null]));
+  assert.deepEqual(rows, [
+    ['master', 'All sound', '100', '100%', 'false'],
+    ['music', 'Music', '50', '50%', null],
+    ['wind', 'Wind', '55', '55%', 'false'],
+    ['water', 'Water', '55', '55%', 'false'],
+    ['wings', 'Wings', '55', '55%', 'false'],
+    ['chimes', 'Chimes', '100', '100%', 'true'],
+  ], 'the chimes rest under the music until someone says otherwise');
+  assert.deepEqual(await inView(() => [...document.querySelectorAll('#soundPanel input[type=range]')].map((r) => [r.min, r.max, r.step])), Array(6).fill(['0', '100', '1']), '0 to 100%');
+  await soundShot('01-panel.png');
+  // What the gains stand at before anything is touched: the engine's master at its own 0.5, each bus at its slider.
+  let d = await seeing((x) => near(x.master, 0.5) && near(x.buses.wind, 0.55) && near(x.buses.water, 0.55) && near(x.buses.wings, 0.55) && near(x.buses.chimes, 0) && near(x.music.playerGain, 0.9 * 0.5), 'every gain is where its slider is');
+  // Each slider moves its own gain node, and no other.
+  for (const [part, to] of [['wind', 20], ['water', 90], ['wings', 0]]) {
+    const before = (await debug()).buses;
+    await slide(`${part}Volume`, to);
+    d = await seeing((x) => near(x.buses[part], to / 100), `${part}'s gain went to ${to}%`);
+    for (const other of ['wind', 'water', 'wings', 'chimes'].filter((o) => o !== part)) assert.ok(near(d.buses[other], before[other]), `${other} stayed (${d.buses[other]})`);
+    assert.ok(near(d.master, 0.5) && near(d.music.playerGain, 0.45), 'and neither the master nor the music moved');
+    assert.equal(await el(`[data-part="${part}"] .sval`).textContent(), `${to}%`);
+    assert.equal(d.sound[part].volume, to / 100);
+  }
+  // A mute silences its gain and keeps the slider; again, and it is back.
+  await press('#windMute');
+  d = await seeing((x) => near(x.buses.wind, 0), 'the wind muted');
+  assert.deepEqual([d.sound.wind, await el('#windMute').getAttribute('aria-pressed'), await el('#windVolume').inputValue()], [{ volume: 0.2, muted: true }, 'true', '20']);
+  await press('#windMute');
+  await until(() => debug().then((x) => near(x.buses.wind, 0.2) && x.sound.wind.muted === false), 'and back at 20%');
+  // A slider that is moved lifts its own mute.
+  await press('#waterMute');
+  await until(() => debug().then((x) => near(x.buses.water, 0)), 'the water muted');
+  await slide('waterVolume', 35);
+  d = await seeing((x) => near(x.buses.water, 0.35), 'moving it is hearing it');
+  assert.equal(d.sound.water.muted, false);
+  // The chimes: unmuted by hand they ring with the music, at their slider.
+  await press('#chimesMute');
+  d = await seeing((x) => near(x.buses.chimes, 1), 'the chimes ring with the music');
+  assert.deepEqual([d.sound.chimes.muted, d.music.status, await el('#chimesLine').isVisible()], [false, 'playing', false]);
+  await slide('chimesVolume', 50);
+  await until(() => debug().then((x) => near(x.buses.chimes, 0.5)), 'at half');
+  // The music's slider is the player's own gain: 0.9 at full, as in Infinitary.
+  await slide('musicVolume', 100);
+  await until(() => debug().then((x) => near(x.music.playerGain, 0.9)), 'the music at full is the player\'s 0.9');
+  await slide('musicVolume', 40);
+  await until(() => debug().then((x) => near(x.music.playerGain, 0.36)), 'and at 40% its 0.36');
+  // The master is over all of it: the engine's own master and the player's gain, and no bus.
+  await slide('masterVolume', 50);
+  d = await seeing((x) => near(x.master, 0.25) && near(x.music.playerGain, 0.18), 'the master halves the page\'s sound and the music');
+  assert.ok(near(d.buses.wind, 0.2) && near(d.buses.water, 0.35) && near(d.buses.chimes, 0.5), 'each sound keeps its own level under it');
+  assert.deepEqual([d.music.volume, d.music.gain, d.levels.all], [0.4, 0.5, 0.5], 'the music\'s own volume is still 40%');
+  // The master's mute: silence, the music's clock stopped, every slider where it was.
+  await press('#masterMute');
+  d = await seeing((x) => near(x.master, 0, 0.004) && x.music.status === 'held' && x.music.context === 'suspended', 'all of it is silent');
+  assert.deepEqual([d.sound.master, await el('#soundBtn').textContent(), d.music.on], [{ volume: 0.5, muted: true }, 'sound off', true], 'muted is not off');
+  assert.equal(await inView(() => window.__fly.running && !window.__fly.paused), true, 'and the flight goes on');
+  await soundShot('02-muted.png');
+  await press('#masterMute');
+  d = await seeing((x) => near(x.master, 0.25) && x.music.status === 'playing' && near(x.music.playerGain, 0.18), 'and back');
+  assert.equal(await el('#soundBtn').textContent(), 'music: fair winds');
+  // A master slid to nothing is silence too; slid back, it plays.
+  await slide('masterVolume', 0);
+  await until(() => debug().then((x) => near(x.master, 0, 0.004) && x.music.status === 'held'), 'a master at 0');
+  await slide('masterVolume', 80);
+  d = await seeing((x) => near(x.master, 0.4) && x.music.status === 'playing' && near(x.music.playerGain, 0.9 * 0.4 * 0.8), 'the master at 80%');
+  assert.deepEqual(d.music.contexts, { made: 3, closed: 2 }, 'no slider made or closed an AudioContext');
+  // All of it is kept as it was left.
+  await until(() => kept().then((k) => JSON.stringify([k.master, k.wind, k.water, k.wings, k.chimes]) === JSON.stringify([{ volume: 0.8, muted: false }, { volume: 0.2, muted: false }, { volume: 0.35, muted: false }, { volume: 0, muted: false }, { volume: 0.5, muted: false }])), 'remembered');
+  assert.deepEqual(t.errors, []);
+});
+
+test('intensity: Calm, Lively and Full are Infinitary\'s three levels; Follow the flight follows it', async () => {
+  await openSound();
+  assert.deepEqual(await inView(() => [...document.querySelectorAll('#musicIntensity .mstyle')].map((b) => [b.dataset.intensity, b.textContent, b.getAttribute('aria-checked')])), [['calm', 'Calm', 'true'], ['lively', 'Lively', 'false'], ['full', 'Full', 'false'], ['flight', 'Follow the flight', 'false']]);
+  assert.match(await el('#intensityLine').textContent(), /no drums\. Infinitary with nobody working/);
+  let d = await seeing((x) => x.music.status === 'playing' && x.music.level === 0, 'calm plays level 0');
+  for (const [id, level, says] of [['lively', 1, /soft drum/], ['full', 2, /rhythm and the tune/], ['calm', 0, /no drums/]]) {
+    await press(`.mstyle[data-intensity="${id}"]`);
+    d = await seeing((x) => x.music.level === level && x.sound.music.intensity === id, `${id} plays level ${level}`);
+    assert.equal(await el(`.mstyle[data-intensity="${id}"]`).getAttribute('aria-checked'), 'true');
+    assert.match(await el('#intensityLine').textContent(), says);
+    assert.deepEqual([d.music.playingStyle, d.music.contexts.made], ['fair-winds', 3], 'the same music goes on: the level changes at the next bar');
+    // It stays there whatever the flight does.
+    await page.keyboard.down('KeyD');
+    await sleep(900);
+    await page.keyboard.up('KeyD');
+    assert.equal((await debug()).music.level, level, `${id} does not follow the flight`);
+  }
+  // Follow the flight: steering brings the band in (the whole of it by day under the clouds, the middle above
+  // them or at night); left alone, it falls back.
+  await press('.mstyle[data-intensity="flight"]');
+  await until(() => debug().then((x) => x.sound.music.intensity === 'flight'), 'following the flight');
+  await sleep(350); // the chips' colours ease over
+  await soundShot('03-intensity.png');
+  await page.keyboard.press('Escape'); // the panel is over the picture: closed, the keyboard is the flight's
+  await until(() => inView(() => document.getElementById('soundPanel').inert && document.activeElement.id === 'c'), 'the panel closed');
+  await go();
+  await page.keyboard.down('KeyD');
+  const quiet = await inView(() => window.__fly.state.y > window.__fly.deck + 40 || window.__fly.night);
+  d = await seeing((x) => x.music.level === (quiet ? 1 : 2), `steering plays level ${quiet ? 1 : 2}`);
+  await page.keyboard.up('KeyD');
+  // Kept, and a choice in Settings → Plugins → Fly is taken by the view.
+  await until(() => kept().then((k) => k.music.intensity === 'flight'), 'remembered');
+  await patch({ musicIntensity: 'full' });
+  d = await seeing((x) => x.sound.music.intensity === 'full' && x.music.level === 2, 'the setting was taken');
+  await openSound();
+  assert.equal(await el('.mstyle[data-intensity="full"]').getAttribute('aria-checked'), 'true');
+  // The panel's own choice after that stays the panel's, and the same settings arriving again do not undo it.
+  await press('.mstyle[data-intensity="lively"]');
+  await until(() => debug().then((x) => x.music.level === 1), 'lively by the panel');
+  await patch({ tiltInvert: false });
+  await sleep(600);
+  assert.equal((await debug()).sound.music.intensity, 'lively');
+  // The switch and the style, from the settings too.
+  await patch({ music: false });
+  await until(() => debug().then((x) => x.music.status === 'off' && x.sound.music.on === false), 'music off by the setting');
+  await patch({ music: true, musicStyle: 'deep-drift' });
+  d = await seeing((x) => x.music.status === 'playing' && x.music.playingStyle === 'deep-drift' && x.music.context === 'running', 'on again, in Deep drift, by the settings');
+  await press('.mstyle[data-style="fair-winds"]');
+  await until(() => debug().then((x) => x.music.playingStyle === 'fair-winds' && x.music.context === 'running'), 'and back by the panel');
+  await patch({ music: true, musicStyle: 'cold-sleep', musicIntensity: 'calm' });
+  await until(() => debug().then((x) => x.music.playingStyle === 'cold-sleep' && x.sound.music.intensity === 'calm' && x.music.context === 'running'), 'the settings as they were');
+  await press('.mstyle[data-style="fair-winds"]');
+  await press('.mstyle[data-intensity="lively"]');
+  await until(() => debug().then((x) => x.music.playingStyle === 'fair-winds' && x.music.level === 1 && x.music.context === 'running'), 'fair winds, lively');
+  assert.deepEqual(t.errors, []);
+});
+
+test('the panel takes the keys only while it is open: closed, they are the flight\'s', async () => {
+  await openSound();
+  // Open: a slider that has the keyboard moves with the arrows, and the bird does not turn.
+  await inView(() => document.getElementById('windVolume').focus());
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  let d = await seeing((x) => x.sound.wind.volume === 0.22, 'two arrows are two points of wind');
+  assert.deepEqual([d.keys, d.control.turn], [[], 0], 'and no steering');
+  await page.keyboard.down('ArrowLeft');
+  await sleep(300);
+  d = await debug();
+  assert.deepEqual([d.keys, d.control.turn, d.sound.wind.volume], [[], 0, 0.21], 'a held arrow is the slider\'s too: a point back');
+  await page.keyboard.up('ArrowLeft');
+  // Space on a button of the panel presses it, and does not pause the flight.
+  await inView(() => document.getElementById('windMute').focus());
+  await page.keyboard.press('Space');
+  await until(() => debug().then((x) => x.sound.wind.muted === true), 'Space muted the wind');
+  assert.equal(await inView(() => window.__fly.paused), false);
+  await page.keyboard.press('Space');
+  await until(() => debug().then((x) => x.sound.wind.muted === false), 'and unmuted it');
+  // Esc: closed, inert, the canvas has the keyboard, and the same keys steer and pause.
+  await page.keyboard.press('Escape');
+  await until(() => inView(() => { const p = document.getElementById('soundPanel'); return !p.classList.contains('open') && p.inert && document.activeElement.id === 'c'; }), 'closed, and the flight has the keyboard');
+  const wind = (await debug()).sound.wind.volume;
+  await page.keyboard.down('ArrowRight');
+  d = await seeing((x) => x.keys.includes('ArrowRight') && x.control.turn > 0.9, '→ steers');
+  await page.keyboard.up('ArrowRight');
+  assert.equal(d.sound.wind.volume, wind, 'and moves no slider');
+  await page.keyboard.press('Space');
+  await until(() => inView(() => window.__fly.paused), 'Space pauses');
+  await page.keyboard.press('Space');
+  await until(() => inView(() => !window.__fly.paused), 'and resumes');
+  // Closed by its own button, or by a press on the picture: the same.
+  await openSound();
+  await press('#soundBtn');
+  await until(() => inView(() => document.getElementById('soundPanel').inert && document.activeElement.id === 'c'), 'closed by the button');
+  await openSound();
+  await press('#c', page, { position: { x: 540, y: 300 } }); // beside the panel
+  await until(() => inView(() => document.getElementById('soundPanel').inert && document.activeElement.id === 'c'), 'closed by a press outside');
+  await page.keyboard.down('KeyA');
+  await until(() => debug().then((x) => x.control.turn < -0.9), 'A steers');
+  await page.keyboard.up('KeyA');
+  assert.deepEqual(t.errors, []);
+});
+
+test('each style, rendered as Infinitary measures it, plays at the level Infinitary plays it', async () => {
+  // Infinitary's own numbers (balance.ts, SHIPPED_LOUDNESS.mix): the median loudness of its ten styles' whole
+  // mix at each crew level, each rendered for 30 s at 24 kHz from one seed. The same render here, of the
+  // ported player and styles, must land on them: that is the music at Infinitary's levels.
+  await hold(); // the renders want the processor the picture is using
+  const got = await inView(async () => {
+    const at = (rel) => new URL(rel, location.href).href;
+    const { measure, SHIPPED_LOUDNESS } = await import(at('./music/balance.js'));
+    const { STYLES } = await import(at('./music/styles/catalog.js'));
+    const out = {};
+    for (const [id, style] of Object.entries(STYLES)) {
+      out[id] = [];
+      for (const level of [0, 1, 2]) out[id].push(await measure(style, level));
+    }
+    return { out, shipped: SHIPPED_LOUDNESS.mix };
+  });
+  const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+  const table = Object.entries(got.out).map(([id, m]) => `${id.padEnd(16)} ${m.map((x) => x.lufs.toFixed(1).padStart(6)).join(' ')}   peak ${Math.max(...m.map((x) => x.peak)).toFixed(1)} dB`).join('\n');
+  const medians = [0, 1, 2].map((l) => median(Object.values(got.out).map((m) => m[l].lufs)));
+  fs.mkdirSync(SOUND_SHOTS, { recursive: true });
+  fs.writeFileSync(path.join(SOUND_SHOTS, 'loudness.txt'), `LUFS of each style's whole mix at crew level 0, 1, 2 (30 s at 24 kHz, seed 7), rendered in the plugin's view\n\n${table}\n\nmedian           ${medians.map((x) => x.toFixed(1).padStart(6)).join(' ')}\nInfinitary       ${got.shipped.map((x) => x.toFixed(1).padStart(6)).join(' ')}   (balance.ts, SHIPPED_LOUDNESS.mix)\n`);
+  assert.equal(Object.keys(got.out).length, 10);
+  for (const l of [0, 1, 2]) assert.ok(Math.abs(medians[l] - got.shipped[l]) <= 0.5, `level ${l}: the ten styles' median is ${medians[l].toFixed(2)} LUFS, Infinitary's is ${got.shipped[l]}\n${table}`);
+  for (const [id, m] of Object.entries(got.out)) {
+    for (const l of [0, 1, 2]) assert.ok(Math.abs(m[l].lufs - got.shipped[l]) <= 3, `${id} at level ${l}: ${m[l].lufs.toFixed(1)} LUFS, within 3 of ${got.shipped[l]}\n${table}`);
+    assert.ok(m.every((x) => x.peak < 0), `${id} never clips\n${table}`);
+    assert.ok(m[2].lufs >= m[0].lufs - 0.5, `${id}: a busier level is not quieter\n${table}`);
+  }
+  await go();
 });
 
 test('a pane behind another stops the flight and fades the music; in front again, both go on', async () => {
@@ -327,7 +569,7 @@ test('tilt: a made-up phone leans, and the bird follows; recenter, the switch, t
   assert.equal(await el('#tiltBtn').isVisible(), false, 'nothing to offer where nothing tilts');
   // The first reading is the neutral hold, however the phone is held.
   await lean(52, 4);
-  d = await until(() => debug().then((x) => x.tilt.state === 'active' && x), 'a reading arrived');
+  d = await seeing((x) => x.tilt.state === 'active', 'a reading arrived');
   assert.deepEqual([d.tilt.on, d.tilt.want.turn, d.tilt.want.climb], [true, 0, 0]);
   assert.equal(await el('#tiltBtn').textContent(), 'tilt on');
   assert.equal(await el('#tiltCenter').isVisible(), true);
@@ -337,7 +579,7 @@ test('tilt: a made-up phone leans, and the bird follows; recenter, the switch, t
   assert.deepEqual((await debug()).control, { turn: 0, climb: 0 }, 'inside the dead zone');
   // Right edge down: a right turn, eased in.
   await lean(52, 44);
-  d = await until(() => debug().then((x) => x.control.turn > 0.85 && x), 'leaning right turns right');
+  d = await seeing((x) => x.control.turn > 0.85, 'leaning right turns right');
   assert.ok(Math.abs(d.control.climb) < 0.2, `and hardly climbs (${d.control.climb})`);
   const h0 = (await fly(0.05)).heading;
   assert.ok(turned(h0, (await fly(2)).heading) < -0.8, 'the bird turned right');
@@ -345,7 +587,7 @@ test('tilt: a made-up phone leans, and the bird follows; recenter, the switch, t
   await until(() => debug().then((x) => x.control.turn < -0.85), 'leaning left turns left');
   // The top away from you climbs; back toward you dives.
   await lean(22, 4);
-  d = await until(() => debug().then((x) => x.control.climb > 0.9 && Math.abs(x.control.turn) < 0.05 && x), 'leaning forward climbs');
+  d = await seeing((x) => x.control.climb > 0.9 && Math.abs(x.control.turn) < 0.05, 'leaning forward climbs');
   assert.ok((await fly(3)).vy > 3);
   await lean(82, 4);
   await until(() => debug().then((x) => x.control.climb < -0.9), 'leaning back dives');
@@ -365,7 +607,7 @@ test('tilt: a made-up phone leans, and the bird follows; recenter, the switch, t
   await page.keyboard.up('KeyW');
   // The view's own switch.
   await el('#tiltBtn').click();
-  d = await until(() => debug().then((x) => !x.tilt.on && x.control.climb === 0 && x), 'tilt off: the lean steers nothing');
+  d = await seeing((x) => !x.tilt.on && x.control.climb === 0, 'tilt off: the lean steers nothing');
   assert.equal(await el('#tiltBtn').textContent(), 'tilt off');
   assert.equal(await el('#tiltCenter').isVisible(), false);
   await lean(22, 40);
@@ -405,8 +647,17 @@ test('reopened: the same world goes on from where it was, with the music as it w
   assert.deepEqual([st.resumed, st.seed, st.running], [true, 42, false], 'resumed, and still behind Begin');
   assert.ok(Math.hypot(st.x - was.x, st.z - was.z) < 400, 'near where it was');
   const d = await debug();
-  assert.deepEqual([d.music.on, d.music.style, d.music.volume, d.music.status], [true, 'fair-winds', 0.5, 'waiting']);
-  assert.equal(await el('#musicBtn').textContent(), 'music: fair winds');
+  assert.deepEqual([d.music.on, d.music.style, d.music.volume, d.music.status], [true, 'fair-winds', 0.4, 'waiting']);
+  assert.equal(await el('#soundBtn').textContent(), 'music: fair winds');
+  // The Sound panel as it was left: every slider, every mute, the intensity.
+  assert.deepEqual([d.sound.master, d.sound.music, d.sound.wind, d.sound.water, d.sound.wings, d.sound.chimes], [{ volume: 0.8, muted: false }, { on: true, style: 'fair-winds', volume: 0.4, intensity: 'lively' }, { volume: 0.21, muted: false }, { volume: 0.35, muted: false }, { volume: 0, muted: false }, { volume: 0.5, muted: false }]);
+  assert.deepEqual(await inView(() => ['master', 'music', 'wind', 'water', 'wings', 'chimes'].map((p) => document.getElementById(`${p}Volume`).value)), ['80', '40', '21', '35', '0', '50']);
+  assert.equal(await el('.mstyle[data-intensity="lively"]').getAttribute('aria-checked'), 'true');
+  // And it plays that way from the first note: Begin, and each gain goes to its slider.
+  await begin();
+  const back = await seeing((x) => x.music.status === 'playing' && near(x.master, 0.4) && near(x.buses.wind, 0.21, 0.006) && near(x.buses.water, 0.35) && near(x.buses.wings, 0) && near(x.buses.chimes, 0.5) && near(x.music.playerGain, 0.9 * 0.4 * 0.8) && x.music.level === 1, 'the gains are where they were left');
+  assert.deepEqual(back.mix, { out: 0.8, wind: 0.21, water: 0.35, wings: 0, chimes: 0.5 });
+  await hold();
   // The renderer setting: WebGL2 by the plugin's own word.
   await patch({ renderer: 'webgl2' });
   await until(() => page.evaluate(() => AM.plugins.find('fly').settings.renderer === 'webgl2'), 'the setting arrived');
@@ -470,14 +721,42 @@ test('a phone: the flight fills the screen, the line fits, tilt is offered, a dr
   const h1 = (await fly(0.05, p)).heading;
   await inView(() => document.getElementById('c').dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', pointerId: 5, clientX: 260, clientY: 300, bubbles: true })), undefined, p);
   assert.ok(turned(h0, h1) < -0.4, `a drag to the right turned the bird right (${turned(h0, h1).toFixed(2)})`);
-  // The music's control fits a phone.
-  await press('#musicBtn', p);
-  await until(() => inView(() => document.getElementById('musicPanel').classList.contains('open'), undefined, p), 'the control on the phone');
-  const panel = await inView(() => { const r = document.getElementById('musicPanel').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, w: innerWidth, styles: [...document.querySelectorAll('.mstyle')].map((b) => Math.round(b.getBoundingClientRect().height)) }; }, undefined, p);
-  assert.ok(panel.left >= 0 && panel.right <= panel.w && panel.top >= 0, `the control is on screen: ${JSON.stringify(panel)}`);
-  assert.ok(panel.styles.length === 10 && panel.styles.every((h) => h >= 36));
+  // The Sound panel fits a phone, and a finger: it stands over the line, scrolls inside itself, and every
+  // slider, mute and choice is a target a thumb can take.
+  await openSound(p);
+  const panel = await inView(() => {
+    const el = document.getElementById('soundPanel'), r = el.getBoundingClientRect(), hud = document.getElementById('hud').getBoundingClientRect();
+    const h = (sel) => [...el.querySelectorAll(sel)].map((b) => Math.round(b.getBoundingClientRect().height));
+    const range = el.querySelector('#windVolume');
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, hudTop: hud.top, w: innerWidth, scrolls: el.scrollHeight > el.clientHeight, overflowX: el.scrollWidth > el.clientWidth,
+      chips: h('.mstyle'), ranges: h('input[type=range]'), widths: [...el.querySelectorAll('input[type=range]')].map((b) => Math.round(b.getBoundingClientRect().width)), mutes: h('.smute'), rows: h('.srow'),
+      thumb: getComputedStyle(range).getPropertyValue('--thumb').trim(), touch: getComputedStyle(range).touchAction, coarse: matchMedia('(pointer: coarse)').matches };
+  }, undefined, p);
+  assert.ok(panel.left >= 0 && panel.right <= panel.w && panel.top >= 0 && panel.bottom <= panel.hudTop && !panel.overflowX, `the panel is on screen, over the line: ${JSON.stringify(panel)}`);
+  assert.ok(panel.chips.length === 14 && panel.chips.every((h) => h >= 36), 'ten styles and four intensities, each a finger high');
+  assert.ok(panel.ranges.length === 6 && panel.ranges.every((h) => h >= 44) && panel.widths.every((w) => w >= 120), `six sliders, 44px high and long enough to set: ${JSON.stringify(panel)}`);
+  assert.ok(panel.mutes.length === 5 && panel.mutes.every((h) => h >= 40) && panel.rows.every((h) => h >= 44));
+  if (panel.coarse) assert.equal(panel.thumb, '28px', 'a bigger thumb under a finger');
+  assert.equal(panel.touch, 'pan-y', 'a drag along a slider is the slider\'s; across it, the panel scrolls');
   await sleep(600);
-  await shot('06-phone-music.png', p);
+  await soundShot('04-phone-panel.png', p);
+  // A finger on a slider: a touch that lands on the track sets it, and a drag along it follows.
+  const frameBox = await p.locator(`${PANE} iframe`).boundingBox();
+  const track = await inView(() => { const r = document.getElementById('masterVolume').getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; }, undefined, p);
+  const cdp = await p.context().newCDPSession(p);
+  const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: Math.round(frameBox.x + track.x + x), y: Math.round(frameBox.y + track.y) }] });
+  await touch('touchStart', track.w * 0.9);
+  for (const f of [0.8, 0.7, 0.6, 0.5, 0.4, 0.3]) { await touch('touchMove', track.w * f); await sleep(30); }
+  await touch('touchEnd');
+  const dragged = await until(() => debug(p).then((x) => x.sound.master.volume < 0.45 && x.sound.master.volume > 0.15 && x), 'a finger dragged the master down');
+  assert.equal(await el('[data-part="master"] .sval', p).textContent(), `${Math.round(dragged.sound.master.volume * 100)}%`);
+  assert.equal(dragged.panel, true, 'and the panel stayed open under the finger');
+  // The rest of the panel is a scroll away.
+  await inView(() => document.getElementById('chimesVolume').scrollIntoView({ block: 'center' }), undefined, p);
+  await slide('wingsVolume', 10, p);
+  await until(() => debug(p).then((x) => x.sound.wings.volume === 0.1 && x.mix.wings === 0.1), 'the wings on the phone');
+  await sleep(300);
+  await soundShot('05-phone-panel-foot.png', p);
   assert.deepEqual(t.errors, []);
   await p.close();
 });

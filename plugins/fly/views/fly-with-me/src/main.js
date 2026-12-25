@@ -1,7 +1,7 @@
 // Fly With Me by Kun Chen (MIT): https://github.com/kunchenguid/fly-with-me src/main.js
 // @ aca247b487ffafa5696cce143f108a71a24a7950, as the Fly plugin of AimerOS runs it in a pane. What was changed
 // for that is marked [aimeros], and is all of it: memory kept by the host, steering that lasts while a key or a
-// tilt does, a pane that can be hidden, and room for the music. See ../../../THIRD_PARTY.md.
+// tilt does, a pane that can be hidden, and a level the host sets for each of its sounds. See ../../../THIRD_PARTY.md.
 //
 // Fly With Me: the engine. One CPU heightfield, one horizon, one climate rule,
 // the soft illustrated light, streamed rings of whatever the scenery library
@@ -3177,13 +3177,16 @@ const audio = (() => {
     waterGain = null,
     noise = null,
     delay = null,
-    muted = storedSettings.muted === true,
-    volume = finite(storedSettings.volume, 0, 1) ?? 0.5,
+    // [aimeros] in a pane the host's Sound panel is the volume and the mute (`mix.out` below), and the page's
+    // own two controls are hidden: it plays at its own level, 0.5, whatever was kept before
+    muted = !window.__flyHost && storedSettings.muted === true,
+    volume = window.__flyHost ? 0.5 : (finite(storedSettings.volume, 0, 1) ?? 0.5),
     started = false;
-  // [aimeros] While the plugin's music plays, the wind, the water and the wing beats sit under it at `duck`,
-  // and the chimes rest: they are in C, and the music is in a key of its own.
-  let duck = 1,
-    chimes = true;
+  // [aimeros] The host's Sound panel sets how loud the page's own sound plays: `out` for all of it, and one
+  // level each for the wind, the water, the wing beats and the chimes, which each pass through a gain of their
+  // own (`bus`) on the way to `master`. At 1, every one of them, the page sounds as upstream has it.
+  const mix = { out: 1, wind: 1, water: 1, wings: 1, chimes: 1 },
+    bus = {};
   let lastFlapPhase = 0,
     chimeTimer = 25;
   const PENTA = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
@@ -3232,7 +3235,21 @@ const audio = (() => {
     master = ctx.createGain();
     master.gain.value = 0;
     master.connect(ctx.destination);
-    master.gain.linearRampToValueAtTime(muted ? 0 : volume * duck, ctx.currentTime + 4);
+    master.gain.linearRampToValueAtTime(muted ? 0 : volume * mix.out, ctx.currentTime + 4);
+    // [aimeros] one gain for each kind of sound. A browser stops running a gain that nothing plays through,
+    // and the wings and the chimes are silent between beats and notes: a source of silence keeps the four
+    // running, so each is where its level was set, and reads so, whenever its next sound comes.
+    const hush = ctx.createConstantSource ? ctx.createConstantSource() : null;
+    if (hush) {
+      hush.offset.value = 0;
+      hush.start();
+    }
+    for (const name of ['wind', 'water', 'wings', 'chimes']) {
+      bus[name] = ctx.createGain();
+      bus[name].gain.value = mix[name];
+      bus[name].connect(master);
+      if (hush) hush.connect(bus[name]);
+    }
     noise = pinkBuffer(4);
     const src = ctx.createBufferSource();
     src.buffer = noise;
@@ -3243,7 +3260,7 @@ const audio = (() => {
     windFilter.Q.value = 0.6;
     windGain = ctx.createGain();
     windGain.gain.value = 0.22;
-    src.connect(windFilter).connect(windGain).connect(master);
+    src.connect(windFilter).connect(windGain).connect(bus.wind); // [aimeros] was master
     src.start();
     const src2 = ctx.createBufferSource();
     src2.buffer = noise;
@@ -3255,7 +3272,7 @@ const audio = (() => {
     wf.Q.value = 0.9;
     waterGain = ctx.createGain();
     waterGain.gain.value = 0;
-    src2.connect(wf).connect(waterGain).connect(master);
+    src2.connect(wf).connect(waterGain).connect(bus.water); // [aimeros] was master
     src2.start();
     delay = ctx.createDelay(1.0);
     delay.delayTime.value = 0.42;
@@ -3265,10 +3282,10 @@ const audio = (() => {
     dl.type = 'lowpass';
     dl.frequency.value = 2400;
     delay.connect(dl).connect(fb).connect(delay);
-    delay.connect(master);
+    delay.connect(bus.chimes); // [aimeros] was master: only the chimes echo
   }
   function chime(count = 1) {
-    if (!ctx || !chimes) return;
+    if (!ctx || mix.chimes <= 0) return; // [aimeros] silent chimes are not made
     for (let i = 0; i < count; i++) {
       const t = ctx.currentTime + i * (0.9 + Math.random() * 0.6);
       const f = PENTA[Math.floor(Math.random() * PENTA.length)] * (Math.random() < 0.3 ? 2 : 1);
@@ -3286,7 +3303,7 @@ const audio = (() => {
       g2.gain.value = 0.18;
       o.connect(g);
       o2.connect(g2).connect(g);
-      g.connect(master);
+      g.connect(bus.chimes); // [aimeros] was master
       g.connect(delay);
       o.start(t);
       o2.start(t);
@@ -3313,7 +3330,7 @@ const audio = (() => {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.11, t + 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
-    src.connect(bp).connect(g).connect(master);
+    src.connect(bp).connect(g).connect(bus.wings); // [aimeros] was master
     src.start(t, Math.random() * 3);
     src.stop(t + 0.25);
     src.onended = () => {
@@ -3355,14 +3372,21 @@ const audio = (() => {
   function applyGain(seconds) {
     if (master && ctx.state !== 'closed') {
       master.gain.cancelScheduledValues(ctx.currentTime);
-      master.gain.setTargetAtTime(muted ? 0 : volume * duck, ctx.currentTime, seconds);
+      master.gain.setTargetAtTime(muted ? 0 : volume * mix.out, ctx.currentTime, seconds);
     }
   }
-  // [aimeros] music on: `level` 0..1 is how much of the page's own sound stays under it
-  function withMusic(on, level = 0.55) {
-    chimes = !on;
-    duck = on ? Math.max(0, Math.min(1, level)) : 1;
-    if (ctx) applyGain(1.2);
+  // [aimeros] the host's levels, each 0..1; a name left out keeps its level
+  function setMix(next, seconds = 0.08) {
+    for (const name of Object.keys(mix)) {
+      const v = Number(next?.[name]);
+      if (Number.isFinite(v)) mix[name] = Math.max(0, Math.min(1, v));
+    }
+    if (!ctx || ctx.state === 'closed') return;
+    for (const name of Object.keys(bus)) {
+      bus[name].gain.cancelScheduledValues(ctx.currentTime);
+      bus[name].gain.setTargetAtTime(mix[name], ctx.currentTime, seconds);
+    }
+    applyGain(seconds);
   }
   function toggleMute() {
     muted = !muted;
@@ -3393,9 +3417,13 @@ const audio = (() => {
     setVolume,
     suspend,
     dispose,
-    withMusic,
-    get duck() {
-      return duck;
+    setMix,
+    get mix() {
+      return { ...mix };
+    },
+    // [aimeros] what each gain stands at now: the tests read it
+    get buses() {
+      return Object.fromEntries(Object.entries(bus).map(([name, node]) => [name, node.gain.value]));
     },
     get state() {
       return ctx?.state ?? 'not-created';
@@ -4243,9 +4271,12 @@ window.__fly = {
   controlRates: CONTROL,
   togglePause,
   setHostHidden,
-  withMusic: audio.withMusic,
-  get audioDuck() {
-    return audio.duck;
+  setMix: audio.setMix,
+  get audioMix() {
+    return audio.mix;
+  },
+  get audioBuses() {
+    return audio.buses;
   },
   get hidden() {
     return hiddenNow();

@@ -3,6 +3,14 @@
 // the music follows an app's stores and its crew; here it follows a flight. It keeps Infinitary's numbers
 // (a 24 kHz context, a look-ahead of one second, a tick every 250 ms, a 0.6 s fade out) and its style list
 // (the same ids, names, lines and groups as its Settings → Appearance picker).
+//
+// Held against ambient.ts @ a42462f2, the way to the speaker is the same: one AudioContext at 24 kHz with
+// latencyHint "playback", made when the music starts and closed 0.6 s after it ends; an AmbientPlayer on a new
+// seed, given the volume as a fraction (40% by default), which rises from silence over its first three
+// seconds; a slider's move through the player's own setVolume; another style ends this player and starts the
+// next from its first bar. Everything after that (the layers' levels in dB, the compressor, the 11 kHz cut,
+// the reverb, FULL = 0.9) is inside the player and the styles, which are Infinitary's files untouched. What
+// differs is listed in ../../README.md, "Held against Infinitary".
 import { AmbientPlayer } from './player.js';
 import { STYLES } from './styles/catalog.js';
 
@@ -50,9 +58,16 @@ if (typeof AudioParam !== 'undefined' && !AudioParam.prototype.cancelAndHoldAtTi
  * It sounds only when three things hold: it is on, the page was allowed to make sound (`unlock`, called from a
  * click), and the flight is not held (paused, hidden, not begun).
  */
-export function createMusic({ level = () => 1, changed = () => {}, on = true, style = DEFAULT_STYLE, volume = DEFAULT_VOLUME } = {}) {
-  const want = { on: !!on, style: styleIn(style), volume: Math.max(0, Math.min(1, Number(volume))) };
-  if (!Number.isFinite(want.volume)) want.volume = DEFAULT_VOLUME;
+export function createMusic({ level = () => 1, changed = () => {}, on = true, style = DEFAULT_STYLE, volume = DEFAULT_VOLUME, gain = 1 } = {}) {
+  const unit = (v, otherwise) => {
+    const n = Math.max(0, Math.min(1, Number(v)));
+    return Number.isFinite(n) ? n : otherwise;
+  };
+  // `volume` is the music's own slider, as Infinitary's; `gain` is the share a master volume over the whole
+  // view leaves it (1: none), which Infinitary does not have. The player is given the two multiplied.
+  const want = { on: !!on, style: styleIn(style), volume: unit(volume, DEFAULT_VOLUME), gain: unit(gain, 1) };
+  const out = () => want.volume * want.gain;
+  let asked = null; // the level the last bar was composed at
   let unlocked = false,
     held = true,
     ended = false,
@@ -70,6 +85,10 @@ export function createMusic({ level = () => 1, changed = () => {}, on = true, st
     context: playing ? playing.ctx.state : 'none',
     playingStyle: playing ? playing.style : null,
     bars: playing ? playing.bars : 0,
+    level: asked,
+    // what the player's own volume gain stands at now (0.9 at full), and the rate its context runs at
+    playerGain: playing ? playing.player.volume.gain.value : 0,
+    sampleRate: playing ? playing.ctx.sampleRate : 0,
     contexts: { ...contexts },
   });
   const tell = () => {
@@ -94,7 +113,7 @@ export function createMusic({ level = () => 1, changed = () => {}, on = true, st
       }
     }
     contexts.made += 1;
-    const player = new AmbientPlayer(ctx, STYLES[want.style], Math.floor(Math.random() * 2 ** 31), { volume: want.volume });
+    const player = new AmbientPlayer(ctx, STYLES[want.style], Math.floor(Math.random() * 2 ** 31), { volume: out() });
     const mine = { ctx, player, style: want.style, bars: 0, timer: 0 };
     const tick = () => {
       if (ctx.state !== 'running' || playing !== mine) return;
@@ -104,6 +123,7 @@ export function createMusic({ level = () => 1, changed = () => {}, on = true, st
       } catch {
         // a flight that cannot say plays the middle
       }
+      asked = l;
       mine.bars += player.scheduleUntil(ctx.currentTime + LOOKAHEAD_SECONDS, l).length;
     };
     mine.timer = setInterval(tick, TICK_MS);
@@ -163,7 +183,7 @@ export function createMusic({ level = () => 1, changed = () => {}, on = true, st
       const mine = playing;
       mine.ctx.resume().then(() => {
         if (playing !== mine || held) return;
-        mine.player.setVolume(want.volume);
+        mine.player.setVolume(out());
         mine.tick();
       }, () => {});
     }
@@ -200,10 +220,18 @@ export function createMusic({ level = () => 1, changed = () => {}, on = true, st
     },
     /** A volume change never turns it on. */
     setVolume(v) {
-      const n = Math.max(0, Math.min(1, Number(v)));
-      if (!Number.isFinite(n)) return;
+      const n = unit(v, null);
+      if (n === null) return;
       want.volume = n;
-      if (playing && !held) playing.player.setVolume(n);
+      if (playing && !held) playing.player.setVolume(out());
+      tell();
+    },
+    /** The master's share: it multiplies the volume, and never turns the music on or off. */
+    setGain(g) {
+      const n = unit(g, null);
+      if (n === null || n === want.gain) return;
+      want.gain = n;
+      if (playing && !held) playing.player.setVolume(out());
       tell();
     },
     /** The view is going away. */

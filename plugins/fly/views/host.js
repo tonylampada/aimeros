@@ -6,11 +6,13 @@
 //   keys       the arrows and W A S D steer for as long as they are held;
 //   tilt       a phone's lean steers too, from a neutral hold taken at Begin (./tilt.js);
 //   the pane   a pane behind another stops the flight and fades the music;
-//   music      Infinitary's ambient music (./music/), with a small control in the theme's colours.
+//   sound      Infinitary's ambient music (./music/) and the page's own wind, water, wings and chimes, each with
+//              its level, under one master: the Sound panel, in the theme's colours (./sound.js has the numbers).
 //
 // For the tests, and for a look from the console: window.__flyHost.debug().
 import { createTilt } from './tilt.js';
-import { createMusic, STYLE_GROUPS, STYLE_WORDS, DEFAULT_STYLE, DEFAULT_VOLUME, styleIn } from './music/ambient.js';
+import { createMusic, STYLE_GROUPS, STYLE_WORDS } from './music/ambient.js';
+import { SOUND_KEY, BUSES, INTENSITIES, soundFrom, takeSettings, levels, chimesRest, flightLevel, intensityLevel, percent, fromPercent } from './sound.js';
 
 const A = window.aimeros;
 const $ = (id) => document.getElementById(id);
@@ -20,12 +22,12 @@ const settings = () => (info && A.settings) || {};
 
 // ---------- memory ----------
 const ENGINE_KEYS = ['fly-with-me-settings', 'fly-with-me-resume'];
-const MUSIC_KEY = 'fly-music',
+const MUSIC_KEY = 'fly-music', // the music's record before there was a Sound panel: read once, to carry it over
   TILT_KEY = 'fly-tilt';
 const mem = {};
 if (info)
   await Promise.all(
-    [...ENGINE_KEYS, MUSIC_KEY, TILT_KEY].map(async (k) => {
+    [...ENGINE_KEYS, MUSIC_KEY, TILT_KEY, SOUND_KEY].map(async (k) => {
       try {
         mem[k] = await A.store.get(k);
       } catch {
@@ -58,113 +60,235 @@ const host = (window.__flyHost = {
   },
 });
 
-// ---------- music ----------
-// How busy the music is follows the flight. Over the cloud sea and at night it is the quiet version: the pad
-// and the main instrument alone. Skimming the ground, in a flock, or while the captain steers, the style's
-// whole rhythm and tune come in. Otherwise the middle. It is asked once a bar and eased, so one close hill does
-// not flip the band on and off.
+// ---------- sound ----------
+// One record, `sound` (./sound.js): a master, the music, and a level for each of the page's own sounds. The
+// panel changes it; it is kept at every change; the music and the engine are told what to play at.
+const hadSound = !!(mem[SOUND_KEY] && typeof mem[SOUND_KEY] === 'object');
+const sound = soundFrom(mem[SOUND_KEY], { music: mem[MUSIC_KEY], engine: mem[ENGINE_KEYS[0]] });
+takeSettings(sound, settings(), !hadSound && !mem[MUSIC_KEY]);
+const saveSound = () => keep(SOUND_KEY, JSON.parse(JSON.stringify(sound)));
+if (!hadSound) saveSound(); // what the earlier records said is carried over once
+
+// How busy the music is: the chosen intensity, or the flight's own (asked four times a second and eased, so
+// one close hill does not flip the band on and off).
 let eased = 1,
   steeredAt = -Infinity;
 function musicLevel() {
-  let raw = 1;
-  if (fly) {
-    const busy = fly.clearance < 75 || fly.flight.low || fly.moments.flockOn || performance.now() - steeredAt < 6000;
-    raw = fly.state.y > fly.deck + 40 || fly.night ? (busy ? 1 : 0) : busy ? 2 : 1;
-  }
+  if (sound.music.intensity !== 'flight') return intensityLevel(sound.music.intensity);
+  const raw = fly
+    ? flightLevel({ clearance: fly.clearance, low: fly.flight.low, flock: fly.moments.flockOn, steering: performance.now() - steeredAt < 6000, above: fly.state.y > fly.deck + 40, night: fly.night })
+    : 1;
   eased += (raw - eased) * 0.45;
-  return Math.round(eased);
+  return intensityLevel('flight', eased);
 }
-const storedMusic = kept(MUSIC_KEY);
 const music = createMusic({
   level: musicLevel,
-  on: storedMusic.on !== false, // on unless it was turned off here
-  style: styleIn(storedMusic.style ?? DEFAULT_STYLE),
-  volume: typeof storedMusic.volume === 'number' ? storedMusic.volume : DEFAULT_VOLUME,
+  on: sound.music.on,
+  style: sound.music.style,
+  volume: sound.music.volume,
+  gain: levels(sound).all,
   changed: (s) => {
-    drawMusic(s);
-    const saved = kept(MUSIC_KEY);
-    if (saved.on !== s.on || saved.style !== s.style || saved.volume !== s.volume) keep(MUSIC_KEY, { on: s.on, style: s.style, volume: s.volume });
-    // The page's own wind, water and wing beats play on under the music, lower; its chimes rest.
-    if (fly) fly.withMusic(s.on);
+    // A pick while off turns it on: the music says what it is, and the record follows.
+    if (sound.music.on !== s.on || sound.music.style !== s.style || sound.music.volume !== s.volume) {
+      Object.assign(sound.music, { on: s.on, style: s.style, volume: s.volume });
+      saveSound();
+      mixEngine(1.2); // the chimes rest under the music, and ring again without it
+    }
+    drawSound(s);
   },
 });
+// The page's own sounds: the master over all of them, and each one's level.
+function mixEngine(seconds) {
+  if (!fly) return;
+  const l = levels(sound);
+  fly.setMix({ out: l.all, wind: l.wind, water: l.water, wings: l.wings, chimes: l.chimes }, seconds);
+}
 function syncMusic() {
   if (playback.disposed) return music.dispose();
-  music.hold(!playback.running || playback.paused || playback.hidden);
+  // A master at nothing holds the music as a pause does: faded, then its clock stopped.
+  music.hold(!playback.running || playback.paused || playback.hidden || levels(sound).all <= 0);
+}
+// A change from the panel or the settings: kept, played, drawn.
+function soundChanged(seconds = 0.08) {
+  saveSound();
+  const want = { ...sound.music }; // the music answers each call through `changed`, which writes the record
+  music.setGain(levels(sound).all);
+  music.setVolume(want.volume);
+  if (music.state().style !== want.style) music.setStyle(want.style); // a pick turns it on,
+  music.setOn(want.on); // and this says whether it should be
+  syncMusic();
+  mixEngine(seconds);
+  drawSound(music.state());
 }
 
-const musicBtn = $('musicBtn'),
-  panel = $('musicPanel'),
+const soundBtn = $('soundBtn'),
+  panel = $('soundPanel'),
   hud = $('hud'),
   canvas = $('c');
+const SPEAKER =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor" stroke="none"/>' +
+  '<path class="son" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="soff" d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>';
+const chip = (box, { id, name, description }, attr, pick, line, rest) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'mstyle';
+  b.setAttribute('role', 'radio');
+  b.dataset[attr] = id;
+  b.textContent = name;
+  b.title = description;
+  b.addEventListener('click', () => pick(id));
+  const show = () => (line.textContent = description);
+  b.addEventListener('pointerenter', show);
+  b.addEventListener('focus', show);
+  b.addEventListener('pointerleave', rest);
+  b.addEventListener('blur', rest);
+  box.append(b);
+  return b;
+};
+const restLines = () => drawSound(music.state());
+
+// The intensity: four choices in one row.
+const intensityButtons = new Map();
+for (const i of INTENSITIES)
+  intensityButtons.set(
+    i.id,
+    chip($('musicIntensity'), i, 'intensity', (id) => {
+      sound.music.intensity = id;
+      soundChanged();
+    }, $('intensityLine'), restLines),
+  );
+
+// The styles, under Infinitary's groups.
 const styleButtons = new Map();
-{
-  const list = $('musicStyles');
-  for (const [group, ids] of STYLE_GROUPS) {
-    const box = document.createElement('div');
-    box.className = 'mgroup';
-    const label = document.createElement('span');
-    label.className = 'mgl';
-    label.textContent = group;
-    const chips = document.createElement('div');
-    chips.className = 'mchips';
-    box.append(label, chips);
-    for (const id of ids) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'mstyle';
-      b.setAttribute('role', 'radio');
-      b.dataset.style = id;
-      b.textContent = STYLE_WORDS[id].name;
-      b.title = STYLE_WORDS[id].description;
-      b.addEventListener('click', () => music.setStyle(id));
-      const show = () => ($('musicLine').textContent = STYLE_WORDS[id].description);
-      b.addEventListener('pointerenter', show);
-      b.addEventListener('focus', show);
-      styleButtons.set(id, b);
-      chips.append(b);
-    }
-    list.append(box);
-  }
-  list.addEventListener('pointerleave', () => drawMusic(music.state()));
+for (const [group, ids] of STYLE_GROUPS) {
+  const box = document.createElement('div');
+  box.className = 'mgroup';
+  const label = document.createElement('span');
+  label.className = 'mgl';
+  label.textContent = group;
+  const chips = document.createElement('div');
+  chips.className = 'mchips';
+  box.append(label, chips);
+  for (const id of ids) styleButtons.set(id, chip(chips, { id, ...STYLE_WORDS[id] }, 'style', (pick) => music.setStyle(pick), $('musicLine'), restLines));
+  $('musicStyles').append(box);
 }
-function drawMusic(s) {
-  musicBtn.textContent = s.on ? `music: ${s.name.toLowerCase()}` : 'music off';
-  musicBtn.dataset.status = s.status;
+
+// A volume with its mute: the master's row is in the page, the page's own sounds get one each here.
+const rows = new Map(); // part → { mute, range, value }
+const muted = (part) => (part === 'chimes' ? chimesRest(sound) : sound[part].muted === true);
+function wire(part, mute, range, value) {
+  rows.set(part, { mute, range, value });
+  mute.innerHTML = SPEAKER;
+  mute.addEventListener('click', () => {
+    sound[part].muted = !muted(part);
+    soundChanged(0.3);
+  });
+  // A slider that is moved is heard: it lifts its own mute.
+  range.addEventListener('input', () => {
+    sound[part].volume = fromPercent(range.value);
+    sound[part].muted = false;
+    soundChanged();
+  });
+}
+wire('master', $('masterMute'), $('masterVolume'), panel.querySelector('[data-part="master"] .sval'));
+for (const { id, name, description } of BUSES) {
+  const row = document.createElement('div');
+  row.className = 'srow';
+  row.dataset.part = id;
+  row.title = description;
+  const mute = document.createElement('button');
+  mute.type = 'button';
+  mute.className = 'smute';
+  mute.id = `${id}Mute`;
+  const label = document.createElement('label');
+  label.className = 'sname';
+  label.htmlFor = `${id}Volume`;
+  label.textContent = name;
+  const range = document.createElement('input');
+  Object.assign(range, { type: 'range', id: `${id}Volume`, min: '0', max: '100', step: '1' });
+  const value = document.createElement('output');
+  value.className = 'sval';
+  value.htmlFor = range.id;
+  row.append(mute, label, range, value);
+  $('flightSounds').append(row);
+  wire(id, mute, range, value);
+}
+$('musicOn').addEventListener('change', (e) => music.setOn(e.target.checked));
+$('musicVolume').addEventListener('input', (e) => {
+  sound.music.volume = fromPercent(e.target.value);
+  soundChanged();
+});
+
+function drawSound(s) {
+  const all = levels(sound).all;
+  soundBtn.textContent = all <= 0 ? 'sound off' : s.on ? `music: ${s.name.toLowerCase()}` : 'sound on';
+  soundBtn.dataset.status = s.status;
   $('musicOn').checked = s.on;
-  if (document.activeElement !== $('musicVolume')) $('musicVolume').value = String(s.volume);
+  const put = (range, value, v) => {
+    if (document.activeElement !== range) range.value = String(percent(v));
+    range.style.setProperty('--p', `${percent(v)}%`); // the track's fill (fly.css)
+    value.textContent = `${percent(v)}%`;
+  };
+  put($('musicVolume'), panel.querySelector('[data-part="music"] .sval'), s.volume);
+  for (const [part, { mute, range, value }] of rows) {
+    const off = muted(part),
+      name = part === 'master' ? 'all sound' : part;
+    put(range, value, sound[part].volume);
+    mute.setAttribute('aria-pressed', String(off));
+    mute.title = off ? `Unmute ${name}` : `Mute ${name}`;
+    mute.setAttribute('aria-label', mute.title);
+    mute.closest('.srow').classList.toggle('muted', off);
+  }
   for (const [id, b] of styleButtons) {
     b.setAttribute('aria-checked', String(id === s.style));
     b.tabIndex = id === s.style ? 0 : -1;
   }
+  for (const [id, b] of intensityButtons) {
+    b.setAttribute('aria-checked', String(id === sound.music.intensity));
+    b.tabIndex = id === sound.music.intensity ? 0 : -1;
+  }
   $('musicLine').textContent = STYLE_WORDS[s.style].description;
+  $('intensityLine').textContent = INTENSITIES.find((i) => i.id === sound.music.intensity).description;
+  $('chimesLine').hidden = !(sound.chimes.muted === null && sound.music.on);
   panel.classList.toggle('off', !s.on);
+  panel.classList.toggle('silent', all <= 0);
 }
-$('musicOn').addEventListener('change', (e) => music.setOn(e.target.checked));
-$('musicVolume').addEventListener('input', (e) => music.setVolume(e.target.value));
-const placePanel = () => (panel.style.bottom = `${Math.round(window.innerHeight - hud.getBoundingClientRect().top + 8)}px`);
+// The panel stands just above the line, however many rows that wraps to, and scrolls inside what is left.
+const placePanel = () => {
+  const top = hud.getBoundingClientRect().top;
+  panel.style.bottom = `${Math.round(window.innerHeight - top + 8)}px`;
+  panel.style.maxHeight = `${Math.max(160, Math.round(top - 20))}px`;
+};
 function openPanel() {
   placePanel();
   panel.classList.add('open');
   panel.inert = false;
-  musicBtn.setAttribute('aria-expanded', 'true');
+  soundBtn.setAttribute('aria-expanded', 'true');
 }
+// Closed, the panel is inert: nothing in it can hold the keyboard, so the keys are the flight's.
 function closePanel(refocus) {
   if (!panel.classList.contains('open')) return;
   panel.classList.remove('open');
   panel.inert = true;
-  musicBtn.setAttribute('aria-expanded', 'false');
-  if (refocus) canvas.focus({ preventScroll: true });
+  soundBtn.setAttribute('aria-expanded', 'false');
+  if (refocus || panel.contains(document.activeElement) || document.activeElement === document.body) canvas.focus({ preventScroll: true });
 }
-musicBtn.addEventListener('click', () => (panel.classList.contains('open') ? closePanel(true) : openPanel()));
+soundBtn.addEventListener('click', () => (panel.classList.contains('open') ? closePanel(true) : openPanel()));
 document.addEventListener('pointerdown', (e) => {
-  if (!panel.contains(e.target) && !musicBtn.contains(e.target)) closePanel(false);
+  if (!panel.contains(e.target) && !soundBtn.contains(e.target)) closePanel(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && panel.classList.contains('open')) closePanel(true);
 });
 window.addEventListener('resize', () => panel.classList.contains('open') && placePanel());
-drawMusic(music.state());
+// Settings → Plugins → Fly says the music's switch, style and intensity too: a change there is taken here.
+if (info)
+  A.on('settings', () => {
+    if (takeSettings(sound, settings())) soundChanged(0.3);
+    else saveSound();
+  });
+drawSound(music.state());
 
 // ---------- keys ----------
 // A key steers for as long as it is down. Left and right turn, up and down aim the nose. The engine reads
@@ -194,7 +318,7 @@ canvas.addEventListener('pointerdown', () => canvas.focus({ preventScroll: true 
 // A press on one of the line's buttons would leave Space pressing that button again: hand the keyboard back.
 hud.addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (b && b !== musicBtn && e.detail > 0 && !canvas.inert) canvas.focus({ preventScroll: true });
+  if (b && b !== soundBtn && e.detail > 0 && !canvas.inert) canvas.focus({ preventScroll: true });
 });
 
 // ---------- tilt ----------
@@ -340,7 +464,13 @@ host.debug = () => ({
   tilt: { state: motion.state, wanted: motion.wanted, on: tiltOn(), events: motion.events, want: { ...tilt.want }, out: { ...tilt.out }, neutral: tilt.neutral && { ...tilt.neutral }, angle: screenAngle() },
   control: fly ? { ...fly.control } : null,
   music: music.state(),
-  level: Math.round(eased),
+  sound: JSON.parse(JSON.stringify(sound)),
+  levels: levels(sound),
+  // what the engine's gains stand at now, and what they were told
+  mix: fly ? fly.audioMix : null,
+  buses: fly ? fly.audioBuses : null,
+  master: fly ? fly.masterGain : 0,
+  panel: panel.classList.contains('open'),
 });
 
 // ---------- the engine ----------
@@ -352,7 +482,7 @@ try {
 }
 if (fly) {
   seedBtn.textContent = `seed ${fly.seed}`;
-  fly.withMusic(music.state().on);
+  mixEngine(0);
   if (info) {
     // The pane, not the page, is what goes out of sight.
     fly.setHostHidden(A.visible === false);

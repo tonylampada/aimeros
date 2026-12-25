@@ -3,8 +3,9 @@
   The Fly plugin of AimerOS: Fly With Me by Kun Chen (MIT), https://github.com/kunchenguid/fly-with-me, its
   index.html @ aca247b487ffafa5696cce143f108a71a24a7950, made a plugin's view. The page, its styles and its
   engine (fly-with-me/) are Kun Chen's; what was added for the pane is marked "aimeros": three.js comes from
-  vendor/ instead of a CDN, the address link became the world's seed, and there are controls for the music
-  (music/, Infinitary's ambient music, MIT) and for tilting a phone. See ../THIRD_PARTY.md.
+  vendor/ instead of a CDN, the address link became the world's seed, the page's mute and volume gave way to a
+  Sound panel (the music, music/, Infinitary's ambient music, MIT, and a level for each of the page's own
+  sounds), and there is a control for tilting a phone. See ../THIRD_PARTY.md.
 -->
 <html lang="en">
   <head>
@@ -577,25 +578,43 @@
     </div>
     <div id="hud" inert>
       <button id="shareLink" title="Copy this exact world, as a pane to open">seed</button>
-      <button id="muteBtn" aria-label="Mute sound" title="Toggle sound" aria-pressed="false">sound on</button>
-      <input id="volume" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Volume" title="Volume" />
+      <!-- aimeros: the page's own mute and volume are kept for the engine and hidden: the Sound panel is both. -->
+      <button id="muteBtn" aria-label="Mute sound" title="Toggle sound" aria-pressed="false" hidden>sound on</button>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Volume" title="Volume" hidden />
       <button id="pauseBtn" aria-label="Pause flight" title="Pause flight" aria-pressed="false" disabled>
         pause
       </button>
       <button id="birdBtn" aria-label="Change the bird" title="Fly as another bird" aria-expanded="false" aria-controls="perch">bird: gull</button>
-      <button id="musicBtn" aria-label="Music" title="Music" aria-expanded="false" aria-controls="musicPanel">music</button>
+      <button id="soundBtn" aria-label="Sound" title="Sound and music" aria-expanded="false" aria-controls="soundPanel">sound</button>
       <button id="tiltBtn" aria-label="Tilt to steer" title="Tilt the phone to steer" aria-pressed="false" hidden>tilt off</button>
       <button id="tiltCenter" title="Make the way you hold the phone now the level one" hidden>recenter</button>
       <span id="backendLabel" class="dim"></span>
     </div>
-    <!-- aimeros: the music's controls, in the theme's colours. Filled by host.js. -->
-    <div id="musicPanel" inert role="group" aria-label="Music">
-      <div class="mrow">
-        <label class="mswitch"><input id="musicOn" type="checkbox" role="switch" /><span>Music</span></label>
-        <input id="musicVolume" type="range" min="0" max="1" step="0.01" value="0.4" aria-label="Music volume" title="Music volume" />
+    <!-- aimeros: the Sound panel, in the theme's colours: a master, the music, and each of the page's own
+         sounds. Filled and followed by host.js. -->
+    <div id="soundPanel" inert role="group" aria-label="Sound">
+      <div class="srow" data-part="master">
+        <button type="button" class="smute" id="masterMute" aria-pressed="false" aria-label="Mute all sound" title="Mute all sound"></button>
+        <label class="sname" for="masterVolume">All sound</label>
+        <input id="masterVolume" type="range" min="0" max="100" step="1" value="100" />
+        <output class="sval" for="masterVolume">100%</output>
       </div>
+      <h3 class="shead">Music</h3>
+      <div class="srow" data-part="music">
+        <label class="mswitch"><input id="musicOn" type="checkbox" role="switch" /><span>Music</span></label>
+        <input id="musicVolume" type="range" min="0" max="100" step="1" value="40" aria-label="Music volume" />
+        <output class="sval" for="musicVolume">40%</output>
+      </div>
+      <div class="mgroup stack">
+        <span class="mgl" id="intensityLabel">Intensity</span>
+        <div id="musicIntensity" class="mchips" role="radiogroup" aria-labelledby="intensityLabel"></div>
+      </div>
+      <p id="intensityLine" class="mline"></p>
       <div id="musicStyles" role="radiogroup" aria-label="Style"></div>
       <p id="musicLine" class="mline"></p>
+      <h3 class="shead">The flight&rsquo;s own sound</h3>
+      <div id="flightSounds"></div>
+      <p id="chimesLine" class="mline" hidden>The chimes rest while the music plays: they are in C, and each style has a key of its own. Unmute them to hear both.</p>
       <p class="mcredit">Fly With Me and Infinitary&rsquo;s ambient music by Kun Chen (MIT)</p>
     </div>
 

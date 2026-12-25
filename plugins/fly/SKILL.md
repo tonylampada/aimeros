@@ -10,5 +10,6 @@ description: Open Fly, a calm flight over an endless world with music, in a pane
 - **Begin** starts it: sound and a phone's motion sensors both need that one press.
 - Keys, with the pane focused (a click on the picture focuses it): arrows or W A S D steer while held, Space pauses.
 - Mouse: left-drag looks around, right-drag steers, the wheel zooms. Touch: drag, or tilt the phone.
-- The line at the bottom has the world's seed (a press copies the command that opens it), the sound, pause, the bird, and **music**: on or off, ten styles, volume.
-- Tilt, its direction and the renderer are in Settings → Plugins → Fly.
+- The line at the bottom has the world's seed (a press copies the command that opens it), pause, the bird, and **sound**, which opens the Sound panel: a master volume and mute; the music on or off, its volume, ten styles and its intensity (Calm, Lively, Full, Follow the flight); and a volume and a mute for each of the wind, the water, the wings and the chimes.
+- The music too loud, too busy or not wanted: that panel. Calm is the quietest music; muting Wind, Water and Wings leaves the music alone.
+- Tilt, its direction, the renderer, and the music's switch, style and intensity are in Settings → Plugins → Fly.

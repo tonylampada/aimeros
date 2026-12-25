@@ -1,7 +1,8 @@
-/* The Fly plugin's own additions to Fly With Me's page (fly.html): the music's controls. The flight keeps its
-   own look; this panel takes the AimerOS theme's colours (the bridge sets them on :root), with the page's own
-   glass as the fallback when it is opened outside a pane. */
-#musicPanel {
+/* The Fly plugin's own additions to Fly With Me's page (fly.html): the Sound panel. The flight keeps its own
+   look; this panel takes the AimerOS theme's colours (the bridge sets them on :root), with the page's own
+   glass as the fallback when it is opened outside a pane. Every control in it is a finger wide: rows of 44px,
+   sliders with a thumb to hold. */
+#soundPanel {
   --m-bg: var(--surface, #16222b);
   --m-fg: var(--fg, #f6f2ea);
   --m-dim: var(--fg-3, rgba(246, 242, 234, 0.62));
@@ -11,9 +12,11 @@
   position: fixed;
   left: max(1rem, env(safe-area-inset-left));
   bottom: calc(max(0.7rem, env(safe-area-inset-bottom)) + 3.55rem);
-  width: min(calc(360px * var(--ts, 1)), calc(100% - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
+  width: min(calc(380px * var(--ts, 1)), calc(100% - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
   max-height: calc(100dvh - 6.5rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   box-sizing: border-box;
   padding: 0.7rem 0.8rem 0.6rem;
   border-radius: 16px;
@@ -34,7 +37,7 @@
     transform 0.3s ease,
     visibility 0s linear 0.3s;
 }
-#musicPanel.open {
+#soundPanel.open {
   opacity: 1;
   transform: none;
   visibility: visible;
@@ -42,14 +45,74 @@
     opacity 0.3s ease,
     transform 0.3s ease;
 }
-#musicPanel .mrow {
-  display: flex;
+/* A row: a mute (or the music's switch), a name, a slider, its number. */
+#soundPanel .srow {
+  display: grid;
+  grid-template-columns: 40px minmax(3.6rem, auto) minmax(0, 1fr) 2.9rem;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.8rem;
-  min-height: 40px;
+  column-gap: 0.5rem;
+  min-height: 44px;
 }
-#musicPanel .mswitch {
+#soundPanel .srow[data-part='music'] {
+  grid-template-columns: minmax(calc(40px + 0.5rem + 3.6rem), auto) minmax(0, 1fr) 2.9rem;
+}
+#soundPanel .sname {
+  font-weight: 600;
+  cursor: pointer;
+}
+#soundPanel .sval {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--m-dim);
+}
+#soundPanel .srow.muted .sval,
+#soundPanel .srow.muted .sname {
+  color: var(--m-dim);
+  text-decoration: line-through;
+  text-decoration-color: var(--m-line);
+}
+#soundPanel .smute {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+#soundPanel .smute:hover {
+  background: color-mix(in oklab, var(--m-fg) 10%, transparent);
+}
+#soundPanel .smute .soff {
+  display: none;
+}
+#soundPanel .smute[aria-pressed='true'] {
+  color: var(--m-dim);
+  border-color: var(--m-line);
+}
+#soundPanel .smute[aria-pressed='true'] .son {
+  display: none;
+}
+#soundPanel .smute[aria-pressed='true'] .soff {
+  display: inline;
+}
+#soundPanel .shead {
+  margin: 0.5rem 0 0.1rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--m-line);
+  font: inherit;
+  font-size: 0.8em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--m-dim);
+}
+#soundPanel .mswitch {
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
@@ -57,7 +120,7 @@
   font-weight: 600;
   cursor: pointer;
 }
-#musicPanel .mswitch input {
+#soundPanel .mswitch input {
   appearance: none;
   width: 34px;
   height: 20px;
@@ -69,7 +132,7 @@
   cursor: pointer;
   transition: background 0.2s;
 }
-#musicPanel .mswitch input::after {
+#soundPanel .mswitch input::after {
   content: '';
   position: absolute;
   top: 2px;
@@ -80,48 +143,121 @@
   background: var(--m-fg);
   transition: transform 0.2s;
 }
-#musicPanel .mswitch input:checked {
+#soundPanel .mswitch input:checked {
   background: var(--m-acc);
   border-color: var(--m-acc);
 }
-#musicPanel .mswitch input:checked::after {
+#soundPanel .mswitch input:checked::after {
   transform: translateX(14px);
   background: var(--m-acc-ink);
 }
-#musicPanel input[type='range'] {
-  flex: 1;
-  max-width: 170px;
-  min-height: 40px;
+/* A slider a finger can take: the whole 44px row is its target, the thumb is 22px (28px under a finger), and a
+   drag along it is the slider's while a drag across it scrolls the panel. */
+#soundPanel input[type='range'] {
+  --thumb: 22px;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
   margin: 0;
-  accent-color: var(--m-acc);
+  background: none;
   cursor: pointer;
+  touch-action: pan-y;
+}
+/* --p is the slider's value, set by host.js: the track is filled up to it. */
+#soundPanel input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fill, var(--m-acc)) var(--p, 0%), color-mix(in oklab, var(--m-fg) 22%, transparent) var(--p, 0%));
+}
+#soundPanel input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--m-fg) 22%, transparent);
+}
+#soundPanel input[type='range']::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--m-acc);
+}
+#soundPanel input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((6px - var(--thumb)) / 2);
+  border-radius: 50%;
+  border: 2px solid var(--m-bg);
+  background: var(--m-acc);
+  box-shadow: 0 1px 4px rgba(8, 18, 26, 0.35);
+}
+#soundPanel input[type='range']::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--m-bg);
+  background: var(--m-acc);
+  box-shadow: 0 1px 4px rgba(8, 18, 26, 0.35);
+}
+#soundPanel .srow.muted input[type='range'],
+#soundPanel.off .srow[data-part='music'] input[type='range'],
+#soundPanel.silent .srow:not([data-part='master']) input[type='range'] {
+  --fill: var(--m-dim);
+}
+#soundPanel .srow.muted input[type='range']::-moz-range-progress,
+#soundPanel.off .srow[data-part='music'] input[type='range']::-moz-range-progress,
+#soundPanel.silent .srow:not([data-part='master']) input[type='range']::-moz-range-progress {
+  background: var(--m-dim);
+}
+#soundPanel .srow.muted input[type='range']::-webkit-slider-thumb,
+#soundPanel.off .srow[data-part='music'] input[type='range']::-webkit-slider-thumb,
+#soundPanel.silent .srow:not([data-part='master']) input[type='range']::-webkit-slider-thumb {
+  background: var(--m-dim);
+}
+#soundPanel .srow.muted input[type='range']::-moz-range-thumb,
+#soundPanel.off .srow[data-part='music'] input[type='range']::-moz-range-thumb,
+#soundPanel.silent .srow:not([data-part='master']) input[type='range']::-moz-range-thumb {
+  background: var(--m-dim);
+}
+@media (pointer: coarse) {
+  #soundPanel input[type='range'] {
+    --thumb: 28px;
+  }
 }
 #musicStyles {
-  margin-top: 0.3rem;
-  border-top: 1px solid var(--m-line);
-  padding-top: 0.45rem;
+  margin-top: 0.45rem;
   display: grid;
   gap: 0.35rem;
 }
-#musicPanel .mgroup {
+/* The intensity: its label over its four choices. */
+#soundPanel .mgroup.stack {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+#soundPanel .mgroup.stack .mgl {
+  line-height: 1.9;
+}
+#soundPanel .mgroup {
   display: grid;
   grid-template-columns: 4.2rem 1fr;
   align-items: start;
   gap: 0.3rem;
 }
-#musicPanel .mchips {
+#soundPanel .mchips {
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem;
 }
-#musicPanel .mgl {
+#soundPanel .mgl {
   line-height: 36px;
   font-size: 0.8em;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--m-dim);
 }
-#musicPanel .mstyle {
+#soundPanel .mstyle {
   font: inherit;
   min-height: 36px;
   padding: 0 0.7rem;
@@ -134,32 +270,32 @@
     background 0.2s,
     border-color 0.2s;
 }
-#musicPanel .mstyle:hover {
+#soundPanel .mstyle:hover {
   background: color-mix(in oklab, var(--m-fg) 10%, transparent);
 }
-#musicPanel .mstyle[aria-checked='true'] {
+#soundPanel .mstyle[aria-checked='true'] {
   background: var(--m-acc);
   border-color: var(--m-acc);
   color: var(--m-acc-ink);
 }
-#musicPanel.off .mstyle[aria-checked='true'] {
+#soundPanel.off .mstyle[aria-checked='true'] {
   background: color-mix(in oklab, var(--m-acc) 22%, transparent);
   color: inherit;
 }
-#musicPanel .mline {
-  margin: 0.55rem 0 0;
+#soundPanel .mline {
+  margin: 0.4rem 0 0;
   min-height: 2.5em;
   line-height: 1.25;
   color: var(--m-dim);
 }
-#musicPanel .mcredit {
+#soundPanel .mcredit {
   margin: 0.45rem 0 0;
   padding-top: 0.4rem;
   border-top: 1px solid var(--m-line);
   font-size: 0.82em;
   color: var(--m-dim);
 }
-#musicPanel :focus-visible {
+#soundPanel :focus-visible {
   outline: 2px solid var(--m-acc);
   outline-offset: 2px;
 }
@@ -169,7 +305,8 @@
   text-decoration-color: rgba(241, 236, 227, 0.38);
   text-decoration-thickness: 1px;
 }
-#hud [hidden] {
+#hud [hidden],
+#soundPanel [hidden] {
   display: none;
 }
 /* The line wraps on a phone, and a pill of three rows is a blob: square it off there. */
@@ -180,8 +317,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #musicPanel,
-  #musicPanel * {
+  #soundPanel,
+  #soundPanel * {
     transition: none !important;
   }
 }

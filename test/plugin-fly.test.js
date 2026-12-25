@@ -1,6 +1,8 @@
 // The Fly plugin (plugins/fly): its manifest and the permission a view asks for (docs/plugins.md, "Device
-// permissions"), the tilt of a phone as steering, Infinitary's music as plain modules (every style composes),
-// and what the folder must carry: the three licences, and nothing fetched from outside.
+// permissions"), the tilt of a phone as steering, Infinitary's music as plain modules (every style composes,
+// with the layers' levels Infinitary gave it; its loudness meter reads as the standard does), the Sound panel's
+// numbers (what is kept, what each part plays at, the intensities), and what the folder must carry: the three
+// licences, and nothing fetched from outside.
 // The page itself, in a browser, is test/e2e/plugin-fly.e2e.js.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -15,12 +17,13 @@ const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 // ---------- the manifest, and a view's permissions ----------
-test('the manifest holds: one view in the launcher that asks for motion, a verb, three settings', () => {
+test('the manifest holds: one view in the launcher that asks for motion, a verb, six settings', () => {
   const { manifest: m, errors } = plugins.validate(JSON.parse(fs.readFileSync(path.join(DIR, 'plugin.json'), 'utf8')), DIR);
   assert.deepStrictEqual(errors, []);
   assert.deepStrictEqual(m.views.fly, { title: 'Fly', entry: 'fly.html', icon: 'globe', description: 'Fly With Me: a bird over an endless world, with music', file: false, launcher: true, permissions: ['motion'] });
-  assert.deepStrictEqual(Object.keys(m.settings), ['tilt', 'tiltInvert', 'renderer']);
+  assert.deepStrictEqual(Object.keys(m.settings), ['tilt', 'tiltInvert', 'music', 'musicStyle', 'musicIntensity', 'renderer']);
   assert.strictEqual(m.settings.tilt.default, true);
+  assert.deepStrictEqual([m.settings.music.default, m.settings.musicStyle.default, m.settings.musicIntensity.default], [true, 'cold-sleep', 'calm'], 'the music as Infinitary starts it, with nobody working');
   assert.strictEqual(m.cli.verbs.open.view, 'fly');
   assert.strictEqual(m.cli.verbs.open.usage, 'aimeros fly open [seed]');
   assert.match(m.description, /Based on Fly With Me and Infinitary's ambient music by Kun Chen \(MIT\)/);
@@ -180,6 +183,177 @@ test('music: every style composes at every level, the same bars from the same se
   }
 });
 
+test('music: each style carries the layers\' levels Infinitary set, in dB, and the player is given them', async () => {
+  // Infinitary balances a style a person describes by measuring it (balance.ts). Its own ten styles never pass
+  // through that: "every style was rendered one layer at a time and each layer's level set in dB", and those
+  // levels are data in each style. These are the upstream's numbers @ a42462f2, read from its TypeScript.
+  const { STYLES } = await load('music/styles/catalog.js');
+  const GAINS = {
+    'deep-drift': { pad: 0, bass: 1, lead: 2, star: 1, arp: 7.5 },
+    'star-cruise': { pad: 5.5, bass: -2, kick: 0.5, tick: 2.5, lead: 2, star: 3, arp: 10.5 },
+    'cold-sleep': { pad: -4.5, keys: 5, arp: 2, lead: 7, bass: -2.5, kick: -3.5, star: 6 },
+    'quiet-cove': { pad: 9.5, keys: 5, bass: 1, kick: 3, rim: 8, lead: 2, star: 4.5 },
+    'tavern-embers': { pad: 11.5, keys: 7.5, bass: -0.5, kick: 3.5, rim: 10, lead: 10, star: 1.5 },
+    'moonlit-deck': { pad: 9.5, keys: 0.5, bass: 3.5, kick: 2, lead: 0.5, star: 2 },
+    'harbor-dawn': { pad: 3, keys: -1.5, bass: -1, kick: 5, lead: 3, star: 0.5 },
+    'fair-winds': { pad: 11.5, keys: 3, bass: 1.5, kick: 4.5, rim: 9, lead: 2.5, arp: 6.5 },
+    'wayfinder-night': { pad: 4.5, keys: 8, bass: 1, kick: 1.5, lead: -0.5, star: 0 },
+    'island-morning': { pad: 7.5, keys: 8, bass: 0.5, kick: 1.5, rim: 7.5, tick: 3.5, lead: 2, star: 4, arp: 0.5 },
+  };
+  assert.deepStrictEqual(Object.keys(STYLES).sort(), Object.keys(GAINS).sort());
+  for (const [id, gains] of Object.entries(GAINS)) assert.deepStrictEqual(STYLES[id].gains, gains, id);
+  assert.match(fs.readFileSync(path.join(VIEWS, 'music/player.js'), 'utf8'), /10 \*\* \(\(style\.gains\[name\] \?\? 0\) \/ 20\)/, 'the player turns each into its bus\'s gain');
+  // What Infinitary measured its ten styles at: the page's render is held against these in the e2e.
+  const { SHIPPED_LOUDNESS } = await load('music/balance.js');
+  assert.deepStrictEqual(SHIPPED_LOUDNESS.mix, [-18.1, -16.8, -16.0]);
+  assert.deepStrictEqual(Object.keys(SHIPPED_LOUDNESS.layers), ['pad', 'keys', 'bass', 'kick', 'rim', 'tick', 'lead', 'star', 'arp']);
+});
+
+test('music: the loudness meter reads as the broadcast standard does (Infinitary\'s own checks)', async () => {
+  const { loudness } = await load('music/loudness.js');
+  const sine = (rate, seconds, amplitude) => {
+    const out = new Float32Array(Math.round(rate * seconds));
+    for (let i = 0; i < out.length; i += 1) out[i] = amplitude * Math.sin((2 * Math.PI * 997 * i) / rate);
+    return out;
+  };
+  // ITU-R BS.1770-4's calibration: a 997 Hz sine at full scale in one channel reads -3.01 LUFS.
+  for (const rate of [48000, 24000]) {
+    const tone = sine(rate, 5, 1);
+    const read = loudness([tone, new Float32Array(tone.length)], rate);
+    assert.ok(near(read.lufs, -3.01, 0.05), `${rate} Hz: ${read.lufs}`);
+    assert.ok(near(read.peak, 0, 0.005), `${rate} Hz: peak ${read.peak}`);
+  }
+  const rate = 24000;
+  const loud = loudness([sine(rate, 5, 1)], rate).lufs;
+  assert.ok(near(loudness([sine(rate, 5, 0.1)], rate).lufs, loud - 20, 0.05), 'a tenth as loud is 20 dB quieter');
+  assert.strictEqual(loudness([new Float32Array(rate * 5)], rate).lufs, -Infinity, 'silence has no loudness');
+  // Half silence would read 3 dB quieter if the gates kept it.
+  const tone = sine(rate, 20, 0.5);
+  const gapped = new Float32Array(tone.length * 2);
+  gapped.set(tone);
+  assert.ok(Math.abs(loudness([gapped], rate).lufs - loudness([tone], rate).lufs) < 0.2, 'the gates leave the quiet stretch out');
+  // From `skip` seconds in: a loud start is not counted.
+  const late = new Float32Array(rate * 10);
+  late.set(sine(rate, 2, 1));
+  late.set(sine(rate, 8, 0.1), rate * 2);
+  assert.ok(near(loudness([late], rate, 2).lufs, loud - 20, 0.1));
+});
+
+// ---------- the Sound panel's numbers ----------
+test('sound: a fresh start is Infinitary with nobody working, the page\'s own sound under it, the chimes at rest', async () => {
+  const { defaults, soundFrom, levels, chimesRest, INTENSITIES, DEFAULT_INTENSITY, BUSES, SOUND_KEY } = await load('sound.js');
+  assert.strictEqual(SOUND_KEY, 'fly-sound');
+  const s = soundFrom(null);
+  assert.deepStrictEqual(s, defaults());
+  assert.deepStrictEqual(s.master, { volume: 1, muted: false });
+  assert.deepStrictEqual(s.music, { on: true, style: 'cold-sleep', volume: 0.4, intensity: 'calm' }, 'on, in Infinitary, at 40%, calm');
+  assert.deepStrictEqual([s.wind, s.water, s.wings], Array(3).fill({ volume: 0.55, muted: false }));
+  assert.deepStrictEqual(s.chimes, { volume: 1, muted: null }, 'nobody chose yet');
+  assert.deepStrictEqual(levels(s), { all: 1, music: 0.4, wind: 0.55, water: 0.55, wings: 0.55, chimes: 0 });
+  assert.strictEqual(chimesRest(s), true, 'they rest while the music plays');
+  assert.deepStrictEqual(INTENSITIES.map((i) => [i.id, i.name, i.level]), [['calm', 'Calm', 0], ['lively', 'Lively', 1], ['full', 'Full', 2], ['flight', 'Follow the flight', null]]);
+  assert.strictEqual(DEFAULT_INTENSITY, 'calm');
+  assert.deepStrictEqual(BUSES.map((b) => b.id), ['wind', 'water', 'wings', 'chimes'], 'the engine\'s four gains');
+});
+
+test('sound: what plays, from the master down; a mute, the chimes\' rest, the music off', async () => {
+  const { soundFrom, levels, chimesRest } = await load('sound.js');
+  const s = soundFrom(null);
+  s.master.volume = 0.5;
+  s.music.volume = 0.8;
+  s.wind.volume = 1;
+  s.water.muted = true;
+  let l = levels(s);
+  assert.ok(near(l.music, 0.4), 'the master multiplies the music');
+  assert.deepStrictEqual([l.all, l.wind, l.water, l.wings, l.chimes], [0.5, 1, 0, 0.55, 0], 'and is the engine\'s `out`, over each sound\'s own level');
+  // The chimes: at rest under the music until someone says otherwise; ringing without it.
+  s.music.on = false;
+  l = levels(s);
+  assert.deepStrictEqual([l.music, l.chimes, chimesRest(s)], [0, 1, false], 'no music: nothing for the player, and the chimes ring');
+  s.music.on = true;
+  s.chimes.muted = false;
+  s.chimes.volume = 0.3;
+  assert.deepStrictEqual([levels(s).chimes, chimesRest(s)], [0.3, false], 'unmuted by hand: both play');
+  s.music.on = false;
+  s.chimes.muted = true;
+  assert.strictEqual(levels(s).chimes, 0, 'muted by hand: silent with or without music');
+  // The master's mute silences all of it and keeps every level where it was.
+  s.music.on = true;
+  s.master.muted = true;
+  l = levels(s);
+  assert.deepStrictEqual([l.all, l.music, l.wind], [0, 0, 1]);
+  assert.strictEqual(s.master.volume, 0.5);
+});
+
+test('sound: what was kept comes back, whatever shape it is in; the earlier records are carried over once', async () => {
+  const { soundFrom, defaults, levels } = await load('sound.js');
+  const kept = { master: { volume: 0.7, muted: true }, music: { on: false, style: 'fair-winds', volume: 0.25, intensity: 'full' }, wind: { volume: 0, muted: false }, water: { volume: 1, muted: true }, wings: { volume: 0.33, muted: false }, chimes: { volume: 0.5, muted: false }, seen: { music: true, musicStyle: 'cold-sleep', musicIntensity: 'calm' } };
+  assert.deepStrictEqual(soundFrom(JSON.parse(JSON.stringify(kept))), kept, 'a round trip');
+  // Out of range, of the wrong kind, missing: each falls to its default alone.
+  const odd = soundFrom({ master: { volume: 7, muted: 'yes' }, music: { style: 'toString', volume: 'loud', intensity: 'wild' }, wind: 3, water: { volume: -1 }, chimes: { muted: 0 }, seen: ['x'], more: 1 });
+  assert.deepStrictEqual(odd.master, { volume: 1, muted: false });
+  assert.deepStrictEqual(odd.music, { on: true, style: 'cold-sleep', volume: 0.4, intensity: 'calm' });
+  assert.deepStrictEqual([odd.wind, odd.water, odd.wings, odd.chimes], [{ volume: 0.55, muted: false }, { volume: 0, muted: false }, { volume: 0.55, muted: false }, { volume: 1, muted: null }]);
+  assert.deepStrictEqual(odd.seen, {});
+  assert.ok(!('more' in odd));
+  for (const junk of [undefined, null, 'x', 4, [], true]) assert.deepStrictEqual(soundFrom(junk), defaults(), JSON.stringify(junk));
+  // Before the panel: `fly-music`, and the engine's own volume and mute (the page's sound, at 0.5 by default).
+  const old = soundFrom(null, { music: { on: false, style: 'island-morning', volume: 0.7 }, engine: { volume: 0.25, muted: true, bird: 'owl' } });
+  assert.deepStrictEqual(old.music, { on: false, style: 'island-morning', volume: 0.7, intensity: 'calm' }, 'the music as it was left, and calm');
+  assert.strictEqual(old.master.muted, true, 'the page\'s mute is the master\'s now');
+  assert.ok(near(old.wind.volume, 0.275) && near(old.water.volume, 0.275) && near(old.wings.volume, 0.275), 'half the page\'s volume is half the wind');
+  assert.strictEqual(soundFrom(null, { engine: { volume: 1 } }).wind.volume, 1, 'never past full');
+  assert.deepStrictEqual(soundFrom(null, { engine: { volume: 0.5, muted: false }, music: null }), defaults(), 'untouched records change nothing');
+  // Once something is kept, the earlier records are not read again.
+  assert.deepStrictEqual(levels(soundFrom(defaults(), { music: { on: false }, engine: { muted: true } })), levels(defaults()));
+});
+
+test('sound: the intensities, and the flight that the fourth one follows', async () => {
+  const { intensityLevel, intensityIn, flightLevel } = await load('sound.js');
+  assert.deepStrictEqual(['calm', 'lively', 'full'].map((id) => intensityLevel(id, 2)), [0, 1, 2], 'a chosen level does not look at the flight');
+  assert.deepStrictEqual([0, 0.4, 0.6, 1.49, 1.5, 2, 9, -3, NaN].map((f) => intensityLevel('flight', f)), [0, 0, 1, 1, 2, 2, 2, 0, 0], 'the flight\'s level, rounded into 0..2');
+  assert.strictEqual(intensityLevel('no-such', 2), 0, 'an unknown intensity is Calm');
+  assert.deepStrictEqual([intensityIn('flight'), intensityIn('toString'), intensityIn(undefined)], ['flight', 'calm', 'calm']);
+  // The flight: the middle in plain flight, full when busy, quiet over the cloud sea and at night.
+  assert.strictEqual(flightLevel({ clearance: 400 }), 1);
+  assert.strictEqual(flightLevel(), 1);
+  for (const busy of [{ clearance: 60 }, { low: true }, { flock: true }, { steering: true }]) assert.strictEqual(flightLevel({ clearance: 400, ...busy }), 2, JSON.stringify(busy));
+  for (const quiet of [{ above: true }, { night: true }]) {
+    assert.strictEqual(flightLevel({ clearance: 400, ...quiet }), 0, JSON.stringify(quiet));
+    assert.strictEqual(flightLevel({ clearance: 400, steering: true, ...quiet }), 1, 'busy there is the middle');
+  }
+});
+
+test('sound: the plugin\'s settings and the panel say the same; a setting that changed is taken, once', async () => {
+  const { soundFrom, takeSettings, MIRRORED_SETTINGS } = await load('sound.js');
+  assert.deepStrictEqual(MIRRORED_SETTINGS, ['music', 'musicStyle', 'musicIntensity']);
+  const at = (s) => [s.music.on, s.music.style, s.music.intensity];
+  // Nothing kept yet: the settings are where the sound starts.
+  let s = soundFrom(null);
+  assert.strictEqual(takeSettings(s, { music: false, musicStyle: 'deep-drift', musicIntensity: 'full', tilt: true }, true), true);
+  assert.deepStrictEqual(at(s), [false, 'deep-drift', 'full']);
+  assert.deepStrictEqual(s.seen, { music: false, musicStyle: 'deep-drift', musicIntensity: 'full' }, 'and what was seen is kept, of these three only');
+  // Something kept from before the settings existed: it stays, and the settings are only noted.
+  s = soundFrom(null, { music: { on: false, style: 'fair-winds', volume: 0.5 } });
+  assert.strictEqual(takeSettings(s, { music: true, musicStyle: 'cold-sleep', musicIntensity: 'calm' }, false), false);
+  assert.deepStrictEqual(at(s), [false, 'fair-winds', 'calm']);
+  // The panel changes one; the same settings arriving again change nothing back.
+  s.music.intensity = 'flight';
+  assert.strictEqual(takeSettings(s, { music: true, musicStyle: 'cold-sleep', musicIntensity: 'calm' }), false);
+  assert.deepStrictEqual(at(s), [false, 'fair-winds', 'flight']);
+  // A setting that changed is taken, and only that one.
+  assert.strictEqual(takeSettings(s, { music: true, musicStyle: 'cold-sleep', musicIntensity: 'lively' }), true);
+  assert.deepStrictEqual(at(s), [false, 'fair-winds', 'lively']);
+  assert.strictEqual(takeSettings(s, { music: true, musicStyle: 'no-such-style', musicIntensity: 'lively' }), true);
+  assert.deepStrictEqual(at(s), [false, 'cold-sleep', 'lively'], 'a style nobody knows plays the default');
+  // And it survives being kept: the next page sees the same settings and takes nothing.
+  const again = soundFrom(JSON.parse(JSON.stringify(s)));
+  again.music.on = true;
+  assert.strictEqual(takeSettings(again, { music: true, musicStyle: 'no-such-style', musicIntensity: 'lively' }), false);
+  assert.strictEqual(again.music.on, true);
+  for (const none of [undefined, null, {}, 'x']) assert.strictEqual(takeSettings(again, none), false);
+});
+
 // ---------- what the folder carries ----------
 test('licences: each upstream\'s MIT notice, its address and the commit taken', () => {
   const lic = (f) => fs.readFileSync(path.join(DIR, 'LICENSES', f), 'utf8');
@@ -190,7 +364,7 @@ test('licences: each upstream\'s MIT notice, its address and the commit taken', 
   for (const need of ['https://github.com/kunchenguid/fly-with-me', 'aca247b487ffafa5696cce143f108a71a24a7950', 'https://github.com/infinitary-labs/infinitary-apps', 'a42462f2b825eeea3d06fa476a94444758d12c65', 'three@0.185.1']) assert.ok(third.includes(need), need);
   assert.match(fs.readFileSync(path.join(DIR, 'README.md'), 'utf8'), /Based on Fly With Me and Infinitary's ambient music by Kun Chen \(MIT\)/);
   // Every ported or changed file says where it came from.
-  for (const f of ['music/player.js', 'music/composer.js', 'music/instruments.js', 'music/notice.js', 'music/styles/kit.js', 'music/styles/space.js', 'music/styles/pirate.js', 'music/styles/nautical.js', 'music/styles/island.js', 'music/styles/piano.js', 'music/styles/catalog.js'])
+  for (const f of ['music/player.js', 'music/composer.js', 'music/instruments.js', 'music/notice.js', 'music/loudness.js', 'music/balance.js', 'music/styles/kit.js', 'music/styles/space.js', 'music/styles/pirate.js', 'music/styles/nautical.js', 'music/styles/island.js', 'music/styles/piano.js', 'music/styles/catalog.js'])
     assert.match(fs.readFileSync(path.join(VIEWS, f), 'utf8').slice(0, 400), /Infinitary[\s\S]*MIT[\s\S]*a42462f2/, f);
   assert.match(fs.readFileSync(path.join(VIEWS, 'fly-with-me/src/main.js'), 'utf8').slice(0, 400), /Kun Chen \(MIT\)[\s\S]*aca247b4/);
   assert.match(fs.readFileSync(path.join(VIEWS, 'vendor/three/three.webgpu.min.js'), 'utf8').slice(0, 200), /Copyright 2010-2026 Three\.js Authors[\s\S]*SPDX-License-Identifier: MIT/);
@@ -220,7 +394,11 @@ test('nothing is fetched from outside: no CDN, no remote import, no sample to do
 
 test('the engine is Kun Chen\'s, changed only where marked', () => {
   const main = fs.readFileSync(path.join(VIEWS, 'fly-with-me/src/main.js'), 'utf8');
-  assert.ok((main.match(/\[aimeros\]/g) || []).length >= 12, 'each change says it is one');
+  assert.ok((main.match(/\[aimeros\]/g) || []).length >= 18, 'each change says it is one');
+  // The page's sounds each pass through a gain of their own, and nothing of them goes round it.
+  const audio = main.slice(main.indexOf('const audio = (() => {'), main.indexOf('function saveSettings()'));
+  assert.deepStrictEqual(audio.match(/\.connect\((master|bus\.\w+)\)/g).sort(), ['.connect(bus.chimes)', '.connect(bus.chimes)', '.connect(bus.water)', '.connect(bus.wind)', '.connect(bus.wings)', '.connect(master)'], 'wind, water, wings, the chimes and their echo; the buses alone reach the master');
+  assert.match(audio, /bus\[name\]\.connect\(master\)/);
   // The library and the other modules are byte for byte the upstream's: none of them names the host.
   for (const f of walk(path.join(VIEWS, 'fly-with-me')).filter((x) => !x.endsWith('src/main.js'))) assert.ok(!/aimeros|__flyHost/.test(fs.readFileSync(f, 'utf8')), path.relative(VIEWS, f));
 });
