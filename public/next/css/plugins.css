@@ -3,13 +3,13 @@
 #view .pane.plugin iframe.plframe { background: var(--bg); }
 #view .pane .ploff { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--fg-3); }
 #view .pane .ploff > svg { width: 28px; height: 28px; }
-#view .pane .ploff h3 { margin: 0; font-size: 16px; font-weight: 650; color: var(--fg-2); }
-#view .pane .ploff p { margin: 0; max-width: 380px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
-#view .pane .ploff .plbtn { margin-top: 6px; height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); font: 600 13px var(--sans); }
+#view .pane .ploff h3 { margin: 0; font-size: calc(16px * var(--ts)); font-weight: 650; color: var(--fg-2); }
+#view .pane .ploff p { margin: 0; max-width: 380px; font-size: calc(13.5px * var(--ts)); line-height: 1.5; overflow-wrap: anywhere; }
+#view .pane .ploff .plbtn { margin-top: 6px; height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); font: 600 calc(13px * var(--ts)) var(--sans); }
 #view .pane .ploff .plbtn:hover { background: var(--surface-3); }
 
-#plugins .sintro code, #plugins .sl code { font: 12px var(--mono); color: var(--fg-2); overflow-wrap: anywhere; }
-#plugins .phead .sn { font-weight: 650; font-size: 15px; }
+#plugins .sintro code, #plugins .sl code { font: calc(12px * var(--ts)) var(--mono); color: var(--fg-2); overflow-wrap: anywhere; }
+#plugins .phead .sn { font-weight: 650; font-size: calc(15px * var(--ts)); }
 #plugins .pico { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 8px; border-radius: 7px; background: var(--surface-2); color: var(--fg-2); vertical-align: middle; }
 #plugins .pico svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #plugins .estat + .btn { margin-left: 8px; }
@@ -17,9 +17,9 @@
 #plugins .pwarn { margin: 0 0 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--warn) 9%, transparent); display: grid; gap: 10px; }
 #plugins .pwarn .wh { display: flex; gap: 10px; align-items: flex-start; }
 #plugins .pwarn .wh > svg { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--warn); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#plugins .pwarn .wh b { display: block; font-size: 13.5px; font-weight: 650; color: var(--fg); }
-#plugins .pwarn .wh span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--fg-2); }
-#plugins .pwarn .cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); font: 12.5px var(--mono); min-width: 0; }
+#plugins .pwarn .wh b { display: block; font-size: calc(13.5px * var(--ts)); font-weight: 650; color: var(--fg); }
+#plugins .pwarn .wh span { display: block; margin-top: 2px; font-size: calc(12.5px * var(--ts)); line-height: 1.5; color: var(--fg-2); }
+#plugins .pwarn .cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); font: calc(12.5px * var(--ts)) var(--mono); min-width: 0; }
 #plugins .pwarn .cmd .p { color: var(--fg-3); }
 #plugins .pwarn .cmd code { flex: 1; min-width: 0; color: var(--fg); overflow-wrap: anywhere; font: inherit; }
 #plugins .pwarn .acts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -28,36 +28,36 @@
 #plugins .pwarn .btn.pri { background: var(--acc); border-color: transparent; color: var(--acc-fg, #fff); }
 /* The plugin's setup notes: folded under its header, Markdown inside. */
 #plugins .phelp { margin: 0 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-#plugins .phelp > summary { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px 0 10px; cursor: pointer; list-style: none; font: 600 13.5px var(--sans); color: var(--acc); user-select: none; }
+#plugins .phelp > summary { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px 0 10px; cursor: pointer; list-style: none; font: 600 calc(13.5px * var(--ts)) var(--sans); color: var(--acc); user-select: none; }
 #plugins .phelp > summary::-webkit-details-marker { display: none; }
 #plugins .phelp > summary svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 #plugins .phelp[open] > summary svg { transform: rotate(90deg); }
-#plugins .phelpb { padding: 2px 16px 12px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.55; color: var(--fg-2); overflow-wrap: anywhere; }
-#plugins .phelpb :is(h1, h2, h3) { margin: 14px 0 6px; font-size: 14px; font-weight: 650; color: var(--fg); }
+#plugins .phelpb { padding: 2px 16px 12px; border-top: 1px solid var(--line); font-size: calc(13.5px * var(--ts)); line-height: 1.55; color: var(--fg-2); overflow-wrap: anywhere; }
+#plugins .phelpb :is(h1, h2, h3) { margin: 14px 0 6px; font-size: calc(14px * var(--ts)); font-weight: 650; color: var(--fg); }
 #plugins .phelpb :is(p, ul, ol) { margin: 8px 0; }
 #plugins .phelpb :is(ul, ol) { padding-left: 22px; }
 #plugins .phelpb li { margin: 4px 0; }
 #plugins .phelpb :is(b, strong) { color: var(--fg); font-weight: 650; }
 #plugins .phelpb a { color: var(--acc); }
-#plugins .phelpb code { font: 12px var(--mono); color: var(--fg); background: var(--surface-2); border-radius: 5px; padding: 1px 5px; }
+#plugins .phelpb code { font: calc(12px * var(--ts)) var(--mono); color: var(--fg); background: var(--surface-2); border-radius: 5px; padding: 1px 5px; }
 #plugins .phelpb .pcode { position: relative; margin: 8px 0; }
 #plugins .phelpb pre { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); }
 #plugins .phelpb pre code { background: none; padding: 0; white-space: pre; }
-#plugins .phelpb .pcode .btn { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: 12px; }
+#plugins .phelpb .pcode .btn { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; font-size: calc(12px * var(--ts)); }
 #plugins .phelpb .pcode .btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #plugins .phelpb .perr { display: block; }
 #plugins .pset .tog:disabled { opacity: .55; cursor: default; }
-#plugins .pver { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--fg-3); white-space: nowrap; }
-#plugins .pstat { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--surface-2); color: var(--fg-3); white-space: nowrap; }
+#plugins .pver { margin-left: 6px; font-size: calc(12px * var(--ts)); font-weight: 500; color: var(--fg-3); white-space: nowrap; }
+#plugins .pstat { font-size: calc(12px * var(--ts)); font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--surface-2); color: var(--fg-3); white-space: nowrap; }
 #plugins .pstat.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 #plugins .pstat.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 #plugins .estat.pbad { color: var(--warn); font-weight: 600; }
-#plugins .perr { color: var(--bad); font-size: 12.5px; overflow-wrap: anywhere; }
+#plugins .perr { color: var(--bad); font-size: calc(12.5px * var(--ts)); overflow-wrap: anywhere; }
 #plugins .pwide .sc:empty { display: none; }
 #plugins .pcmds { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
-#plugins .pcmds li { font-size: 12.5px; color: var(--fg-3); overflow-wrap: anywhere; }
+#plugins .pcmds li { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); overflow-wrap: anywhere; }
 #plugins .pcmds code { color: var(--fg); }
-#plugins .pset .sc :is(input[type=text], input[type=password], input[type=number], select) { width: 220px; max-width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); color: var(--fg); font: 13px var(--sans); }
+#plugins .pset .sc :is(input[type=text], input[type=password], input[type=number], select) { width: 220px; max-width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); color: var(--fg); font: calc(13px * var(--ts)) var(--sans); }
 #plugins .pset .sc input[type=number] { width: 110px; }
 #plugins .pcard[data-status=disabled] .phead .sn { color: var(--fg-2); }
 /* The list: one line a plugin. On or off shows without going in: the switch, the word, and an off one dimmed. */
@@ -71,8 +71,8 @@
 #plugins .pgo .pico { flex: none; width: 30px; height: 30px; margin: 0; border-radius: 8px; }
 #plugins .pgo .pico svg { width: 17px; height: 17px; }
 #plugins .ptxt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-#plugins .pname { font-size: 14.5px; font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#plugins .pdesc { font-size: 12px; line-height: 1.35; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plugins .pname { font-size: calc(14.5px * var(--ts)); font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plugins .pdesc { font-size: calc(12px * var(--ts)); line-height: 1.35; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #plugins .pdesc:empty { display: none; }
 #plugins .pdesc.bad { color: var(--bad); white-space: normal; overflow-wrap: anywhere; }
 #plugins .pdesc.warn { color: var(--warn); }
@@ -84,20 +84,20 @@
 #plugins :is(.pchev, .pback, .pfind) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 #plugins .pfind { display: flex; align-items: center; gap: 8px; height: 36px; margin: 0 0 12px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg-2); color: var(--fg-3); }
 #plugins .pfind:focus-within { border-color: var(--acc); }
-#plugins .pfind input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: 13.5px var(--sans); }
+#plugins .pfind input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--fg); font: calc(13.5px * var(--ts)) var(--sans); }
 /* One plugin's page: a way back to the list, then what it is, its settings, its commands, its views, where it lives. */
-#plugins .pback { display: inline-flex; align-items: center; gap: 2px; height: 30px; margin: -4px 0 10px -6px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--fg-2); font: 600 13px var(--sans); }
+#plugins .pback { display: inline-flex; align-items: center; gap: 2px; height: 30px; margin: -4px 0 10px -6px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--fg-2); font: 600 calc(13px * var(--ts)) var(--sans); }
 #plugins .pback:hover { background: var(--surface-2); color: var(--fg); }
 #plugins .pcard .phead .pico { width: 30px; height: 30px; border-radius: 8px; margin-right: 10px; }
 #plugins .pcard .phead .pico svg { width: 17px; height: 17px; }
 #plugins .pcard[data-on="0"] .phead :is(.sn, .sl small) { opacity: .6; }
-#plugins .phint { margin: -2px 4px 8px; font-size: 12.5px; line-height: 1.4; color: var(--fg-2); }
+#plugins .phint { margin: -2px 4px 8px; font-size: calc(12.5px * var(--ts)); line-height: 1.4; color: var(--fg-2); }
 #plugins .pdim { opacity: .5; }
 #plugins .pdim :is(input, select, button) { cursor: default; }
 #plugins .pico.sm { width: 22px; height: 22px; border-radius: 6px; }
 #plugins .pico.sm svg { width: 13px; height: 13px; }
-#plugins :is(.pkind, .pval) { font-size: 12.5px; color: var(--fg-3); white-space: nowrap; }
-#plugins .pval { font-size: 13px; color: var(--fg-2); }
+#plugins :is(.pkind, .pval) { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); white-space: nowrap; }
+#plugins .pval { font-size: calc(13px * var(--ts)); color: var(--fg-2); }
 #plugins .pwide .sn:empty { display: none; }
 @media (max-width: 639px) {
   /* the header's own back leads to the list */
@@ -105,7 +105,7 @@
   #plugins[data-came=in] { animation: am-push .22s var(--ease); }
   #plugins .plist .prow { min-height: 62px; gap: 8px; }
   #plugins .pfind { height: 40px; }
-  #plugins .pfind input { font-size: 16px; }
-  #plugins .pset .sc :is(input[type=text], input[type=password], select) { width: 100%; font-size: 16px; height: 38px; }
-  #plugins .pset .sc input[type=number] { font-size: 16px; height: 38px; }
+  #plugins .pfind input { font-size: max(16px, calc(16px * var(--ts))); }
+  #plugins .pset .sc :is(input[type=text], input[type=password], select) { width: 100%; font-size: max(16px, calc(16px * var(--ts))); height: 38px; }
+  #plugins .pset .sc input[type=number] { font-size: max(16px, calc(16px * var(--ts))); height: 38px; }
 }

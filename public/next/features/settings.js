@@ -79,7 +79,8 @@ export function mount(AM) {
     const list = keys.map((k) => `<div role="option" class="topt" data-theme="${esc(k)}" aria-selected="${k === cur}">${sw(k)}<span>${esc(name(k))}</span>${icon('check', 'ck')}</div>`).join('');
     box.innerHTML = group(row('Theme',
       `<div class="tpick"><button type="button" class="tbtn" aria-haspopup="listbox" aria-expanded="false">${sw(cur)}<span>${esc(name(cur))}</span>${icon('chevdown')}</button><div class="tlist" role="listbox" tabindex="-1" hidden>${list}</div></div>`,
-      { sub: space ? source(space, !!space.theme, 'theme') : note('The window, and every space without a theme of its own.') }));
+      { sub: space ? source(space, !!space.theme, 'theme') : note('The window, and every space without a theme of its own.') })) + textSize();
+    wireTextSize(box);
     const btn = box.querySelector('.tbtn'), lst = box.querySelector('.tlist'), opts = [...lst.children];
     let at = -1;
     const shown = () => !lst.hidden;
@@ -115,6 +116,33 @@ export function mount(AM) {
     };
     picker = { shown, hide, el: box.querySelector('.tpick') };
   }
+
+  // ---------- the text size: this device's own (AM.ui.textScale), in either scope ----------
+  // The whole window follows the slider as it moves, the sample line with it. The row is drawn once and then
+  // kept current in place (showTextSize), so a state push or another tab's change never takes the thumb away.
+  const pct = (n) => Math.round(n * 100);
+  function textSize() {
+    const { min, max, step } = AM.ui.textScales, n = AM.ui.textScale();
+    return group(row('Text size', `<output class="tsval" for="textsize"></output><button type="button" class="btn" data-ts-reset>Default</button>`,
+      { sub: note('On this device: a phone and a computer each keep their own size.') })
+      + `<div class="srow tsrow"><span class="tsa" aria-hidden="true">A</span><input type="range" id="textsize" min="${pct(min)}" max="${pct(max)}" step="${pct(step)}" value="${pct(n)}" aria-label="Text size"><span class="tsa big" aria-hidden="true">A</span></div>`
+      + '<div class="srow tsrow"><p class="tsample">The quick brown fox jumps over the lazy dog.</p></div>', { title: 'Text' });
+  }
+  function showTextSize() {
+    const range = el && el.querySelector('#textsize');
+    if (!range) return;
+    const n = AM.ui.textScale();
+    if (Number(range.value) !== pct(n)) range.value = pct(n);
+    range.setAttribute('aria-valuetext', `${pct(n)}%`);
+    el.querySelector('.tsval').textContent = `${pct(n)}%`;
+    el.querySelector('[data-ts-reset]').disabled = n === 1;
+  }
+  function wireTextSize(box) {
+    box.querySelector('#textsize').oninput = (e) => AM.ui.setTextScale(e.target.value / 100);
+    box.querySelector('[data-ts-reset]').onclick = () => AM.ui.setTextScale(1);
+    showTextSize();
+  }
+  AM.on('textScale', showTextSize);
 
   // ---------- the browser extension (extension/README.md) ----------
   // Two sources. The server's settings (`settings.extension`, global: lib/extension-settings.js) are the sites on or

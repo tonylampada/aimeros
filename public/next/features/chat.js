@@ -756,12 +756,15 @@ export function mount(AM) {
   let theme = AM.ui.theme();
   const xtermTheme = () => ({ ...termTheme(theme), background: theme.bg2, cursorAccent: theme.bg2 });
   AM.on('theme', (th) => { theme = th; if (term) term.options.theme = xtermTheme(); });
+  // The text size (Settings → Appearance): xterm draws its own cells, so it is told, and fitted again.
+  const termFont = () => Math.round((innerWidth < 600 ? 12.5 : 14) * AM.ui.textScale() * 2) / 2;
+  AM.on('textScale', () => { if (term) { term.options.fontSize = termFont(); refit(); } });
   function openTerm(t) {
     renderPins();
     if (termT === t && pws && pws.readyState <= 1) { setTimeout(refit, 0); return; }
     closeTerm();
     termT = t;
-    term = new Terminal({ fontSize: innerWidth < 600 ? 12.5 : 14, lineHeight: 1.12, fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace', cursorBlink: true, scrollback: 5000, theme: xtermTheme(), allowProposedApi: true, macOptionIsMeta: true });
+    term = new Terminal({ fontSize: termFont(), lineHeight: 1.12, fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace', cursorBlink: true, scrollback: 5000, theme: xtermTheme(), allowProposedApi: true, macOptionIsMeta: true });
     fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open($('#xterm'));

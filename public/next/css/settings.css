@@ -5,17 +5,17 @@
 
 /* ---------- header ---------- */
 #settings .shead { flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px 6px 18px; border-bottom: 1px solid var(--line); }
-#settings .stitle { font-weight: 650; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+#settings .stitle { font-weight: 650; font-size: calc(16px * var(--ts)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #settings .sback { display: none; margin-left: -8px; }
 #settings .seg { display: flex; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 2px; max-width: 360px; min-width: 0; }
 #settings .seg[hidden] { display: none; }
-#settings .seg button { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#settings .seg button { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 12px; border-radius: 8px; font-size: calc(13px * var(--ts)); font-weight: 600; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #settings .seg button.on { background: var(--surface-3); color: var(--fg); }
 
 /* ---------- body: nav | page ---------- */
 #settings .sbody { flex: 1; min-height: 0; display: flex; }
 #settings .snav { flex: none; width: 220px; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--bg-2); overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-#settings .snav button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px; color: var(--fg-2); font-size: 13.5px; text-align: left; }
+#settings .snav button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px; color: var(--fg-2); font-size: calc(13.5px * var(--ts)); text-align: left; }
 #settings .snav button:hover { background: var(--surface); color: var(--fg); }
 #settings .snav button.on { background: var(--surface-2); color: var(--fg); }
 #settings .snav .si { width: 17px; height: 17px; color: var(--fg-3); }
@@ -24,37 +24,37 @@
 #settings .odot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); flex: none; }
 #settings .spage { flex: 1; min-width: 0; overflow: auto; padding: 20px 24px calc(40px + env(safe-area-inset-bottom)); }
 #settings .sinner { max-width: 640px; margin: 0 auto; }
-#settings .sintro { margin: 0 2px 14px; font-size: 13px; color: var(--fg-2); line-height: 1.45; }
+#settings .sintro { margin: 0 2px 14px; font-size: calc(13px * var(--ts)); color: var(--fg-2); line-height: 1.45; }
 #settings .sintro b { color: var(--fg); font-weight: 600; }
 
 /* ---------- groups and rows ---------- */
-#settings .sgh { display: flex; align-items: center; gap: 8px; margin: 18px 4px 6px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
+#settings .sgh { display: flex; align-items: center; gap: 8px; margin: 18px 4px 6px; font-size: calc(11.5px * var(--ts)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
 #settings .sbox > :first-child.sgh, #settings form > :first-child.sgh { margin-top: 0; }
 #settings .sgroup { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 14px; }
 #settings .srow { display: flex; align-items: center; gap: 16px; min-height: 48px; padding: 8px 14px; }
 #settings .srow + .srow { border-top: 1px solid var(--line); }
 #settings .sl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-#settings .sn { font-size: 14px; color: var(--fg); }
-#settings .sl small { font-size: 12px; color: var(--fg-3); line-height: 1.35; }
+#settings .sn { font-size: calc(14px * var(--ts)); color: var(--fg); }
+#settings .sl small { font-size: calc(12px * var(--ts)); color: var(--fg-3); line-height: 1.35; }
 #settings .src.ovr b { color: var(--acc); font-weight: 600; }
-#settings .lnk { color: var(--fg-2); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; padding: 0; }
+#settings .lnk { color: var(--fg-2); font-size: calc(12px * var(--ts)); text-decoration: underline; text-underline-offset: 2px; padding: 0; }
 #settings .lnk:hover { color: var(--fg); }
 #settings .sc { flex: none; display: flex; align-items: center; gap: 6px; max-width: 60%; }
 
 /* controls: quiet by default; the one accent button is .pri */
-#settings :is(.sc input:not([type=checkbox]):not([type=range]), .sc select) { width: 240px; max-width: 100%; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: 13.5px var(--sans); }
-#settings .sc select { width: 160px; }
+#settings :is(.sc input:not([type=checkbox]):not([type=range]), .sc select) { width: 240px; max-width: 100%; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: calc(13.5px * var(--ts)) var(--sans); }
+#settings .sc select { width: calc(160px * var(--ts)); } /* a select is as wide as its words, which grow with the text */
 /* the speed beside a voice (Voice): as specific as the control rule above, which would make it 240px */
-#settings .srow .sc select.spd { width: 74px; }
+#settings .srow .sc select.spd { width: calc(74px * var(--ts)); }
 #settings .sc :is(select.spd, select.spd + .btn) { flex: none; }
 #settings .sc input[type=range] { width: 200px; accent-color: var(--acc); }
-#settings .btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--fg); background: var(--surface-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
+#settings .btn { height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--fg); background: var(--surface-2); font: 600 calc(13px * var(--ts)) var(--sans); cursor: pointer; white-space: nowrap; }
 #settings .btn:hover { background: var(--surface-3); }
 #settings .btn.pri { color: var(--acc-ink); background: var(--acc); border-color: transparent; }
-#settings .btn.ic { width: 32px; padding: 0; font-size: 11px; color: var(--fg-2); }
+#settings .btn.ic { width: 32px; padding: 0; font-size: calc(11px * var(--ts)); color: var(--fg-2); }
 #settings .btn:disabled { opacity: .5; cursor: default; }
 #settings .sacts { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; }
-#settings .hint { display: block; color: var(--warn); font-size: 12.5px; margin: 0 4px; }
+#settings .hint { display: block; color: var(--warn); font-size: calc(12.5px * var(--ts)); margin: 0 4px; }
 #settings .hint[hidden] { display: none; }
 
 /* a switch, iOS-like */
@@ -65,17 +65,26 @@
 
 /* ---------- the theme dropdown ---------- */
 #settings .tpick { position: relative; }
-#settings .tbtn { display: flex; align-items: center; gap: 8px; width: 240px; max-width: 100%; height: 32px; padding: 0 8px 0 9px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 13.5px; text-align: left; }
+#settings .tbtn { display: flex; align-items: center; gap: 8px; width: 240px; max-width: 100%; height: 32px; padding: 0 8px 0 9px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: calc(13.5px * var(--ts)); text-align: left; }
 #settings .tbtn span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #settings .tbtn svg { width: 15px; height: 15px; color: var(--fg-3); flex: none; }
 #settings .tlist { position: absolute; right: 0; top: calc(100% + 4px); z-index: 2; width: 260px; max-height: min(360px, 60dvh); overflow: auto; padding: 4px; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 14px 40px var(--shadow); outline: none; animation: am-pop .12s var(--ease); }
-#settings .topt { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px; border-radius: 7px; font-size: 13.5px; cursor: default; }
+#settings .topt { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px; border-radius: 7px; font-size: calc(13.5px * var(--ts)); cursor: default; }
 #settings .topt span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #settings .topt.act { background: var(--surface-3); }
 #settings .topt .ck { width: 15px; height: 15px; color: var(--acc); stroke-width: 2.6; visibility: hidden; flex: none; }
 #settings .topt[aria-selected=true] .ck { visibility: visible; }
 /* a swatch carries its own theme inline: background, accent */
 #settings .sw { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line-2); background: linear-gradient(135deg, var(--bg) 0 50%, var(--acc) 50% 100%); }
+
+/* ---------- the text size: the slider takes the row's whole width, so it stays under the finger as the text grows ---------- */
+#settings .tsval { font-size: calc(13px * var(--ts)); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+#settings .srow.tsrow { border-top: 0; min-height: 0; padding-top: 2px; padding-bottom: 12px; flex-wrap: nowrap; gap: 12px; }
+#settings .tsrow input[type=range] { flex: 1; min-width: 0; width: auto; height: 28px; margin: 0; accent-color: var(--acc); }
+/* the two ends, small and large: marks, so they keep their size */
+#settings .tsa { flex: none; width: 18px; text-align: center; font-size: 12px; font-weight: 600; color: var(--fg-3); }
+#settings .tsa.big { font-size: 19px; }
+#settings .tsample { flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: calc(16px * var(--ts)); line-height: 1.5; color: var(--fg); overflow-wrap: anywhere; }
 
 /* ---------- voice ---------- */
 #voice [data-service] { width: 8px; height: 8px; background: var(--fg-3); border-radius: 50%; }
@@ -87,24 +96,24 @@
 .am-sounds .pv .btn { padding: 0 6px; }
 
 /* ---------- extension ---------- */
-#settings .estat { font-size: 13px; color: var(--fg-3); }
+#settings .estat { font-size: calc(13px * var(--ts)); color: var(--fg-3); }
 #settings .estat.on { color: var(--ok); font-weight: 600; }
 #settings a.btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 #settings a.btn svg, #settings .ecode .btn svg { width: 15px; height: 15px; }
 #settings .eupd { color: var(--warn); }
-#settings .esteps { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; color: var(--fg-2); }
+#settings .esteps { margin: 6px 0 0; padding-left: 18px; font-size: calc(12.5px * var(--ts)); line-height: 1.7; color: var(--fg-2); }
 #settings .esteps b { color: var(--fg); font-weight: 600; }
-#settings .esteps code, #settings .ecode code { white-space: nowrap; font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
+#settings .esteps code, #settings .ecode code { white-space: nowrap; font: calc(12px * var(--ts)) var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); color: var(--fg); }
 #settings .ecode { display: inline-flex; align-items: center; gap: 4px; }
 #settings .ecode .btn.ic { width: 24px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; }
 #settings .estat + .btn { margin-left: 6px; }
-#settings .enote { margin: -8px 4px 14px; font-size: 12px; line-height: 1.45; color: var(--fg-3); }
-#settings .sl small code { font: 11.5px var(--mono); color: var(--fg-2); }
-#settings .edom .sn { font: 13px var(--mono); overflow-wrap: anywhere; }
+#settings .enote { margin: -8px 4px 14px; font-size: calc(12px * var(--ts)); line-height: 1.45; color: var(--fg-3); }
+#settings .sl small code { font: calc(11.5px * var(--ts)) var(--mono); color: var(--fg-2); }
+#settings .edom .sn { font: calc(13px * var(--ts)) var(--mono); overflow-wrap: anywhere; }
 #settings .edom .btn.ic svg { width: 15px; height: 15px; }
 #settings .eadd { display: flex; gap: 6px; flex: 1; min-width: 0; }
-#settings .eadd input { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: 13.5px var(--sans); }
-#settings kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--fg-2); background: var(--surface-2); }
+#settings .eadd input { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; padding: 0 9px; color: var(--fg); background: var(--bg); font: calc(13.5px * var(--ts)) var(--sans); }
+#settings kbd { font: calc(11px * var(--ts)) var(--mono); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; color: var(--fg-2); background: var(--surface-2); }
 
 /* ---------- phone: a list that pushes into a section ---------- */
 @media (max-width: 639px) {
@@ -116,7 +125,7 @@
   #settings .sbody { display: block; position: relative; overflow: hidden; }
   #settings .snav, #settings .spage { position: absolute; inset: 0; width: auto; }
   #settings .snav { border: 0; background: var(--bg); padding: 14px 12px; gap: 0; }
-  #settings .snav button { height: 50px; padding: 0 14px; border-radius: 0; background: var(--surface); font-size: 15px; color: var(--fg); }
+  #settings .snav button { height: 50px; padding: 0 14px; border-radius: 0; background: var(--surface); font-size: calc(15px * var(--ts)); color: var(--fg); }
   #settings .snav button + button { border-top: 1px solid var(--line); }
   #settings .snav button:first-child { border-radius: 12px 12px 0 0; }
   #settings .snav button:last-child { border-radius: 0 0 12px 12px; }
@@ -132,11 +141,11 @@
   #settings .sc { max-width: 100%; }
   #settings :is(.sc input:not([type=checkbox]):not([type=range])) { width: 100%; }
   #settings .srow:has(.sc input:not([type=checkbox]):not([type=range])) .sc { flex: 1 1 100%; }
-  #settings :is(.sc input:not([type=checkbox]), .sc select, .tbtn) { font-size: 16px; height: 36px; } /* 16 px: iOS does not zoom */
+  #settings :is(.sc input:not([type=checkbox]), .sc select, .tbtn) { font-size: max(16px, calc(16px * var(--ts))); height: 36px; } /* 16 px: iOS does not zoom */
   #settings .tbtn { width: 200px; }
   #settings .sl { min-width: 45%; }
-  #settings .sc select { width: 130px; }
-  #settings .srow .sc select.spd { width: 84px; }
+  #settings .sc select { width: calc(130px * var(--ts)); }
+  #settings .srow .sc select.spd { width: calc(84px * var(--ts)); }
   #settings .sc input[type=range] { width: 150px; }
   #settings .btn { height: 36px; }
   .am-sounds .pv { grid-template-columns: repeat(3, 1fr); }

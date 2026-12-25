@@ -10,6 +10,9 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
 <title>AimerOS</title>
+<!-- Text size (Settings → Appearance) is this device's own, so it is known before the first paint: no flash.
+     core.js owns it from there (AM.ui.textScale). -->
+<script>try { var ts = parseFloat(localStorage.getItem('aimeros.textScale')); if (ts >= 0.8 && ts <= 1.6) document.documentElement.style.setProperty('--ts', ts); } catch (e) {}</script>
 <link rel="stylesheet" href="/xterm.css">
 <link rel="stylesheet" href="/assets/css/shell.css">
 <link rel="stylesheet" href="/assets/css/layout.css">

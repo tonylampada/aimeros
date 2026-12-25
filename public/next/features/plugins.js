@@ -165,7 +165,7 @@ export function mount(AM) {
         return {
           link: came ? came.url : null, links: patterns(),
           plugin: { id, name: hit.pl.name, version: hit.pl.version }, view: hit.t.view, params: hit.t.params, settings: hit.pl.settings,
-          theme: themeFor(), space: { id: space.id, name: space.name, folder: space.folder || '' },
+          theme: themeFor(), textScale: AM.ui.textScale(), space: { id: space.id, name: space.name, folder: space.folder || '' },
           pane: { id: pane.id, title: pane.title, file: pane.path || null }, phone: isPhone(), visible: shown(frame),
           conv: convFor(space),
         };
@@ -253,6 +253,7 @@ export function mount(AM) {
 
   // ---------- what a view is told ----------
   AM.on('theme', () => { const th = themeFor(); for (const f of frames()) post(f, { event: 'theme', data: th }); });
+  AM.on('textScale', (n) => { for (const f of frames()) post(f, { event: 'textScale', data: n }); });
   const seen = new WeakMap(); // frame -> the last `visible` it was told
   function tellVisible() {
     for (const f of frames()) { const v = shown(f); if (seen.get(f) !== v) { seen.set(f, v); post(f, { event: 'visible', data: v }); } }

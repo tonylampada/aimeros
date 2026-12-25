@@ -10,24 +10,26 @@
   --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
   --sans: "InterV", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* The user's text size (1 = default): the bridge keeps it current. Sizes of text are calc(Npx * var(--ts)). */
+  --ts: 1;
   color-scheme: dark;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: calc(15px * var(--ts))/1.5 var(--sans); -webkit-text-size-adjust: 100%; }
 body { padding: 16px; overflow-wrap: anywhere; }
 h1, h2, h3 { margin: 0 0 8px; line-height: 1.25; }
-h1 { font-size: 20px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
+h1 { font-size: calc(20px * var(--ts)); } h2 { font-size: calc(16px * var(--ts)); } h3 { font-size: calc(14px * var(--ts)); }
 p { margin: 0 0 10px; }
 a { color: var(--acc); text-decoration: none; }
 a:hover { text-decoration: underline; }
 small, .dim { color: var(--fg-3); }
-code, pre, kbd { font: 12.5px/1.5 var(--mono); }
+code, pre, kbd { font: calc(12.5px * var(--ts))/1.5 var(--mono); }
 code { background: var(--surface-2); border-radius: 5px; padding: 1px 5px; }
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; }
 pre code { background: none; padding: 0; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
-button, .btn { height: 34px; padding: 0 13px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface-2); color: var(--fg); font-weight: 600; font-size: 13.5px; cursor: pointer; touch-action: manipulation; }
+button, .btn { height: 34px; padding: 0 13px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface-2); color: var(--fg); font-weight: 600; font-size: calc(13.5px * var(--ts)); cursor: pointer; touch-action: manipulation; }
 button:hover, .btn:hover { background: var(--surface-3); }
 button.pri, .btn.pri { background: var(--acc); color: var(--acc-ink); border-color: transparent; }
 button.bad, .btn.bad { color: var(--bad); }
@@ -38,7 +40,7 @@ textarea { width: 100%; resize: vertical; line-height: 1.45; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
-.pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--fg-2); }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 99px; font-size: calc(12px * var(--ts)); font-weight: 600; background: var(--surface-2); color: var(--fg-2); }
 .pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .pill.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
@@ -46,4 +48,4 @@ textarea { width: 100%; resize: vertical; line-height: 1.45; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
 /* 16 px in fields on a phone, so iOS does not zoom into them */
-@media (max-width: 640px) { body { padding: 12px; } input, select, textarea { font-size: 16px; } button, .btn { height: 38px; } }
+@media (max-width: 640px) { body { padding: 12px; } input, select, textarea { font-size: max(16px, calc(16px * var(--ts))); } button, .btn { height: 38px; } }

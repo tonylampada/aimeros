@@ -253,7 +253,7 @@ function thread(t, dev) {
   let body = '';
   if (!shut) {
     if (t.state === 'outdated' && t.old) body += `<div class="outd">${esc(t.old)}</div>`;
-    body += t.comments.map((c) => `<div class="tc${c.pend ? ' pend' : ''}">${av(c.who)}<div><div class="who"><b>${who(c.who)}</b>${c.who.login === D.pr.author.login ? '<span class="chip">Author</span>' : ''}${c.pend ? '<span class="chip warn">Pending</span>' : `<time>${ago(c.at)}</time>`}${c.pend && !onlyPend ? `<span class="grow"></span><button class="lk dl" style="font-size:12px;color:var(--fg-3)" data-a="del-comment" data-d="${c.di}">Delete</button>` : ''}</div><div class="md">${c.html}</div></div></div>`).join('');
+    body += t.comments.map((c) => `<div class="tc${c.pend ? ' pend' : ''}">${av(c.who)}<div><div class="who"><b>${who(c.who)}</b>${c.who.login === D.pr.author.login ? '<span class="chip">Author</span>' : ''}${c.pend ? '<span class="chip warn">Pending</span>' : `<time>${ago(c.at)}</time>`}${c.pend && !onlyPend ? `<span class="grow"></span><button class="lk dl" style="font-size:calc(12px * var(--ts));color:var(--fg-3)" data-a="del-comment" data-d="${c.di}">Delete</button>` : ''}</div><div class="md">${c.html}</div></div></div>`).join('');
     if (S.reply === t.id) body += `<div class="comp"><textarea data-a="draft" placeholder="Reply to ${esc(by.login)}">${esc(S.draft)}</textarea><div class="cbar2"><span class="hint"></span><button class="btn ghost" data-a="reply-cancel">Cancel</button><button class="btn" data-a="reply-now" data-t="${id}"${S.busy ? ' disabled' : ''}>Reply now</button><button class="btn pri" data-a="reply-add" data-t="${id}">Add to review</button></div></div>`;
     else if (!onlyPend && t.canReply && D.viewer) body += `<div class="thf"><button class="rin" data-a="reply" data-t="${id}">Reply…</button></div>`;
   }
@@ -344,7 +344,7 @@ function issue() {
   return `<header class="ph"><div class="wrap"><div class="crumb"><button class="back" data-a="open-list">${ic('chevL')}Pull requests</button><span class="rp grow">${esc(p.repo)}</span><button class="ib" data-a="ext" data-url="${esc(p.url)}" title="Open on GitHub" aria-label="Open on GitHub">${ic('ext')}</button></div>
     <h1>${esc(p.title)} <span class="hn">#${p.n}</span></h1>
     <div class="meta">${pill(p.state, p.state === 'closed' ? 'check' : 'issue')}${av(p.author)}<b>${esc(p.author.login)}</b><span class="sep">opened ${ago(p.createdAt)} · ${plural(n, 'comment')}</span></div>
-    ${labs || p.assignees.length ? `<div class="labs" style="margin-top:10px">${labs}${p.assignees.length ? `<span class="sep" style="color:var(--fg-3);font-size:12.5px">Assigned to</span>${p.assignees.map((a) => av(a)).join('')}` : ''}</div>` : ''}
+    ${labs || p.assignees.length ? `<div class="labs" style="margin-top:10px">${labs}${p.assignees.length ? `<span class="sep" style="color:var(--fg-3);font-size:calc(12.5px * var(--ts))">Assigned to</span>${p.assignees.map((a) => av(a)).join('')}` : ''}</div>` : ''}
     ${p.linked.map((r) => linkedCard(r, r.state === 'merged' ? ' fixed this' : ' fixes this')).join('')}</div></header>
   <div class="wrap"><div class="sec"><div class="card desc"><div class="by">${av(p.author)}<span class="grow"><b>${who(p.author)}</b> opened this ${ago(p.createdAt)}</span></div><div class="md">${p.html || '<p style="color:var(--fg-3)">No description.</p>'}</div></div></div>
   <div class="tl">${out.join('')}</div>${composer0('Add a comment') || '<div style="height:40px"></div>'}</div>`;
@@ -381,7 +381,7 @@ function list() {
     ${failed.length ? `<div class="note">${ic('warn')}<span>${failed.length === 1 ? 'One list' : 'Some lists'} did not load: ${esc(failed[0][1])}</span><button class="lk" data-a="refresh">Try again</button></div>` : ''}
     ${seg === 'mine' && part && sets.length > 1 ? `<div class="lgh">Yours · ${of}</div>` : ''}
     ${groups || `<div class="empty">${L.q ? 'No open pull request matches that here.' : seg === 'req' ? 'Nobody is waiting for your review.' : seg === 'mine' ? 'You have no open pull requests here.' : 'No open pull requests.'}</div>`}${more}
-    <div class="empty" style="font-size:12.5px;padding-top:22px">Opened with <code>aimeros gh prs</code> · <button class="lk" data-a="refresh" style="text-decoration:underline">${S.loading ? 'refreshing…' : `refreshed ${ago(new Date(D.at).toISOString())}`}</button></div></div>`;
+    <div class="empty" style="font-size:calc(12.5px * var(--ts));padding-top:22px">Opened with <code>aimeros gh prs</code> · <button class="lk" data-a="refresh" style="text-decoration:underline">${S.loading ? 'refreshing…' : `refreshed ${ago(new Date(D.at).toISOString())}`}</button></div></div>`;
 }
 
 /* ---------- overlays ---------- */
@@ -404,7 +404,7 @@ function reviewSheet() {
     <div class="shb"><div class="kinds" role="radiogroup">${kind('comment', 'Feedback only, no verdict')}${kind('approve', 'Good to merge as it is', own)}${kind('changes', 'Must be fixed before it merges', own)}</div>
       <div><div class="lab" style="margin-bottom:6px">Summary</div><div class="comp"><textarea data-a="rv-body" placeholder="${r.kind === 'changes' ? 'Say what has to change' : 'Optional'}" style="min-height:84px">${esc(r.body)}</textarea></div></div>
       <div><div class="lab" style="margin-bottom:6px">Pending comments · ${pend.length}</div><div class="pendl">${pend.map((x) => `<div class="pc"><code>${esc(D.files[x.t.f] ? D.files[x.t.f].name : short(x.t.path))}${x.t.n ? ':' + x.t.n : ''}</code><p>${plain(x.c.html)}</p><button class="ib" data-a="del-comment" data-d="${x.c.di}" title="Delete this comment" aria-label="Delete">${ic('trash')}</button></div>`).join('') || '<div class="empty" style="padding:10px">No inline comments. The review is only the summary.</div>'}</div></div>
-      <div class="progline" style="font-size:12.5px;color:var(--fg-3)">You have viewed ${D.files.filter((f, i) => isViewed(i)).length} of ${plural(D.files.length, 'file')}.</div></div>
+      <div class="progline" style="font-size:calc(12.5px * var(--ts));color:var(--fg-3)">You have viewed ${D.files.filter((f, i) => isViewed(i)).length} of ${plural(D.files.length, 'file')}.</div></div>
     <div class="shf"><button class="btn" data-a="rv-close">Keep reviewing</button><button class="btn pri" data-a="rv-next" style="flex:1.6">Continue ${ic('chevR')}</button></div></div>`;
 }
 function overlays(dev) {
@@ -414,7 +414,7 @@ function overlays(dev) {
     const c = S.compose, f = D.files[c.f], lines = f.items.filter((x) => { if (x.t === '@') return false; const [s, n] = sideOf(x); return s === c.s && n >= c.a && n <= c.b; }).map((x) => x.s);
     const ind = Math.min(...lines.map((l) => (l.trim() ? l.length - l.trimStart().length : 99))), quote = lines.slice(0, 3).map((l) => `<div>${esc(l.slice(Math.min(ind, l.length))) || '&nbsp;'}</div>`).join('') + (lines.length > 3 ? `<small>and ${plural(lines.length - 3, 'more line')}</small>` : '');
     h += `<div class="scrim" data-a="comp-cancel"></div><div class="sheet"><div class="shh"><h2>Comment on ${rangeLabel(c.a, c.b)}</h2><button class="ib" data-a="comp-cancel" aria-label="Close">${ic('x')}</button></div>
-      <div class="shb"><div class="comp"><div class="quote">${quote}</div><textarea data-a="draft" placeholder="Leave a comment. Markdown works." style="min-height:110px">${esc(S.draft)}</textarea></div><div style="font-size:12.5px;color:var(--fg-3)">${esc(f.name)} · stays in your pending review until you submit</div></div>
+      <div class="shb"><div class="comp"><div class="quote">${quote}</div><textarea data-a="draft" placeholder="Leave a comment. Markdown works." style="min-height:110px">${esc(S.draft)}</textarea></div><div style="font-size:calc(12.5px * var(--ts));color:var(--fg-3)">${esc(f.name)} · stays in your pending review until you submit</div></div>
       <div class="shf"><button class="btn" data-a="comp-now"${S.busy ? ' disabled' : ''}>Comment now</button><button class="btn pri" data-a="comp-add" style="flex:1.4">Add to review</button></div></div>`;
   } else if (dev === 'phone' && S.sheet === 'files') {
     h += `<div class="scrim" data-a="sheet-close"></div><div class="sheet"><div class="shh"><h2>Files</h2>${progress()}<button class="ib" data-a="sheet-close" aria-label="Close">${ic('x')}</button></div><div class="shb" style="padding:0 12px 16px;display:block"><button class="btn ghost topr" data-a="tolist">${ic('chevL')}Pull request</button>${fileGroups(true)}</div></div>`;

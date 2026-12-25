@@ -5,14 +5,14 @@
 .files-pane .field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line-2); }
 .files-pane .field:focus-within { border-color: var(--acc-line); }
 .files-pane .field svg { width: 15px; height: 15px; color: var(--fg-3); flex: none; }
-.files-pane .field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: 13.5px; }
+.files-pane .field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: calc(13.5px * var(--ts)); }
 .files-pane .field input::placeholder { color: var(--fg-3); }
 .files-pane .field input::-webkit-search-cancel-button { filter: grayscale(1); opacity: .6; }
 .files-pane .ib svg { width: 17px; height: 17px; }
 .files-pane .feye.on { color: var(--acc); background: var(--acc-soft); }
 
 .files-pane .flist { flex: 1; min-height: 0; overflow: auto; padding: 6px 6px 40px; overscroll-behavior: contain; }
-.files-pane .frow { --d: 0; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 calc(4px + var(--d) * 16px); border-radius: 7px; color: var(--fg); font-size: 13.5px; text-align: left; white-space: nowrap; cursor: pointer; }
+.files-pane .frow { --d: 0; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px 0 calc(4px + var(--d) * 16px); border-radius: 7px; color: var(--fg); font-size: calc(13.5px * var(--ts)); text-align: left; white-space: nowrap; cursor: pointer; }
 .files-pane .frow:hover { background: var(--surface-2); }
 .files-pane .frow:focus-visible { outline: 2px solid var(--acc-line); outline-offset: -2px; }
 .files-pane .frow svg { width: 15px; height: 15px; flex: none; color: var(--fg-3); }
@@ -22,19 +22,19 @@
 .files-pane .frow.found:hover { background: none; }
 .files-pane .frow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .files-pane .frow mark { background: var(--acc-soft); color: var(--hi); border-radius: 3px; }
-.files-pane .frow small { margin-left: auto; padding-left: 8px; font-size: 11px; color: var(--fg-3); flex: none; }
+.files-pane .frow small { margin-left: auto; padding-left: 8px; font-size: calc(11px * var(--ts)); color: var(--fg-3); flex: none; }
 /* a file open as a pane: a dot and a word; the one showing now is lit */
 .files-pane .frow.open .nm { font-weight: 600; }
 .files-pane .frow .dot { display: inline-flex; align-items: center; gap: 5px; color: var(--acc); }
 .files-pane .frow .dot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .files-pane .frow.cur { background: var(--acc-soft); }
-.files-pane .fnote { padding: 6px 8px 6px calc(25px + var(--d, 0) * 16px); font-size: 12.5px; color: var(--fg-3); }
-.files-pane .ffoot { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--fg-3); }
+.files-pane .fnote { padding: 6px 8px 6px calc(25px + var(--d, 0) * 16px); font-size: calc(12.5px * var(--ts)); color: var(--fg-3); }
+.files-pane .ffoot { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); font-size: calc(11.5px * var(--ts)); color: var(--fg-3); }
 .files-pane .ffoot[hidden] { display: none; }
 
 /* fingers need taller rows */
 @media (max-width: 899px), (pointer: coarse) {
-  .files-pane .frow { min-height: 38px; font-size: 14.5px; }
+  .files-pane .frow { min-height: 38px; font-size: calc(14.5px * var(--ts)); }
   .files-pane .field { height: 40px; }
-  .files-pane .field input { font-size: 16px; } /* under 16px iOS zooms on focus */
+  .files-pane .field input { font-size: max(16px, calc(16px * var(--ts))); } /* under 16px iOS zooms on focus */
 }

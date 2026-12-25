@@ -28,10 +28,10 @@
   .isl-grip { flex: 0 0 100%; width: 34px; height: 4px; }
   .isl-grip::before { content: ""; display: block; width: 34px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--surface-3); }
   .isl-sp { flex: 1; }
-  .isl-st { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; color: var(--fg-2); white-space: nowrap; overflow: hidden; }
+  .isl-st { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 6px; font-size: calc(13px * var(--ts)); color: var(--fg-2); white-space: nowrap; overflow: hidden; }
   .isl-label { overflow: hidden; text-overflow: ellipsis; }
-  .isl-hint { flex: 0 0 100%; font-size: 11px; color: var(--fg-3); text-align: center; }
-  .isl-err { flex: 0 0 100%; padding: 0 6px; font-size: 12px; color: var(--bad); }
+  .isl-hint { flex: 0 0 100%; font-size: calc(11px * var(--ts)); color: var(--fg-3); text-align: center; }
+  .isl-err { flex: 0 0 100%; padding: 0 6px; font-size: calc(12px * var(--ts)); color: var(--bad); }
 
   /* ---------- buttons ---------- */
   .isl-b { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); }
@@ -52,14 +52,14 @@
   .isl-ed { flex: 0 0 100%; min-width: 0; padding: 8px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); }
   .isl-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
   .isl-chips:empty { display: none; }
-  .isl-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 2px 2px 8px; border-radius: 8px; background: var(--acc-soft); border: 1px solid var(--acc-line); color: var(--acc); font-size: 12px; font-weight: 600; }
+  .isl-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 2px 2px 8px; border-radius: 8px; background: var(--acc-soft); border: 1px solid var(--acc-line); color: var(--acc); font-size: calc(12px * var(--ts)); font-weight: 600; }
   .isl-chip > svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; }
   .isl-chip > svg .f { fill: currentColor; stroke: none; }
   .isl-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .isl-chip button { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; color: inherit; opacity: .75; }
   .isl-chip button svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
   .isl-field { position: relative; }
-  #island-input, #island .dict-mirror { display: block; width: 100%; min-height: 44px; max-height: 120px; margin: 0; padding: 0; border: 0; outline: 0; background: none; resize: none; color: var(--fg); font: 16px/1.4 var(--sans); letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+  #island-input, #island .dict-mirror { display: block; width: 100%; min-height: 44px; max-height: 120px; margin: 0; padding: 0; border: 0; outline: 0; background: none; resize: none; color: var(--fg); font: max(16px, calc(16px * var(--ts)))/1.4 var(--sans); letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
   #island-input::placeholder { color: var(--fg-3); }
   /* While a take is on, the textarea stays in the page, unseen, so ■ can hand it the keyboard inside the tap. */
   #island:not([data-mic="idle"]) #island-input { position: absolute; inset: 0; height: 100% !important; opacity: 0; pointer-events: none; }
@@ -76,11 +76,11 @@
   #island[data-mic="failed"] .dict-status { color: var(--bad); }
 
   /* ---------- the reply: two lines that follow the voice, or the whole of it ---------- */
-  .isl-cap { position: relative; flex: 1; min-width: 0; height: 2.6em; padding: 0 6px; overflow: hidden; font-size: 14px; line-height: 1.3; color: var(--fg); cursor: pointer; }
+  .isl-cap { position: relative; flex: 1; min-width: 0; height: 2.6em; padding: 0 6px; overflow: hidden; font-size: calc(14px * var(--ts)); line-height: 1.3; color: var(--fg); cursor: pointer; }
   .isl-cap .isl-dot { margin-right: 6px; }
   .isl-cap[data-s="talk"] .isl-dot { animation: isl-blink 1s infinite; }
   .isl-cap[data-s="talk"] .isl-rest { color: var(--fg-3); }
-  .isl-who { display: none; margin-bottom: 2px; font-size: 11px; color: var(--fg-3); }
+  .isl-who { display: none; margin-bottom: 2px; font-size: calc(11px * var(--ts)); color: var(--fg-3); }
   #island.full .isl-cap { flex: 0 0 100%; height: auto; max-height: 40vh; padding: 2px 6px 8px; overflow-y: auto; white-space: pre-wrap; touch-action: pan-y; }
   #island.full .isl-who { display: block; }
   #island.full .isl-cap .isl-dot { display: none; }

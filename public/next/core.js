@@ -1,5 +1,5 @@
 // AM: the one object every feature module gets (docs/internals.md, "Client").
-// It owns the /live socket, the latest state, the selection (mirrored in the hash), the theme on :root,
+// It owns the /live socket, the latest state, the selection (mirrored in the hash), the theme and the text size on :root,
 // and the shared UI helpers and gestures.
 import { THEMES, themeVars } from '/assets/themes.js';
 import { keys } from '/assets/keys.js';
@@ -194,6 +194,27 @@ function applyTheme(force) {
   emit('theme', { key: k, ...THEMES[k] });
 }
 
+// ---------- text size ----------
+// This device's own (localStorage), because a phone and a desk want different sizes; 1 is the default. It is
+// --ts on :root, which every font size in the stylesheets is multiplied by (css/shell.css), and index.html sets
+// it before the first paint. The `textScale` event is for what CSS does not reach: the terminal, plugin views.
+const TS = 'aimeros.textScale', TS_RANGE = { min: 0.8, max: 1.6, step: 0.05 };
+const fitScale = (v) => { const n = Math.round(parseFloat(v) / TS_RANGE.step) * TS_RANGE.step; return Number.isFinite(n) ? Math.min(TS_RANGE.max, Math.max(TS_RANGE.min, +n.toFixed(2))) : 1; };
+const storedScale = () => { try { return fitScale(localStorage.getItem(TS)); } catch { return 1; } };
+let textScale = storedScale();
+document.documentElement.style.setProperty('--ts', textScale);
+function setTextScale(v, { store = true } = {}) {
+  const n = fitScale(v);
+  if (n === textScale) return n;
+  textScale = n;
+  if (store) { try { if (n === 1) localStorage.removeItem(TS); else localStorage.setItem(TS, String(n)); } catch {} }
+  document.documentElement.style.setProperty('--ts', n);
+  emit('textScale', n);
+  return n;
+}
+// Another tab of this browser changed it.
+window.addEventListener('storage', (e) => { if (e.key === TS || e.key === null) setTextScale(storedScale(), { store: false }); });
+
 // ---------- http ----------
 async function reply(r) {
   const text = await r.text();
@@ -371,6 +392,8 @@ export const AM = {
     themes: THEMES, themeVars, themeOf,
     // The effective theme, as the `theme` event carries it. For a listener that mounted after the first one.
     theme: () => { const key = themeOf(AM.space()); return { key, ...THEMES[key] }; },
+    // Text size on this device: 1 is the default, textScales its range. Setting it emits `textScale`.
+    textScale: () => textScale, setTextScale, textScales: TS_RANGE,
     rename: { register(kind, target) { renames[kind] = target; }, start: startRename },
     reorder: { register(list, target) { reorders[list] = target; } },
     // True while a name is being typed or an item dragged inside el. A feature that redraws its slot from the

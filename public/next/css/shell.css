@@ -17,9 +17,13 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(.2,.7,.2,1);
   --split: 46%;
+  /* Text size, this device's own (Settings → Appearance; core.js sets it on :root, index.html before the first
+     paint). Every font size in every stylesheet is `calc(Npx * var(--ts))`: a bare px size would not follow.
+     Icons, hit targets and the frame keep their size. */
+  --ts: 1;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); -webkit-text-size-adjust: 100%; font-feature-settings: "cv11", "ss01"; overflow: hidden; overscroll-behavior: none; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: calc(15px * var(--ts))/1.5 var(--sans); -webkit-text-size-adjust: 100%; font-feature-settings: "cv11", "ss01"; overflow: hidden; overscroll-behavior: none; }
 button, textarea, input { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 a { color: var(--acc); text-decoration: none; }
@@ -39,7 +43,7 @@ svg .f { fill: currentColor; stroke: none; }
 .noscroll { scrollbar-width: none; } .noscroll::-webkit-scrollbar { display: none; }
 
 /* brand */
-.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: 16px; letter-spacing: -.01em; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; font-size: calc(16px * var(--ts)); letter-spacing: -.01em; }
 .logo { width: 24px; height: 24px; flex: none; }
 /* the socket: green while /live is open */
 .conn { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-3); flex: none; }
@@ -62,14 +66,14 @@ svg .f { fill: currentColor; stroke: none; }
 .aicon[data-unseen] { box-shadow: 0 0 0 1.5px var(--ok); }
 .aicon[data-unseen="blocked"] { box-shadow: 0 0 0 1.5px var(--warn); }
 .aicon[data-unseen="error"] { box-shadow: 0 0 0 1.5px var(--bad); }
-.stl { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; white-space: nowrap; flex: none; }
+.stl { font-size: calc(11px * var(--ts)); font-weight: 600; padding: 1px 7px; border-radius: 99px; white-space: nowrap; flex: none; }
 .stl.working { color: var(--acc); background: var(--acc-soft); }
 .stl.blocked { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .stl.error { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .stl.done, .stl.new { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .stl.new[data-unseen="blocked"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .stl.new[data-unseen="error"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
-.badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: var(--acc-ink); font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+.badge { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--acc); color: var(--acc-ink); font-size: calc(11px * var(--ts)); font-weight: 700; display: inline-grid; place-items: center; }
 .pulse { display: flex; gap: 4px; }
 .pulse i { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); animation: am-dot 1.2s infinite ease-in-out; }
 .pulse i:nth-child(2) { animation-delay: .15s; } .pulse i:nth-child(3) { animation-delay: .3s; }
@@ -86,10 +90,10 @@ svg .f { fill: currentColor; stroke: none; }
 #sidetools { display: flex; align-items: center; gap: 2px; }
 .sidescroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 8px; }
 #sidefoot { flex: none; border-top: 1px solid var(--line); padding: 6px 8px; }
-#sidefoot button, #sidefoot a { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--fg-2); font-size: 13.5px; }
+#sidefoot button, #sidefoot a { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border-radius: 10px; color: var(--fg-2); font-size: calc(13.5px * var(--ts)); }
 #sidefoot button:hover, #sidefoot a:hover { background: var(--surface); }
 #sidefoot svg { width: 16px; height: 16px; color: var(--fg-3); }
-#sidefoot small { margin-left: auto; color: var(--fg-3); font-size: 12.5px; }
+#sidefoot small { margin-left: auto; color: var(--fg-3); font-size: calc(12.5px * var(--ts)); }
 
 #split { flex: 1; min-width: 0; display: flex; }
 #left { flex: 0 0 var(--split); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); position: relative; }
@@ -154,7 +158,7 @@ svg .f { fill: currentColor; stroke: none; }
 .sprow { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 12px; text-align: left; cursor: pointer; background: var(--surface); color: var(--fg); border: 1px solid var(--line-2); }
 .sprow:hover { background: var(--surface-2); }
 .sprow.cur { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
-.sprow .at { font-weight: 600; font-size: 14.5px; line-height: 1.3; letter-spacing: -.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sprow .at { font-weight: 600; font-size: calc(14.5px * var(--ts)); line-height: 1.3; letter-spacing: -.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* the space's tabs at a glance (sidebar.js): read only, a dot only when one wants attention */
 .minis { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .aicon.mini { width: 20px; height: 20px; border-radius: 6px; }
@@ -180,13 +184,13 @@ body.reordering iframe { pointer-events: none; }
 .crow { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 5px 8px; border-radius: 10px; color: var(--fg); cursor: pointer; margin-left: calc(var(--d, 0) * 14px); position: relative; }
 .crow:hover { background: var(--surface); }
 .crow.sel { background: var(--surface-2); }
-.crow .ct { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.crow .cr { font-size: 11.5px; color: var(--fg-3); flex: none; display: flex; align-items: center; gap: 5px; }
+.crow .ct { flex: 1; min-width: 0; font-size: calc(13.5px * var(--ts)); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow .cr { font-size: calc(11.5px * var(--ts)); color: var(--fg-3); flex: none; display: flex; align-items: center; gap: 5px; }
 .crow .aicon { width: 24px; height: 24px; border-radius: 7px; } .crow .aicon svg { width: 15px; height: 15px; }
 .crow.root .ct { font-weight: 600; }
 .crow .pulse i { width: 5px; height: 5px; }
-.sec { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); padding: 14px 12px 6px; }
-.none { font-size: 13px; color: var(--fg-3); padding: 8px 10px; }
+.sec { font-size: calc(11.5px * var(--ts)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); padding: 14px 12px 6px; }
+.none { font-size: calc(13px * var(--ts)); color: var(--fg-3); padding: 8px 10px; }
 
 /* ---------- overlays: scrim, sheets, toasts ---------- */
 #overlays > .scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); animation: am-fade .2s; }
@@ -196,9 +200,9 @@ body.reordering iframe { pointer-events: none; }
 @keyframes am-up { from { transform: translateY(30px); opacity: 0; } }
 .msheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; max-height: 86dvh; background: var(--surface); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 20px 20px 0 0; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); animation: am-up .25s var(--ease); }
 .msheet .grab { width: 38px; height: 4px; border-radius: 2px; background: var(--surface-3); margin: 8px auto 2px; flex: none; }
-.msheet .mh { display: flex; align-items: center; padding: 4px 8px 6px 18px; font-weight: 650; font-size: 15px; flex: none; }
+.msheet .mh { display: flex; align-items: center; padding: 4px 8px 6px 18px; font-weight: 650; font-size: calc(15px * var(--ts)); flex: none; }
 .msheet .mb { overflow: auto; padding: 0 10px 14px; }
-.toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(92vw, 560px); background: var(--surface-3); color: var(--fg); padding: 8px 14px; border-radius: 99px; font-size: 13px; z-index: 70; box-shadow: 0 8px 24px var(--shadow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(92vw, 560px); background: var(--surface-3); color: var(--fg); padding: 8px 14px; border-radius: 99px; font-size: calc(13px * var(--ts)); z-index: 70; box-shadow: 0 8px 24px var(--shadow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* notices (features/notices.js): the card that comes with a sound. Each carries its space's theme inline. */
 #notices { position: fixed; right: 16px; bottom: 16px; z-index: 72; width: min(340px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .notice { pointer-events: auto; display: flex; align-items: center; gap: 11px; padding: 9px 6px 9px 12px; border-radius: 10px; cursor: pointer; background: var(--surface-2); color: var(--fg); border: 1px solid var(--line-2); border-left: 3px solid var(--ok); box-shadow: 0 8px 24px var(--shadow); animation: am-up .22s var(--ease); }
@@ -211,11 +215,11 @@ body.reordering iframe { pointer-events: none; }
 .notice .aicon.shell { background: var(--bg); }
 .notice .aicon .sd { border-color: var(--surface-2); } .notice .aicon .sd:not(.done, .idle, .working, .blocked, .error) { display: none; }
 .notice .nb { flex: 1; min-width: 0; }
-.notice .n1 { display: flex; gap: 5px; font-size: 13.5px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.notice .n1 { display: flex; gap: 5px; font-size: calc(13.5px * var(--ts)); font-weight: 600; line-height: 1.35; white-space: nowrap; }
 .notice .ns { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .notice .na { flex: none; color: var(--fg-3); }
 .notice .nc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.notice .n2 { font-size: 12.5px; line-height: 1.35; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notice .n2 { font-size: calc(12.5px * var(--ts)); line-height: 1.35; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice .n2:empty { display: none; }
 .notice .nx { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--fg-3); }
 .notice .nx svg { width: 13px; height: 13px; stroke-width: 2.2; }
@@ -223,7 +227,7 @@ body.reordering iframe { pointer-events: none; }
 
 /* ---------- the phone cut: one column, the sidebar a drawer ---------- */
 @media (max-width: 899px) {
-  html, body { font-size: 16px; }
+  html, body { font-size: calc(16px * var(--ts)); }
   .ib { width: 44px; height: 44px; }
   #side { position: fixed; inset: 0 auto 0 0; width: min(86vw, 340px); z-index: 30; transform: translateX(-102%); transition: transform .28s var(--ease); padding-top: env(safe-area-inset-top); }
   body.drawer #side { transform: none; box-shadow: 0 0 60px var(--shadow); }
@@ -246,7 +250,7 @@ body.reordering iframe { pointer-events: none; }
   body[data-m="panes"] #tabstrip, body[data-m="panes"] #lbody { display: none; }
   body[data-m="chat"] #rstrip, body[data-m="chat"] #addr, body[data-m="chat"] #view { display: none; }
   #mseg { display: flex; background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; padding: 2px; flex: none; }
-  #mseg button { height: 36px; min-width: 44px; padding: 0 10px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--fg-3); font-size: 13px; font-weight: 650; }
+  #mseg button { height: 36px; min-width: 44px; padding: 0 10px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 5px; color: var(--fg-3); font-size: calc(13px * var(--ts)); font-weight: 650; }
   #mseg button svg { width: 19px; height: 19px; }
   #mseg button.on { background: var(--surface-3); color: var(--fg); }
   #mseg-count:empty { display: none; }

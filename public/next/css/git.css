@@ -4,53 +4,53 @@
 .gitp { padding: 14px 16px 40px; display: grid; gap: 12px; min-width: 0; }
 .gitp .ghead { display: grid; gap: 10px; }
 .gitp .ghead[hidden] { display: none; }
-.gbr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; min-width: 0; }
+.gbr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: calc(14px * var(--ts)); min-width: 0; }
 .gbr svg { width: 16px; height: 16px; color: var(--fg-3); flex: none; }
 .gbr b { font-family: var(--mono); font-weight: 650; overflow-wrap: anywhere; }
-.gup { font: 12.5px var(--mono); color: var(--fg-3); overflow-wrap: anywhere; }
+.gup { font: calc(12.5px * var(--ts)) var(--mono); color: var(--fg-3); overflow-wrap: anywhere; }
 .gup.none { font-family: var(--sans); }
-.gab { font: 600 12px var(--mono); padding: 1px 7px; border-radius: 99px; background: var(--acc-soft); color: var(--acc); }
+.gab { font: 600 calc(12px * var(--ts)) var(--mono); padding: 1px 7px; border-radius: 99px; background: var(--acc-soft); color: var(--acc); }
 .gab.even { background: var(--surface-2); color: var(--fg-3); font-family: var(--sans); font-weight: 550; }
 .gtools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gtools .grow { flex: 1; }
-.gsum { font-size: 12.5px; color: var(--fg-3); margin-right: 4px; }
+.gsum { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); margin-right: 4px; }
 .gseg { display: inline-flex; background: var(--surface-2); border-radius: 9px; padding: 2px; }
-.gseg button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; font-weight: 550; color: var(--fg-2); }
+.gseg button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: calc(12.5px * var(--ts)); font-weight: 550; color: var(--fg-2); }
 .gseg button.on { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 1px var(--line-2); }
 
 .gsec { display: grid; gap: 6px; min-width: 0; }
-.gsec h3 { margin: 6px 0 0; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); }
+.gsec h3 { margin: 6px 0 0; font-size: calc(12px * var(--ts)); font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); }
 .gsec .gn { font-weight: 550; color: var(--fg-3); margin-left: 4px; }
 .gfile { border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); min-width: 0; overflow: hidden; }
 .gfh { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px 4px 6px; cursor: pointer; min-width: 0; user-select: none; }
 .gfh:hover { background: var(--surface-2); }
 .gfh > svg { width: 15px; height: 15px; color: var(--fg-3); flex: none; }
-.gst { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font: 700 11px var(--mono); background: var(--surface-3); color: var(--fg-2); }
+.gst { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font: 700 calc(11px * var(--ts)) var(--mono); background: var(--surface-3); color: var(--fg-2); }
 .gst.s-M, .gst.s-T { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .gst.s-A, .gst.s-u, .gst.s-C { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
 .gst.s-D, .gst.s-U { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .gst.s-R { color: var(--acc); background: var(--acc-soft); }
-.gpath { flex: 1; min-width: 0; font: 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
+.gpath { flex: 1; min-width: 0; font: calc(13px * var(--ts)) var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; }
 .gdir { color: var(--fg-3); }
 .gname { font: inherit; color: var(--fg); font-weight: 600; padding: 0; }
 button.gname:hover { color: var(--acc); text-decoration: underline; }
-.gcount { flex: none; display: flex; gap: 6px; font: 12px var(--mono); }
+.gcount { flex: none; display: flex; gap: 6px; font: calc(12px * var(--ts)) var(--mono); }
 .gadd { color: var(--ok); }
 .gdel { color: var(--bad); }
 .gbin { color: var(--fg-3); }
 .gfb { border-top: 1px solid var(--line); background: var(--bg); }
-.gnote { font-size: 12.5px; color: var(--fg-3); padding: 8px 12px; }
-.gempty { color: var(--fg-3); font-size: 13px; padding: 8px 2px; }
+.gnote { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); padding: 8px 12px; }
+.gempty { color: var(--fg-3); font-size: calc(13px * var(--ts)); padding: 8px 2px; }
 .gempty.bad { color: var(--bad); }
 .gnorepo { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 48px 16px; color: var(--fg-2); }
 .gnorepo svg { width: 28px; height: 28px; color: var(--fg-3); }
-.gnorepo h3 { margin: 4px 0 0; font-size: 16px; color: var(--fg); }
-.gnorepo p { margin: 0; font-size: 13.5px; max-width: 460px; }
-.gnorepo code { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+.gnorepo h3 { margin: 4px 0 0; font-size: calc(16px * var(--ts)); color: var(--fg); }
+.gnorepo p { margin: 0; font-size: calc(13.5px * var(--ts)); max-width: 460px; }
+.gnorepo code { font: calc(12.5px * var(--ts)) var(--mono); overflow-wrap: anywhere; }
 
 /* the diff: it scrolls sideways on its own, never the page */
 .gscroll { overflow-x: auto; }
-.gd { border-collapse: collapse; font: 12px/1.5 var(--mono); width: 100%; }
+.gd { border-collapse: collapse; font: calc(12px * var(--ts))/1.5 var(--mono); width: 100%; }
 .gd.uni { min-width: max-content; }
 .gd.sbs { table-layout: fixed; }
 .gd col.lnc { width: 44px; }

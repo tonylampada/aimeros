@@ -3,9 +3,9 @@
 // (<script src="/assets/aimeros-plugin.js"></script>) and uses window.aimeros:
 //
 //   const A = window.aimeros;
-//   await A.ready;                         // → { plugin, view, params, settings, theme, space, pane, phone, visible }
-//   A.params, A.settings, A.theme, A.space, A.pane, A.plugin, A.phone, A.visible     // the same, kept current
-//   A.on('theme' | 'settings' | 'visible' | 'file' | 'link' | 'conv', fn)
+//   await A.ready;                         // → { plugin, view, params, settings, theme, textScale, space, pane, phone, visible }
+//   A.params, A.settings, A.theme, A.textScale, A.space, A.pane, A.plugin, A.phone, A.visible   // the same, kept current
+//   A.on('theme' | 'textScale' | 'settings' | 'visible' | 'file' | 'link' | 'conv', fn)
 //   A.conv                                 // { terminal, title }: the conversation on screen in this space, or null
 //   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
@@ -23,14 +23,15 @@
 //                                          // can also carry data-aimeros-ref='{"kind":…,"label":…}')
 //
 // The theme's colours are set on :root as the same CSS variables the app uses (--bg, --fg, --acc, …), and
-// /assets/aimeros-plugin.css has the base styles to go with them.
+// /assets/aimeros-plugin.css has the base styles to go with them. The user's text size (A.textScale, 1 = default)
+// is --ts on :root: a size of text written `calc(13px * var(--ts, 1))` follows it.
 (() => {
   if (window.aimeros) return;
   const host = window.parent;
   const waiting = new Map();
   const handlers = {};
   let seq = 0;
-  const A = { params: {}, settings: {}, theme: null, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null, conv: null };
+  const A = { params: {}, settings: {}, theme: null, textScale: 1, space: null, pane: null, plugin: null, view: null, phone: false, visible: true, link: null, conv: null };
   let taken = []; // the addresses the plugins that are on take, as regular expressions
 
   function paint(theme) {
@@ -40,10 +41,12 @@
     root.style.colorScheme = theme.light ? 'light' : 'dark';
     root.dataset.theme = theme.key || '';
   }
+  const scale = (n) => { A.textScale = n > 0 ? Number(n) : 1; document.documentElement.style.setProperty('--ts', A.textScale); };
   function take(info) {
     for (const k of ['params', 'settings', 'theme', 'space', 'pane', 'plugin', 'view', 'phone', 'visible', 'link', 'conv']) if (k in info) A[k] = info[k];
     if (Array.isArray(info.links)) learn(info.links);
     paint(A.theme);
+    scale(info.textScale);
   }
   const learn = (list) => { taken = []; for (const re of list) { try { taken.push(new RegExp(re, 'i')); } catch {} } };
   const emit = (name, data) => { for (const fn of handlers[name] || []) { try { fn(data); } catch (e) { console.error(e); } } };
@@ -69,6 +72,7 @@
       return;
     }
     if (m.event === 'theme') { A.theme = m.data; paint(A.theme); }
+    else if (m.event === 'textScale') scale(m.data);
     else if (m.event === 'settings') A.settings = m.data;
     else if (m.event === 'visible') A.visible = !!m.data;
     else if (m.event === 'links') learn(Array.isArray(m.data) ? m.data : []);

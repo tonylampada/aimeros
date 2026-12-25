@@ -119,6 +119,10 @@ export async function makeEditor(p, { preview, onDirty } = {}) {
     }),
   });
   loaded.text = view.state.sliceDoc();
+  // The text changed size under it (Settings → Appearance → Text size, a font that arrived): CodeMirror keeps
+  // the heights it measured, and the line numbers would stay where the old lines were. Measure again.
+  const sized = new ResizeObserver(() => view.requestMeasure());
+  sized.observe(view.contentDOM);
 
   // The target picker's way in (features/panes.js pointAt): the line under a point, its text and a box to outline.
   view.dom.lineAt = (x, y) => {
@@ -226,7 +230,7 @@ export async function makeEditor(p, { preview, onDirty } = {}) {
     text: () => view.state.sliceDoc(),
     check, save,
     focus: () => view.focus(),
-    destroy() { clearTimeout(timer); dirty.delete(api); editors.delete(root); view.destroy(); },
+    destroy() { clearTimeout(timer); sized.disconnect(); dirty.delete(api); editors.delete(root); view.destroy(); },
   };
   editors.set(root, api);
   return api;

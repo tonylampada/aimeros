@@ -4,7 +4,7 @@
 #tabstrip { display: flex; align-items: flex-end; gap: 4px; height: 44px; padding: 0 8px 0 10px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
 #tabstrip #tab-add { margin-bottom: 4px; }
 .htabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow-x: auto; flex: 0 1 auto; }
-.htab { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 9px; border-radius: 10px 10px 0 0; color: var(--fg-3); font-size: 13px; white-space: nowrap; cursor: pointer; border: 1px solid transparent; border-bottom: 0; max-width: 200px; min-width: 0; flex: 0 0 auto; position: relative; top: 1px; }
+.htab { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 9px; border-radius: 10px 10px 0 0; color: var(--fg-3); font-size: calc(13px * var(--ts)); white-space: nowrap; cursor: pointer; border: 1px solid transparent; border-bottom: 0; max-width: 200px; min-width: 0; flex: 0 0 auto; position: relative; top: 1px; }
 .htab:hover { color: var(--fg-2); background: var(--surface); }
 .htab.on { background: var(--bg); color: var(--fg); border-color: var(--line-2); }
 .htab:focus-visible { outline: 2px solid var(--acc-line); outline-offset: -2px; }
@@ -23,21 +23,21 @@
 /* ---------- what the strip and the sidebar put up: a popover on the desk, a bottom sheet on the phone ---------- */
 .tpop { position: fixed; z-index: 50; background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 14px; box-shadow: 0 18px 50px var(--shadow); animation: am-pop .16s var(--ease); display: flex; flex-direction: column; }
 .tpop .grab, .tmenu .mh { display: none; }
-.tpop .mh { font-weight: 650; font-size: 15px; padding: 2px 4px 10px; }
+.tpop .mh { font-weight: 650; font-size: calc(15px * var(--ts)); padding: 2px 4px 10px; }
 .tmenu { padding: 5px; min-width: 168px; }
-.tmenu button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px 0 7px; border-radius: 9px; font-size: 13.5px; text-align: left; }
+.tmenu button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px 0 7px; border-radius: 9px; font-size: calc(13.5px * var(--ts)); text-align: left; }
 .tmenu button:hover, .tmenu button:focus-visible { background: var(--surface-3); outline: 0; }
 .tmenu .aicon { width: 24px; height: 24px; border-radius: 7px; } .tmenu .aicon svg { width: 15px; height: 15px; }
 .tconfirm { width: 290px; padding: 14px; }
-.tconfirm p { margin: 0 2px 14px; font-size: 14px; }
+.tconfirm p { margin: 0 2px 14px; font-size: calc(14px * var(--ts)); }
 .tform { width: 340px; padding: 14px; gap: 10px; }
 .tfield { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 11px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-2); }
 .tfield:focus-within { border-color: var(--acc-line); }
-.tfield span { font-size: 12.5px; color: var(--fg-3); flex: none; width: 46px; }
-.tfield input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; }
+.tfield span { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); flex: none; width: 46px; }
+.tfield input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: calc(14px * var(--ts)); }
 .tfield input::placeholder { color: var(--fg-3); }
 .tacts { display: flex; gap: 8px; margin-top: 2px; }
-.tbtn { flex: 1; height: 38px; border-radius: 10px; font-weight: 600; font-size: 13.5px; background: var(--surface-3); border: 1px solid var(--line-2); color: var(--fg); }
+.tbtn { flex: 1; height: 38px; border-radius: 10px; font-weight: 600; font-size: calc(13.5px * var(--ts)); background: var(--surface-3); border: 1px solid var(--line-2); color: var(--fg); }
 .tbtn:hover { filter: brightness(1.1); }
 .tbtn:disabled { opacity: .5; }
 .tbtn.primary { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); }
@@ -56,6 +56,6 @@
   .tpop { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; border-radius: 20px 20px 0 0; border-bottom: 0; animation: am-up .25s var(--ease); padding: 0 12px calc(14px + env(safe-area-inset-bottom)); }
   .tpop .grab { display: block; width: 38px; height: 4px; border-radius: 2px; background: var(--surface-3); margin: 8px auto 10px; flex: none; }
   .tmenu .mh { display: block; }
-  .tmenu button { height: 48px; font-size: 15px; }
+  .tmenu button { height: 48px; font-size: calc(15px * var(--ts)); }
   .tfield, .tbtn { height: 44px; }
 }

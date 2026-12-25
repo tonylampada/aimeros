@@ -1,27 +1,27 @@
 /* The file editor (features/viewers/editor.js) and the Source pill over a rendered file (viewers/files.js). */
 #view .pane.in-editor { overflow: hidden; }
 #view .ed { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
-#view .ebar { display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--line); color: var(--fg-2); font: 13px var(--sans); }
-#view .ebar button, #view .ebanner button, #view .vflip button { background: var(--surface-2); border-radius: 7px; padding: 6px 10px; color: var(--fg-2); font: 12px var(--sans); white-space: nowrap; }
+#view .ebar { display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--line); color: var(--fg-2); font: calc(13px * var(--ts)) var(--sans); }
+#view .ebar button, #view .ebanner button, #view .vflip button { background: var(--surface-2); border-radius: 7px; padding: 6px 10px; color: var(--fg-2); font: calc(12px * var(--ts)) var(--sans); white-space: nowrap; }
 #view .ebar button:hover, #view .ebanner button:hover, #view .vflip button:hover { color: var(--fg); background: var(--surface-3); }
 #view .ebar button[aria-pressed="true"] { color: var(--acc); background: var(--acc-soft); }
 #view .ebar .espace { flex: 1; }
-#view .ebar .estat { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-3); }
+#view .ebar .estat { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--ts)); color: var(--fg-3); }
 #view .ed.dirty .estat { color: var(--warn); }
 #view .ed.dirty .estat::before { content: "● "; }
 #view .ebar .esave { background: var(--acc); color: var(--acc-ink); font-weight: 600; }
 #view .ebar .esave:hover { background: var(--acc); color: var(--acc-ink); filter: brightness(1.1); }
 #view .ebar .esave:disabled { opacity: .45; filter: none; }
 #view .ed:not(.dirty) .esave { background: var(--surface-2); color: var(--fg-3); font-weight: 400; }
-#view .ebanner { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: none; padding: 7px 10px; background: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-bottom: 1px solid var(--line); color: var(--fg); font: 13px var(--sans); }
+#view .ebanner { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; flex: none; padding: 7px 10px; background: color-mix(in srgb, var(--warn) 12%, var(--bg)); border-bottom: 1px solid var(--line); color: var(--fg); font: calc(13px * var(--ts)) var(--sans); }
 #view .ebanner span { flex: 1 1 180px; }
 #view .ehost { flex: 1; min-height: 0; position: relative; }
 #view .ehost .cm-editor { position: absolute; inset: 0; height: 100%; }
 
 /* CodeMirror, in the theme's colours. */
-#view .cm-editor { color: var(--fg); background: var(--bg); font-size: 12.5px; }
+#view .cm-editor { color: var(--fg); background: var(--bg); font-size: calc(12.5px * var(--ts)); }
 #view .cm-editor.cm-focused { outline: none; }
-#view .cm-scroller { font: 12.5px/1.55 var(--mono); }
+#view .cm-scroller { font: calc(12.5px * var(--ts))/1.55 var(--mono); }
 #view .cm-content { padding: 10px 0 40px; caret-color: var(--acc); }
 #view .cm-gutters { background: var(--bg); color: var(--fg-3); border-right: 1px solid var(--line); }
 #view .cm-lineNumbers .cm-gutterElement { padding: 0 8px 0 10px; }
@@ -35,13 +35,13 @@
 #view .cm-searchMatch { background: color-mix(in srgb, var(--warn) 28%, transparent); outline: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); }
 #view .cm-searchMatch-selected { background: color-mix(in srgb, var(--acc) 40%, transparent); }
 #view .cm-panels { background: var(--bg-2); color: var(--fg); border-color: var(--line) !important; }
-#view .cm-panel.cm-search { padding: 8px 10px; font: 13px var(--sans); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#view .cm-panel.cm-search { padding: 8px 10px; font: calc(13px * var(--ts)) var(--sans); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #view .cm-panel.cm-search br { flex-basis: 100%; content: ""; }
-#view .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-2); font-size: 12px; }
+#view .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-2); font-size: calc(12px * var(--ts)); }
 #view .cm-panel.cm-search input[type="checkbox"] { accent-color: var(--acc); margin: 0; }
-#view .cm-textfield { background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 8px; font: 13px var(--sans); margin: 0; min-width: 0; flex: 1 1 140px; }
+#view .cm-textfield { background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 8px; font: calc(13px * var(--ts)) var(--sans); margin: 0; min-width: 0; flex: 1 1 140px; }
 #view .cm-textfield:focus { outline: none; border-color: var(--acc); }
-#view .cm-panel .cm-button { background: var(--surface-2); background-image: none; border: 0; border-radius: 7px; padding: 6px 10px; color: var(--fg-2); font: 12px var(--sans); margin: 0; }
+#view .cm-panel .cm-button { background: var(--surface-2); background-image: none; border: 0; border-radius: 7px; padding: 6px 10px; color: var(--fg-2); font: calc(12px * var(--ts)) var(--sans); margin: 0; }
 #view .cm-panel .cm-button:hover { color: var(--fg); background: var(--surface-3); }
 #view .cm-panel.cm-search [name="close"] { position: static; margin-left: auto; padding: 2px 8px; font-size: 18px; color: var(--fg-3); }
 #view .cm-tooltip { background: var(--surface); color: var(--fg); border: 1px solid var(--line-2); border-radius: 8px; }
@@ -61,9 +61,9 @@
 
 /* A phone or a tablet: bigger targets, and 16px text so iOS does not zoom in on focus. */
 @media (max-width: 899px), (pointer: coarse) {
-  #view .cm-scroller { font-size: 16px; line-height: 1.5; }
-  #view .cm-textfield { font-size: 16px; }
+  #view .cm-scroller { font-size: max(16px, calc(16px * var(--ts))); line-height: 1.5; }
+  #view .cm-textfield { font-size: max(16px, calc(16px * var(--ts))); }
   #view .ebar { padding: 6px 8px; gap: 5px; }
-  #view .ebar button, #view .ebanner button, #view .cm-panel .cm-button { padding: 8px 11px; font-size: 13px; }
+  #view .ebar button, #view .ebanner button, #view .cm-panel .cm-button { padding: 8px 11px; font-size: calc(13px * var(--ts)); }
   #view .cm-lineNumbers .cm-gutterElement { padding: 0 6px 0 6px; }
 }

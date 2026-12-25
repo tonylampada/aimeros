@@ -125,15 +125,16 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 
 | Call | What it does |
 |---|---|
-| `await A.ready` | Resolves once the app answered, with `{ plugin, view, params, settings, theme, space, pane, phone, visible, link }`. The same values stay current on `A.params`, `A.settings`, … |
+| `await A.ready` | Resolves once the app answered, with `{ plugin, view, params, settings, theme, textScale, space, pane, phone, visible, link }`. The same values stay current on `A.params`, `A.settings`, … |
 | `A.params` | The pane target's query, as strings: `plugin:chess/board?game=7` → `{ game: "7" }`. |
 | `A.settings` | The plugin's settings, without the secret ones. |
 | `A.theme` | `{ key, name, light, vars, ansi }`. The bridge already sets `vars` on `:root`; `ansi` is the theme's 16 terminal colours, for a view that colours code. The theme is the space's, and light or dark is the app's: a view has no theme switch of its own. |
+| `A.textScale` | The text size the user chose on this device (Settings → Appearance): `1` is the default, from `0.8` to `1.6`. The bridge already sets it on `:root` as `--ts`; see the rule on text sizes below. |
 | `A.link` | The web address that opened this pane, when a link did (see "Links"), else `null`. |
 | `A.space`, `A.pane` | `{ id, name, folder }` and `{ id, title, file }`. |
 | `A.conv` | The conversation on screen beside the pane, when it is one of this pane's space: `{ terminal, title }`, else `null`. It is who the user is talking to now; a view sends `A.conv.terminal` to its backend to tell *that* agent (see "Telling the agent"). |
 | `A.phone`, `A.visible` | Whether the app is in its phone layout; whether this pane is the one showing. |
-| `A.on(name, fn)` | `theme`, `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk), `link` (`{ url }`: a link to this pane was clicked while it was open), `conv` (the user went to another conversation: `A.conv` changed). Returns a function that removes the listener. |
+| `A.on(name, fn)` | `theme`, `textScale` (the number; `--ts` is already set when it arrives, so a view that measures text measures again here), `settings`, `visible` (stop timers while hidden), `file` (the bound file changed on disk), `link` (`{ url }`: a link to this pane was clicked while it was open), `conv` (the user went to another conversation: `A.conv` changed). Returns a function that removes the listener. |
 | `await A.get(path, query)` | `GET /api/plugins/<id><path>` on the plugin's own backend → the JSON. Throws an `Error` with `.status` on a refusal. |
 | `await A.post(path, body)` | The same with `POST`. |
 | `await A.fetch(path, { method, body })` | `GET`, `POST`, `PUT`, `PATCH` or `DELETE` → `{ ok, status, data }`; does not throw on a refusal. |
@@ -150,6 +151,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 Rules for a view that feels part of the app:
 
 - **Colours are the theme's.** Use the CSS variables, not a literal colour: `--bg`, `--bg-2`, `--surface`, `--surface-2`, `--surface-3`, `--fg`, `--fg-2`, `--fg-3`, `--hi`, `--acc`, `--acc-ink`, `--acc-soft`, `--acc-line`, `--ok`, `--warn`, `--bad`, `--line`, `--line-2`. They change when the user changes theme, with no reload. The one exception is a thing that has its colour by nature (a chess piece is black or white in every theme): keep that literal, and mix what surrounds it from the variables (`color-mix(in oklab, var(--acc) 15%, #f1eee4)`), so it reads in a light theme and in a dark one.
+- **Text sizes follow the user's.** Write a size of text as `font-size: calc(13px * var(--ts, 1))`, never a bare `13px`: `--ts` is the user's text size, and it changes with no reload. `/assets/aimeros-plugin.css` already does it for everything it styles, so a view that sets no size of its own follows for free. Scale what holds text with it (a column of line numbers, a `line-height` in px); leave icons, borders and touch targets alone. Check the view at 160% on a 360 px pane: text wraps, nothing scrolls sideways. A canvas or a terminal reads `A.textScale`.
 - `/assets/aimeros-plugin.css` gives the base: the app's font, headings, links, `button`, `button.pri` and `button.bad`, inputs, `code` and `pre`, and `.card`, `.row`, `.pill` (`.ok`, `.warn`, `.bad`, `.acc`), `.dim`.
 - **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
 - The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.

@@ -523,6 +523,7 @@ addEventListener('resize', layout);
 (async () => {
   await A.ready;
   applyTheme(A.theme); A.on('theme', applyTheme);
+  A.on('textScale', refit); // a name cut to its line is measured: measure it again at the new size
   const p = A.params || {};
   Object.assign(D, { kind: A.view === 'issue' ? 'issue' : A.view === 'prs' ? 'prs' : 'pr', repo: p.repo || '', n: Number(p.n) || 0 });
   S.dview = (A.settings || {}).layout === 'split' ? 'split' : 'unified';
