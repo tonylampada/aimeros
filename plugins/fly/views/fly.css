@@ -1,0 +1,187 @@
+/* The Fly plugin's own additions to Fly With Me's page (fly.html): the music's controls. The flight keeps its
+   own look; this panel takes the AimerOS theme's colours (the bridge sets them on :root), with the page's own
+   glass as the fallback when it is opened outside a pane. */
+#musicPanel {
+  --m-bg: var(--surface, #16222b);
+  --m-fg: var(--fg, #f6f2ea);
+  --m-dim: var(--fg-3, rgba(246, 242, 234, 0.62));
+  --m-line: var(--line, rgba(241, 236, 227, 0.26));
+  --m-acc: var(--acc, #f1e5b8);
+  --m-acc-ink: var(--acc-ink, #16222b);
+  position: fixed;
+  left: max(1rem, env(safe-area-inset-left));
+  bottom: calc(max(0.7rem, env(safe-area-inset-bottom)) + 3.55rem);
+  width: min(calc(360px * var(--ts, 1)), calc(100% - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right))));
+  max-height: calc(100dvh - 6.5rem);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 0.7rem 0.8rem 0.6rem;
+  border-radius: 16px;
+  border: 1px solid var(--m-line);
+  background: color-mix(in oklab, var(--m-bg) 90%, transparent);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  box-shadow: 0 10px 28px rgba(8, 18, 26, 0.24);
+  color: var(--m-fg);
+  /* the app's text size, where the bridge gives one (--ts); the flight's own line keeps its look */
+  font-size: calc(13px * var(--ts, 1));
+  z-index: 3;
+  opacity: 0;
+  transform: translateY(8px);
+  visibility: hidden;
+  transition:
+    opacity 0.3s ease,
+    transform 0.3s ease,
+    visibility 0s linear 0.3s;
+}
+#musicPanel.open {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 0.3s ease,
+    transform 0.3s ease;
+}
+#musicPanel .mrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  min-height: 40px;
+}
+#musicPanel .mswitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 40px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#musicPanel .mswitch input {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--m-line);
+  background: color-mix(in oklab, var(--m-fg) 14%, transparent);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+#musicPanel .mswitch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--m-fg);
+  transition: transform 0.2s;
+}
+#musicPanel .mswitch input:checked {
+  background: var(--m-acc);
+  border-color: var(--m-acc);
+}
+#musicPanel .mswitch input:checked::after {
+  transform: translateX(14px);
+  background: var(--m-acc-ink);
+}
+#musicPanel input[type='range'] {
+  flex: 1;
+  max-width: 170px;
+  min-height: 40px;
+  margin: 0;
+  accent-color: var(--m-acc);
+  cursor: pointer;
+}
+#musicStyles {
+  margin-top: 0.3rem;
+  border-top: 1px solid var(--m-line);
+  padding-top: 0.45rem;
+  display: grid;
+  gap: 0.35rem;
+}
+#musicPanel .mgroup {
+  display: grid;
+  grid-template-columns: 4.2rem 1fr;
+  align-items: start;
+  gap: 0.3rem;
+}
+#musicPanel .mchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+#musicPanel .mgl {
+  line-height: 36px;
+  font-size: 0.8em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--m-dim);
+}
+#musicPanel .mstyle {
+  font: inherit;
+  min-height: 36px;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--m-line);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+#musicPanel .mstyle:hover {
+  background: color-mix(in oklab, var(--m-fg) 10%, transparent);
+}
+#musicPanel .mstyle[aria-checked='true'] {
+  background: var(--m-acc);
+  border-color: var(--m-acc);
+  color: var(--m-acc-ink);
+}
+#musicPanel.off .mstyle[aria-checked='true'] {
+  background: color-mix(in oklab, var(--m-acc) 22%, transparent);
+  color: inherit;
+}
+#musicPanel .mline {
+  margin: 0.55rem 0 0;
+  min-height: 2.5em;
+  line-height: 1.25;
+  color: var(--m-dim);
+}
+#musicPanel .mcredit {
+  margin: 0.45rem 0 0;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--m-line);
+  font-size: 0.82em;
+  color: var(--m-dim);
+}
+#musicPanel :focus-visible {
+  outline: 2px solid var(--m-acc);
+  outline-offset: 2px;
+}
+/* The seed is a button where the page had a link. */
+#hud #shareLink {
+  text-decoration: underline;
+  text-decoration-color: rgba(241, 236, 227, 0.38);
+  text-decoration-thickness: 1px;
+}
+#hud [hidden] {
+  display: none;
+}
+/* The line wraps on a phone, and a pill of three rows is a blob: square it off there. */
+@media (max-width: 640px) {
+  #hud {
+    border-radius: 22px;
+    padding: 0.1rem 1rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #musicPanel,
+  #musicPanel * {
+    transition: none !important;
+  }
+}

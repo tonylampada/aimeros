@@ -528,7 +528,7 @@ test('http', async (h) => {
   await h.test('the list: built-ins and the folder of the user, everything off', async () => {
     const { dir, plugins: list } = await t.get('/api/plugins');
     assert.strictEqual(dir, t.pluginsDir);
-    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['github', 'builtin', 'disabled'], ['slack', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
+    assert.deepStrictEqual(list.map((p) => [p.id, p.source, p.status]), [['fly', 'builtin', 'disabled'], ['github', 'builtin', 'disabled'], ['slack', 'builtin', 'disabled'], ['hello', 'example', 'disabled'], ['dice', 'user', 'disabled']]);
     assert.deepStrictEqual((await t.get('/api/state')).plugins, []);
     assert.strictEqual((await raw('/api/plugins/dice/roll')).status, 404);
     assert.strictEqual((await raw('/plugins/dice/board.html')).status, 404);

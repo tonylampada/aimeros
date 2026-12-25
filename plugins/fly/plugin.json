@@ -1,0 +1,23 @@
+{
+  "id": "fly",
+  "name": "Fly",
+  "version": "0.1.0",
+  "icon": "globe",
+  "description": "A bird over an endless world, in a pane: steer with the arrows or WASD, or by tilting the phone, to music the page composes. Based on Fly With Me and Infinitary's ambient music by Kun Chen (MIT).",
+  "settings": {
+    "tilt": { "type": "boolean", "label": "Tilt to steer", "description": "On a phone, lean it left and right to turn, forward and back to climb and dive. The phone asks once for its motion sensors when you press Begin. Off: drag to steer.", "default": true },
+    "tiltInvert": { "type": "boolean", "label": "Lean forward to dive", "description": "Off: leaning the top of the phone away from you climbs. On: it dives, the way a pilot's stick does.", "default": false },
+    "renderer": { "type": "select", "label": "Renderer", "description": "Automatic uses WebGPU where the browser offers it in a pane and WebGL2 otherwise.", "options": [{ "value": "auto", "label": "Automatic" }, { "value": "webgl2", "label": "WebGL2" }], "default": "auto" }
+  },
+  "contributes": {
+    "views": {
+      "fly": { "title": "Fly", "icon": "globe", "description": "Fly With Me: a bird over an endless world, with music", "launcher": true, "permissions": ["motion"] }
+    },
+    "cli": {
+      "verbs": {
+        "open": { "view": "fly", "args": ["seed"], "usage": "aimeros fly open [seed]", "description": "Open a flight in a pane; with a number, that world" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

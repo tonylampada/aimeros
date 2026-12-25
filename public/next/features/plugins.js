@@ -20,6 +20,13 @@ export const formatTarget = (id, view, params = {}) => {
 };
 const SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
 const STORE_MAX = 256 * 1024;
+// What a view asked of the device in its manifest (views.<name>.permissions) → the frame's `allow`. A view that
+// asked for nothing gets no `allow` at all. "motion" is the tilt of the device: the three sensors an
+// orientation event is made of. `*` because the frame's origin is opaque (the sandbox), and an allowlist of
+// origins never matches an opaque one.
+const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'] };
+export const allowFor = (view) => ((view && view.permissions) || []).flatMap((x) => ALLOW[x] || []).map((f) => `${f} *`).join('; ');
+const PERMISSION_WORDS = { motion: "Reads the device's tilt" };
 
 // JSON in, JSON out, and no toast: the view decides what a refusal means.
 async function send(method, path, body) {
@@ -123,7 +130,8 @@ export function mount(AM) {
         return;
       }
       const src = `/plugins/${hit.t.id}/${hit.v.entry.split('/').map(encodeURIComponent).join('/')}${hit.t.query ? '?' + hit.t.query : ''}`;
-      n.innerHTML = `<iframe class="plframe" sandbox="${SANDBOX}" src="${esc(src)}" title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
+      const allow = allowFor(hit.v);
+      n.innerHTML = `<iframe class="plframe" sandbox="${SANDBOX}"${allow ? ` allow="${esc(allow)}"` : ''} src="${esc(src)}" title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
     },
     // The address line: the plugin, the target, reload, and the page the view says it stands for.
     addr(p) {
@@ -382,7 +390,7 @@ export function mountPluginSettings(AM, box, nav) {
     if (sets.length) out += part('Settings', sets.map(([k, s]) => row(esc(s.label), field(p, k, s), { sub: s.description ? note(esc(s.description)) : '', cls: 'pset' })).join(''), off ? '<p class="phint" data-plugin-offhint>Turn it on to configure.</p>' : '');
     if (!bad && p.cli) out += part('Commands', row('', '', { sub: `<ul class="pcmds">${Object.values(p.cli.verbs).map((v) => `<li><code>${esc(v.usage)}</code>${v.description ? ` <small>${esc(v.description)}</small>` : ''}</li>`).join('')}</ul>`, cls: 'pwide' }));
     const views = bad ? [] : Object.values(p.views || {});
-    if (views.length) out += part('Views', views.map((v) => row(`<span class="pico sm">${pico(v.icon)}</span>${esc(v.title)}`, `<span class="pkind">${v.file ? 'Opens a file' : v.launcher ? 'In the + of the panes' : ''}</span>`, { sub: v.description ? note(esc(v.description)) : '', cls: 'pview' })).join(''));
+    if (views.length) out += part('Views', views.map((v) => row(`<span class="pico sm">${pico(v.icon)}</span>${esc(v.title)}`, `<span class="pkind">${[v.file ? 'Opens a file' : v.launcher ? 'In the + of the panes' : '', ...(v.permissions || []).map((x) => PERMISSION_WORDS[x] || esc(x))].filter(Boolean).join(' · ')}</span>`, { sub: v.description ? note(esc(v.description)) : '', cls: 'pview' })).join(''));
     out += `<section class="ppart" data-part="about"><h4 class="sgh">About</h4>${group(
       row('Version', `<span class="pval">${p.version ? `v${esc(p.version)}` : '—'}</span>`)
       + row('From', `<span class="pval">${SOURCE[p.source] || esc(p.source)}</span>`)

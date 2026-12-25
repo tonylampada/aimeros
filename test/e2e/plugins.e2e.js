@@ -78,7 +78,7 @@ test('Settings → Plugins is a list: all off at first; a switch on its line tur
   await page.click('#menu-btn'); await page.click('#settings-btn');
   await page.click('#settings [data-section="plugins"]');
   await page.waitForSelector(line('hello'));
-  assert.deepEqual(await lines(), [['github', 'disabled', 'Off'], ['hello', 'disabled', 'Off'], ['slack', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'by name, all off');
+  assert.deepEqual(await lines(), [['fly', 'disabled', 'Off'], ['github', 'disabled', 'Off'], ['hello', 'disabled', 'Off'], ['slack', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'by name, all off');
   assert.match(await page.locator('#plugins').innerText(), /An enabled plugin's backend runs on that machine as you/);
   assert.equal(await page.locator('.pempty [data-open^="plugin:"]').count(), 0, 'nothing of a plugin that is off');
   // A line is the icon, the name, one line of what it does, On or Off, the switch and a way in. No settings here.
@@ -89,7 +89,7 @@ test('Settings → Plugins is a list: all off at first; a switch on its line tur
 
   await page.click(`${line('hello')} [data-plugin-on]`);
   await page.waitForSelector(`${line('hello')}[data-status="enabled"]`);
-  assert.deepEqual(await lines(), [['hello', 'enabled', 'On'], ['github', 'disabled', 'Off'], ['slack', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'the ones that are on come first');
+  assert.deepEqual(await lines(), [['hello', 'enabled', 'On'], ['fly', 'disabled', 'Off'], ['github', 'disabled', 'Off'], ['slack', 'disabled', 'Off'], ['spy', 'disabled', 'Off']], 'the ones that are on come first');
   assert.equal(await page.locator(`${line('hello')} .pgo`).evaluate((n) => getComputedStyle(n).opacity), '1');
   assert.equal(await page.isChecked(`${line('hello')} [data-plugin-on]`), true);
   assert.equal(await focused(`${line('hello')} [data-plugin-on]`), true, 'the switch kept the focus');
@@ -191,8 +191,8 @@ test('more than eight plugins: a field on top finds one, and keeps what was type
   for (const n of more) mk(n.toLowerCase(), { id: n.toLowerCase(), name: n, version: '1.0.0', description: `${n}, made up for the list.` });
   await again();
   await page.waitForSelector(line('fathom'));
-  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 1, 'ten plugins: the field is there');
-  assert.deepEqual((await lines()).map((l) => l[0]), ['hello', 'atlas', 'beacon', 'compass', 'dial', 'ember', 'fathom', 'github', 'slack', 'spy']);
+  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 1, 'eleven plugins: the field is there');
+  assert.deepEqual((await lines()).map((l) => l[0]), ['hello', 'atlas', 'beacon', 'compass', 'dial', 'ember', 'fathom', 'fly', 'github', 'slack', 'spy']);
   await page.fill('#plugins [data-plugin-search]', 'bea');
   assert.deepEqual(await page.locator('#plugins .prow:visible').evaluateAll((els) => els.map((e) => e.dataset.plugin)), ['beacon']);
   // The list is drawn again under the user's hands (a switch thrown elsewhere): the field and its narrowing stay.
@@ -207,9 +207,9 @@ test('more than eight plugins: a field on top finds one, and keeps what was type
   for (const n of more) fs.rmSync(path.join(t.pluginsDir, n.toLowerCase()), { recursive: true });
   await again();
   await page.waitForSelector(line('hello'));
-  await until(async () => (await page.locator('#plugins .prow').count()) === 4, 'the made-up ones are gone');
-  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 0, 'four plugins: no field');
-  assert.equal(await page.locator('#plugins .prow:visible').count(), 4, 'and nothing stays hidden');
+  await until(async () => (await page.locator('#plugins .prow').count()) === 5, 'the made-up ones are gone');
+  assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 0, 'five plugins: no field');
+  assert.equal(await page.locator('#plugins .prow:visible').count(), 5, 'and nothing stays hidden');
 });
 
 test('the settings form is the manifest\'s: a change is saved, and the open view hears it', async () => {
@@ -409,7 +409,7 @@ test('on a phone: the section fits, a plugin is turned on by touch, the view fil
   await p.locator(`${line('hello')} [data-plugin-on]`).tap();
   await until(async () => !(await t.get('/api/state')).plugins.some((x) => x.id === 'hello'), 'off by touch');
   await p.waitForSelector(`${line('hello')}[data-status="disabled"]`);
-  assert.deepEqual(await lines(p), [['github', 'enabled', 'On'], ['spy', 'enabled', 'On'], ['hello', 'disabled', 'Off'], ['slack', 'disabled', 'Off']], 'off: after the ones that are on');
+  assert.deepEqual(await lines(p), [['github', 'enabled', 'On'], ['spy', 'enabled', 'On'], ['fly', 'disabled', 'Off'], ['hello', 'disabled', 'Off'], ['slack', 'disabled', 'Off']], 'off: after the ones that are on');
   assert.equal(await p.locator('#plugins .pcard').count(), 0, 'a touch on the switch does not open the page');
   // A touch on the line opens the page; the header names it, and its back is the way to the list.
   await p.locator(`${line('hello')} .pgo`).tap();

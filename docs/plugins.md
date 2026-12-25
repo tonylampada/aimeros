@@ -25,6 +25,7 @@ Read this before enabling a plugin you did not write.
 - **A backend is code that runs inside the AimerOS server, as you.** It can read your files and run programs. An enabled plugin with a backend is as trusted as any program you start. Settings → Plugins asks before it enables one of your own plugins that has a backend.
 - **A view is boxed in.** It runs in a sandboxed iframe with an origin of its own: it cannot read the app's page, its storage or cookies, and it cannot call the app's API. It reaches AimerOS only through the bridge below, and the app answers each call for the plugin the pane belongs to: a view cannot call another plugin's routes or name another plugin's files.
 - **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
+- **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today there is one: `motion`. Settings → Plugins says what each view asked for.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
 - **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
 - **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
@@ -75,7 +76,7 @@ Read this before enabling a plugin you did not write.
 | `icon` | One of the app's icons (the list under `contributes.views`), beside the name in Settings → Plugins. |
 | `help` | A Markdown file in the folder (`.md`) that says how to set the plugin up: where to get a key, what to install. Settings → Plugins shows it on the plugin's page under "How to set this up", folded, before the plugin is on too. See "Setup notes". |
 | `settings` | A form for Settings → Plugins. Each key is a field: `type` (`string`, `number`, `boolean` or `select`), `label`, `description`, `default`, `placeholder`; `options` for a select (values, or `{ "value", "label" }`); `secret: true` on a string that must not reach a browser; `readonly: true` on a setting that is shown and cannot be changed. |
-| `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"). |
+| `contributes.views` | The panes. Each key is a view's name (`a-z 0-9 -`). `title`; `entry`: its page inside `views/` (default `<name>.html`); `icon`: one of the app's (`file`, `code`, `chat`, `branch`, `globe`, `folder`, `shapes`, `chart`, `clock`, `search`, `edit`, `tool`, `plug`, `puzzle`, …); `description`; `launcher: true` puts a tile for it among the new-pane choices; `file: true` binds the pane to a file (see "A view of a file"); `permissions`: what the view may use of the device, by name (see "Device permissions"). |
 | `contributes.links` | Web addresses that are one of the plugin's views: a click on one opens the view in a pane. See "Links". |
 | `contributes.backend` | A Node module inside the folder. See "The backend". |
 | `contributes.cli` | `command`: the word after `aimeros` (default: the id; not one of aimeros's own commands). `verbs`: each has `description`, and either `view` (+ `args`: the names its words take as the view's params) or is answered by the backend's `cli()`. `usage` overrides the line shown in help. |
@@ -153,6 +154,24 @@ Rules for a view that feels part of the app:
 - **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
 - The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.
 - A pane can be opened twice (two devices, two spaces). Keep what matters in the backend or in a file, not in the page.
+
+## Device permissions
+
+A view's frame gets nothing of the device by default. A view that needs something asks for it by name in the manifest, and only what is listed is given:
+
+```json
+"views": { "fly": { "title": "Fly", "launcher": true, "permissions": ["motion"] } }
+```
+
+| Name | What the view may do | What the frame gets |
+|---|---|---|
+| `motion` | Read the tilt of the device: `deviceorientation` and `devicemotion` events. | `allow="accelerometer *; gyroscope *; magnetometer *"` |
+
+- A name AimerOS does not know is an error in Settings → Plugins, and the view is not offered. There is no way to ask for "everything".
+- The page in Settings → Plugins shows it beside the view ("Reads the device's tilt"), before the plugin is turned on.
+- The browser still has the last word. On an iPhone the view must call `DeviceOrientationEvent.requestPermission()` from a tap, and the person answers once; do it on the button that starts the thing (a "Begin"), never on load. Where the call does not exist (Android, a desktop) the events just arrive, or never do: treat silence as "no sensor" and keep another way to steer.
+- The allowance is `*` because a view's origin is opaque (the sandbox) and no list of origins matches an opaque one. It follows the frame, so a view that sends its own frame to another site hands that site the same sensors: do not navigate the frame away.
+- A reading is in the device's axes, not the screen's: turn it by `screen.orientation.angle` (`plugins/fly/views/tilt.js` does, and measures a lean from a neutral hold).
 
 ## What the user points at
 
@@ -466,6 +485,25 @@ The views (`plugins/github/views`, one page for the three):
 **Links.** With the plugin on, a click on a `github.com` address of a pull request, an issue or a list of pull requests opens the view here: `…/pull/7/files#diff-…R12` lands on that file and line, `#discussion_r…` on that thread, `#issuecomment-…` on that comment. A repository, code, a commit, Actions and the rest still go to GitHub, and so does Cmd or Ctrl+click. The setting "Open GitHub links here" turns it off.
 
 Its settings: the diff layout when the pane is wide, whether generated and lock files are folded, more patterns to treat as generated, how many changed lines make a file large, "Open GitHub links here", and `host` for a GitHub Enterprise host. Its backend caches a pull request for 20 seconds and a diff for as long as the head commit stays. What was marked viewed and the comments that wait for a review are kept on the machine that runs AimerOS, so the phone and the desk see the same.
+
+## The Fly plugin
+
+Built in, off by default, and the pattern for a view that is a whole page of someone else's: a game, a canvas, a WebGL scene. It is [Fly With Me](https://github.com/kunchenguid/fly-with-me), a bird over an endless procedural world, with the ambient music of [Infinitary](https://github.com/infinitary-labs/infinitary-apps); both by Kun Chen, both MIT, both kept with their notices (`plugins/fly/THIRD_PARTY.md`, `plugins/fly/LICENSES/`). Its own page for people is `plugins/fly/README.md`.
+
+```sh
+aimeros fly open            # the last world, from where it was
+aimeros fly open 1234       # the world with that seed: plugin:fly/fly?seed=1234
+```
+
+- **No backend.** Everything is in `views/`: the page, the engine and its scenery library as upstream has them, three.js copied in (`views/vendor/three/`, the WebGPU build, which falls back to WebGL2), and the music as plain modules. Nothing is fetched from a CDN, and a test reads every file for a remote address.
+- **A page that expects `localStorage` and its own address bar.** A view has neither. `views/host.js` reads the page's records from `A.store` before it imports the engine, and hands the engine a store of the same shape; the seed lives in the pane's target instead of the address. The engine was changed only where a comment says `[aimeros]`.
+- **Keys.** Arrows and W A S D steer while held, Space pauses. A plugin's frame is another document: while it has the focus the app's page hears no key at all, so AimerOS's shortcuts cannot fire over the flight, and they are back the moment the focus leaves the pane. A click on the canvas takes the focus (`canvas.focus()` on `pointerdown`); a view that wants keys needs something focusable and that one line.
+- **Tilt** is the `motion` permission above: asked on Begin, a neutral hold taken from the first reading, a dead zone, smoothing, "recenter", a switch in the view and one in the plugin's settings. Touch-drag stays.
+- **Sound.** Two `AudioContext`s, both started by the Begin click: the page's own wind, water and wing beats, and the music (ten styles, a switch, a volume, kept in `A.store`). The music plays alongside the page's sound, which drops to 55% under it.
+- **The pane's visibility is not the page's.** A pane behind another is still a visible document to the browser. The view listens to `A.on('visible')` and stops its frame loop and fades its sound itself; closing the pane takes the frame, and with it both contexts.
+- **For a test**, `window.__flyHost.debug()` in the view says what is held, what the tilt reads, what the engine is told and what the music does, and the engine's own `__fly.step(dt)` advances the flight without drawing, so a headless Chrome on a software renderer can check steering on the simulation instead of the clock (`test/e2e/plugin-fly.e2e.js`).
+
+Its settings: "Tilt to steer", "Lean forward to dive", and the renderer (automatic, or WebGL2 always).
 
 ## The Slack plugin
 
