@@ -22,6 +22,7 @@ async function installPluginSkills(dir) {
   if (!Array.isArray(skills)) return console.error(`aimeros: the skills of the enabled plugins were left as they are: cannot ask ${BASE}`);
   const keep = new Set();
   for (const s of skills) {
+    if (!s || !/^[a-z][a-z0-9-]{1,31}$/.test(String(s.id))) continue; // a folder's name: only what a plugin's id can be
     const { folder, text } = pluginSkill(s);
     keep.add(folder);
     fs.mkdirSync(path.join(dir, folder), { recursive: true });
