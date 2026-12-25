@@ -62,6 +62,44 @@ function buildThreads() {
   D.threads = out;
 }
 
+/* ---------- what the user points at ----------
+   The app's target asks about the element under the pointer (docs/plugins.md, "What the user points at"):
+   a line of the diff, a comment of a thread, a check, a file, a commit, a comment, a pull request in a list.
+   The answer names it in full (lib.js, `point`) and says what to outline. Nothing back: the app describes
+   the block of text itself. */
+A.refFor = (el) => {
+  if (!(el instanceof Element)) return null;
+  const up = (sel) => el.closest(sel), one = D.pr || D.issue, txt = (x) => (x ? x.textContent.replace(/\s+/g, ' ').trim() : '');
+  const at = one ? { kind: D.kind === 'issue' ? 'issue' : 'pr', repo: one.repo, n: one.n, url: one.url } : null;
+  const anchor = (f) => { const m = D.pr && D.pr.files.find((x) => x.path === f.p); return m && m.anchor; };
+  let x;
+  if (D.pr && (x = up('[data-thread], .tref[data-t]'))) {
+    const t = D.threads.find((y) => y.id === (x.dataset.thread || x.dataset.t)); if (!t) return null;
+    const tc = up('.tc'), i = tc ? Math.max(0, $$('.tc', x).indexOf(tc)) : 0, c = t.comments[i] || t.comments[0], src = t.src && !c.pend ? t.src.comments[i] : null;
+    return { el: tc || x, ...GH.point.thread(at, t, { who: c.who.login, text: c.text || plain(c.html) }, (src && src.url) || (t.src && t.src.url)) };
+  }
+  if (D.pr && (x = up('.ln[data-n], .half[data-n]'))) {
+    const f = D.files[x.dataset.f]; if (!f) return null;
+    return { el: x, ...GH.point.line(at, f, x.dataset.s, Number(x.dataset.n), x.classList.contains('add') ? '+' : x.classList.contains('del') ? '-' : '', $('.cd', x) ? $('.cd', x).textContent : '', anchor(f)) };
+  }
+  if (D.pr && (x = up('.ck'))) {
+    const key = ($('.ckr', x) || {}).dataset, c = key && D.pr.checks.items.find((y) => checkKey(y) === key.id);
+    return c ? { el: x, ...GH.point.check(at, c, D.checks[key.id]) } : null;
+  }
+  if (D.pr && (x = up('.fr[data-f], .dfh[data-f], .pfh .hd[data-f]'))) { const f = D.files[x.dataset.f]; return f ? { el: x, ...GH.point.file(at, f, anchor(f)) } : null; }
+  if (D.pr && (x = up('.cm'))) return { el: x, ...GH.point.commit(at, D.origin, txt($('code', x)), txt($('span', x))) };
+  if ((x = up('[data-a="open-pr"][data-repo], [data-a="open-issue"][data-repo]'))) return { el: x, ...GH.point.item(D.origin, x.dataset.a === 'open-issue' ? 'issue' : 'pr', x.dataset.repo, x.dataset.n, txt($('.t', x)) || (x.classList.contains('linked') ? txt($('.grow', x)).replace(/\s*#\d+.*$/, '') : '')) };
+  if (!at) return null;
+  if ((x = up('.ti[data-cid]'))) {
+    const t = one.timeline.find((y) => String(y.dbId) === x.dataset.cid); if (!t) return null;
+    const what = t.type === 'review' ? `review${{ approved: ' (approved)', changes_requested: ' (changes requested)' }[t.state] || ''}` : 'comment';
+    return { el: x, ...GH.point.comment(at, t.author.login, plain(t.html), t.url, what) };
+  }
+  if ((x = up('.card.desc'))) return { el: x, ...GH.point.comment(at, one.author.login, plain(one.html), one.url, 'description') };
+  if ((x = up('.ph h1'))) return { el: x, ...GH.point.item(D.origin, at.kind, at.repo, at.n, one.title) };
+  return null;
+};
+
 /* ---------- the address that brought the user here ----------
    A link to github.com opened this pane (contributes.links): …/pull/7/files#diff-<file>R12 lands on that line,
    #discussion_r… on that thread, #issuecomment-… on that comment. It waits for what it points at to load. */

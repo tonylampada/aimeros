@@ -267,10 +267,17 @@ export function mount(AM) {
   // What aimeros draws itself (markdown, code, tables, images, PDF) is picked here. An html pane is a sandbox
   // aimeros cannot see into: its page carries pick-in.js and posts back what was clicked. A site in a frame
   // shows nothing to anyone, so the reference is the page itself: one button over the pane, the same for a
-  // mouse and a finger (a plugin's view and a diagram too).
+  // mouse and a finger (a diagram too). A plugin's view carries pick-in.js like an html pane, and can say what
+  // its things are (docs/plugins.md, "What the user points at").
   const P = () => window.aimerosPick;
   // Only plain strings of a sane size come back from a page.
-  const clean = (r) => { const o = {}; for (const k of ['kind', 'at', 'text', 'id']) if (r && typeof r[k] === 'string' && r[k]) o[k] = r[k].slice(0, 300); return o; };
+  // `label` and `url` are what a page said of its own thing (pick-in.js, `named`); the address is a web one.
+  const clean = (r) => {
+    const o = {};
+    for (const [k, n] of [['kind', 300], ['at', 300], ['text', 1000], ['id', 300], ['label', 300], ['url', 2000]]) if (r && typeof r[k] === 'string' && r[k]) o[k] = r[k].slice(0, n);
+    if (o.url && !/^https?:\/\//i.test(o.url)) delete o.url;
+    return o;
+  };
   function stopPick() {
     if (!picking) return;
     const p = picking; picking = null;
@@ -320,7 +327,7 @@ export function mount(AM) {
     if (!n) return;
     const done = (ref) => {
       stopPick();
-      AM.emit('pane.ref', { pane: p.title, src: p.kind === 'url' ? p.url : p.path, ...ref });
+      AM.emit('pane.ref', { pane: p.title, src: p.kind === 'url' ? p.url : p.path || (plugin(p) ? p.url : undefined), ...ref });
       if (isPhone()) AM.phone('chat');
     };
     const key = (e) => { if (e.key === 'Escape') stopPick(); };
@@ -348,35 +355,39 @@ export function mount(AM) {
       hint.textContent = 'Touch and drag: the dot above your finger aims. Let go to choose.';
       view.appendChild(hint);
     };
+    // One button over the whole pane, for a pane nothing can be pointed at inside of.
+    const veil = (label, ref) => {
+      const v = document.createElement('button');
+      v.className = 'pickveil';
+      v.innerHTML = `<span>${icon('target')}${label}</span>`;
+      v.onclick = () => done(ref);
+      n.appendChild(v);
+      return () => v.remove();
+    };
+    const page = () => { const url = plugin(p) && AM.plugins.link(p); return veil('Reference this page', url ? { kind: 'page', url } : { kind: 'page' }); };
     let stop;
-    if (n.dataset.shape === 'html' && $(':scope > iframe', n)) { // an html page, not its source in the editor
-      const f = $(':scope > iframe', n);
+    // An html page, not its source in the editor; or a plugin's view. Both carry pick-in.js.
+    const f = n.dataset.shape === 'html' ? $(':scope > iframe', n) : plugin(p) ? $(':scope > iframe.plframe', n) : null;
+    if (f) {
+      // A view loaded before the server knew to add the eye never answers "pick-on": it gets the one button.
+      let off = null, late = plugin(p) ? setTimeout(() => { late = null; if (picking && picking.id === p.id) { offer(null); off = page(); } }, 700) : null;
       const msg = (e) => {
         if (e.source !== f.contentWindow || !e.data) return;
         if (e.data.aimeros === 'picked') done(clean(e.data.ref));
         else if (e.data.aimeros === 'pick-cancel') stopPick();
         else if (e.data.aimeros === 'pick-lock') offer(clean(e.data.ref), () => f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick-clear' }, '*'));
+        else if (e.data.aimeros === 'pick-on' && late) { clearTimeout(late); late = null; }
       };
       addEventListener('message', msg);
       fingerHint();
       f.contentWindow.postMessage({ aimeros: 'pick', on: true }, '*');
-      stop = () => { removeEventListener('message', msg); f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick', on: false }, '*'); };
+      stop = () => { clearTimeout(late); if (off) off(); removeEventListener('message', msg); f.contentWindow && f.contentWindow.postMessage({ aimeros: 'pick', on: false }, '*'); };
     } else if (n.dataset.shape === 'drawing' && n.drawing) {
       // A canvas is in a frame of its own: the reference is what is selected on it, or the diagram.
       const sel = n.drawing.picked();
-      const veil = document.createElement('button');
-      veil.className = 'pickveil';
-      veil.innerHTML = `<span>${icon('target')}${sel.count ? `Reference the ${sel.count === 1 ? 'selected shape' : `${sel.count} selected shapes`}` : 'Reference this diagram'}</span>`;
-      veil.onclick = () => done(sel.count ? { kind: 'shape', text: sel.text, id: sel.id } : { kind: 'diagram' });
-      n.appendChild(veil);
-      stop = () => veil.remove();
+      stop = veil(sel.count ? `Reference the ${sel.count === 1 ? 'selected shape' : `${sel.count} selected shapes`}` : 'Reference this diagram', sel.count ? { kind: 'shape', text: sel.text, id: sel.id } : { kind: 'diagram' });
     } else if (n.dataset.shape === 'frame' || n.dataset.shape.startsWith('card') || plugin(p)) {
-      const veil = document.createElement('button');
-      veil.className = 'pickveil';
-      veil.innerHTML = `<span>${icon('target')}Reference this page</span>`;
-      veil.onclick = () => done({ kind: 'page' });
-      n.appendChild(veil);
-      stop = () => veil.remove();
+      stop = page();
     } else {
       const box = P().boxer(document);
       const fingers = P().touch({

@@ -527,6 +527,10 @@ test('http', async (h) => {
     assert.ok(!/allow-same-origin/.test(page.headers.get('content-security-policy')));
     assert.strictEqual(page.headers.get('x-content-type-options'), 'nosniff');
     assert.strictEqual(page.headers.get('access-control-allow-origin'), null);
+    // A view carries the target picker's eye, as an html pane's page does; a script of the view's does not.
+    const html = await page.text();
+    assert.strictEqual(html.split('<script src="/assets/pick-in.js"></script>').length, 2);
+    assert.strictEqual(Number(page.headers.get('content-length')), Buffer.byteLength(html));
     const js = await raw('/plugins/dice/board.js', { headers: { origin: 'null' } });
     assert.match(js.headers.get('content-type'), /javascript/);
     assert.strictEqual(js.headers.get('access-control-allow-origin'), 'null', 'the sandboxed page may load its own module');

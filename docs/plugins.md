@@ -128,6 +128,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
 | `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
+| `A.refFor = (el) => …` | Yours to set: what a thing in the view is, when the user points at it. See "What the user points at". |
 | `A.sendToConversation(text)` | Puts text in the composer of the open conversation. The user sends it. |
 | `await A.notifyAgent(text)` | Sends text to the agent after the user confirmed in a dialog → `true` or `false`. |
 
@@ -138,6 +139,45 @@ Rules for a view that feels part of the app:
 - **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
 - The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.
 - A pane can be opened twice (two devices, two spaces). Keep what matters in the backend or in a file, not in the page.
+
+## What the user points at
+
+The address line of every pane has a target (◎). The user turns it on and points at a thing in the pane, with a mouse (the outline follows the pointer, a click picks) or a finger (drag to aim, let go, then Use), and a reference to that thing lands in the chat's composer. The agent receives it at the end of the message as one line:
+
+```html
+<pane-ref pane="PR #482" src="plugin:github/pr?n=482&repo=kestrel-labs/courier" kind="diff line" label="PR #482 · src/queue/retry.ts · line 12 (+)" url="https://github.com/…/pull/482/files#diff-…R12">const delay = backoffDelay(policy, attempt);</pane-ref>
+```
+
+A view gets this with nothing to do: AimerOS adds the picker to the page it serves, and with no word from the view the reference is the block of text under the pointer (`kind="paragraph"`, `"list item"`, `"table row"`, `"button"`…, and the headings above it in `at`). That is rarely enough in a view: "list item · Retry with backoff" does not say which pull request. So **say what your things are**. A description has four fields, all optional:
+
+| Field | What it is |
+|---|---|
+| `kind` | What sort of thing: `"diff line"`, `"check"`, `"square"`. Default `"item"`. |
+| `label` | One line that reads on its own, away from the screen: `"PR #482 · src/queue/retry.ts · line 12 (+)"`. It is what the user sees on the chip and what the agent reads first. Up to 200 characters. |
+| `text` | The words of the thing: the line of code, the comment. Default: the element's own text. Up to 600 characters, on one line. |
+| `url` | Its address on the web, `http(s)` only: the agent can open it, or use it with a CLI. |
+
+Two ways to give it, and they mix:
+
+- **Mark the element.** `data-aimeros-ref` holds the description as JSON, or just the label as plain text. A pointer anywhere inside the element picks it, and the outline is drawn around it. Right for a handful of things you draw anyway.
+
+  ```html
+  <li data-aimeros-ref='{"kind":"boat","label":"Harbour · berth 4 · Skiff","url":"https://harbour.example/boats/skiff"}'><b>Skiff</b> berth 4</li>
+  <li data-aimeros-ref="Harbour · berth 9 · Ketch">Ketch</li>
+  ```
+
+- **Answer for the element.** Set `A.refFor` to a function. It is called with the element under the pointer (the innermost one: a `<span>` in a line, a `<path>` in an SVG) and returns a description, with `el` for the element to outline, or nothing when it has no idea. Right for thousands of things (the lines of a diff) and for what is not in the markup (a square of a board, from the game's state). It runs on every move of the pointer: look things up, do not fetch.
+
+  ```js
+  A.refFor = (el) => {
+    const line = el.closest('.line[data-n]');
+    return line ? { el: line, kind: 'log line', label: `Build 31 · line ${line.dataset.n}`, text: line.textContent } : null;
+  };
+  ```
+
+`A.refFor` is asked first, then the nearest ancestor with `data-aimeros-ref`, then the block of text. `src` in the reference is the pane's target (`plugin:<id>/<view>?…`), or the file of a view of a file. While the target is on, clicks and touches do not reach the view. An html page in a pane (not a plugin) can mark elements the same way.
+
+Write a label for someone who cannot see the pane: name the whole path to the thing (which pull request, which file, which line), not "this row". The GitHub plugin's are in `plugins/github/views/lib.js` (`point`), and its `A.refFor` in `app.js`.
 
 ## A view of a file
 
@@ -351,6 +391,7 @@ const frame = t.page.frameLocator('#view .pane.on.plugin iframe');   // the view
 
 - Run the plugin's verbs as the agent would: `bin/aimeros` with `env: { ...t.env, HC_TERMINAL_ID: t.spaces[0].tabs[0].terminal }` and `cwd: t.folder`.
 - **A stand-in agent** is a script whose file is named `claude` (that name is how AimerOS knows a terminal runs an agent): it reads the lines typed into it, which is what `ctx.tell` sends, and answers by running the plugin's verb. `test/fixtures/plugins/claude` only records them.
+- The target: `#addr [data-target]` turns it on, a click in the frame picks, and `AM.on('pane.ref', fn)` in the page hears the reference (`test/e2e/pick-plugin.e2e.js`).
 - Inside a view on an emulated phone, a synthesized `click` lands off target: use pointer events in the view for anything fine (a board's squares), and `locator.click()` on its buttons.
 
 ## The example
@@ -380,6 +421,7 @@ Not in this repository: it was built in `~/.aimeros/plugins/chess/` by following
 - The backend is the file's only writer ("When the file has rules"); the rules are a library copied into `vendor/`.
 - The user's move on the board is told to the agent by `ctx.tell`, with the command to answer with; the board says "waiting for Claude…" from `ctx.agent`, and follows the agent's move through the `file` event.
 - Its `SKILL.md` has the front matter above, so "let's play chess" finds it once `aimeros skill install` ran.
+- A square pointed at with the target goes to the chat as the square and its piece (`A.refFor`, from the game's state: "Xadrez · e4 · cavalo branco").
 
 ## The GitHub plugin
 
@@ -402,6 +444,7 @@ The views (`plugins/github/views`, one page for the three):
 - **Long names.** In a list a folder wraps after a `/` and a name at a `.`, `-`, `_` or a capital, never inside a word, and nothing is cut. Above a diff the path is one line (two on a phone: the folder, then the name alone): what does not fit is measured and cut, the folder at its start and then the name in its middle so that its end stays (`.test.tsx`), again when the width or the font changes. A click or a tap on it shows the whole path, to copy or to open on GitHub.
 - **Keys** in the diff: `j` `k` file, `n` `p` comment, `v` viewed, `u` `s` unified or split, `r` review, `Esc` closes.
 - **An issue** and **the list** (review requests, yours, the repository's open ones). Each list is a search on GitHub, fifty at a time: its header says how many there are in all ("50 of 512"), and "Load more" at its end asks for the next page by the cursor of the one before (`GET /prs/page`), each page cached on its own. The field at the top is added to that search, once the typing pauses or on Enter: words, and GitHub's own qualifiers (`author:`, `label:`, `draft:false`); the filter in force is shown under it, with Clear. With a repository picked, yours and the review requests are searched inside it too, so the counts are of what is shown.
+- **Pointing at a thing** (the target in the address line; "What the user points at") names it in full, with its address on GitHub: a line of the diff is "PR #482 · src/queue/retry.ts · line 12 (+)" and its code; a comment of a thread is the file and line, who wrote it and what; a check is its name, its state, the step that failed and the address of its log; a file, a commit, a comment, a review and the description say whose and of which pull request or issue; a row of the list, a linked card and a title are "owner/repo#N · title". Anything else is the block of text, as in any pane.
 - Every view has "Open on GitHub".
 
 **Links.** With the plugin on, a click on a `github.com` address of a pull request, an issue or a list of pull requests opens the view here: `…/pull/7/files#diff-…R12` lands on that file and line, `#discussion_r…` on that thread, `#issuecomment-…` on that comment. A repository, code, a commit, Actions and the rest still go to GitHub, and so does Cmd or Ctrl+click. The setting "Open GitHub links here" turns it off.

@@ -213,6 +213,9 @@ test('liftFiles lifts <pane-ref> lines out of the text into refs', () => {
   const f = liftFiles('what is this?\n\n<pane-ref pane="README.md" src="/r/README.md" at="Run it" kind="code block">curl &lt;x&gt; &amp; sh</pane-ref>');
   assert.equal(f.text, 'what is this?');
   assert.deepEqual(f.refs, [{ pane: 'README.md', src: '/r/README.md', at: 'Run it', kind: 'code block', text: 'curl <x> & sh' }]);
+  // A thing in a plugin's view: the label the view gave it, and its address.
+  assert.deepEqual(liftFiles('<pane-ref pane="PR #7" src="plugin:github/pr?n=7" kind="diff line" label="PR #7 · src/a.js · line 12 (+)" url="https://github.com/o/r/pull/7/files#diff-abR12">const a = 1 &amp;&amp; 2;</pane-ref>').refs,
+    [{ pane: 'PR #7', src: 'plugin:github/pr?n=7', kind: 'diff line', label: 'PR #7 · src/a.js · line 12 (+)', url: 'https://github.com/o/r/pull/7/files#diff-abR12', text: 'const a = 1 && 2;' }]);
   assert.deepEqual(liftFiles('plain').refs, []);
 });
 

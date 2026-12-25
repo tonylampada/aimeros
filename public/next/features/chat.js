@@ -503,12 +503,14 @@ export function mount(AM) {
   // ---------- references from the target picker (panes.js) ----------
   // A thing pointed at on the right half waits in the tray like a file. It goes out as one <pane-ref> line,
   // which the agent reads as is and the transcript lifts back into the same chip (lib/transcript.js).
-  const refLabel = (r) => [r.pane, r.at, `${r.kind}${r.line ? ' ' + r.line : ''}${r.page ? ' ' + r.page : ''}`].filter(Boolean).join(' › ');
+  // A thing in a plugin's view comes with a label of its own ("PR #7 · src/a.js · line 12 (+)") and maybe a url.
+  const refWhat = (r) => r.label || `${r.kind}${r.line ? ' ' + r.line : ''}${r.page ? ' ' + r.page : ''}`;
+  const refLabel = (r) => [r.pane, r.at, refWhat(r)].filter(Boolean).join(' › ');
   const refTitle = (r) => [refLabel(r), r.text].filter(Boolean).join('\n');
   const attr = (v) => String(v).replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c]));
-  const refLine = (r) => `<pane-ref${['pane', 'src', 'at', 'kind', 'line', 'page', 'id'].filter((k) => r[k]).map((k) => ` ${k}="${attr(r[k])}"`).join('')}>${String(r.text || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</pane-ref>`;
+  const refLine = (r) => `<pane-ref${['pane', 'src', 'at', 'kind', 'label', 'line', 'page', 'id', 'url'].filter((k) => r[k]).map((k) => ` ${k}="${attr(r[k])}"`).join('')}>${String(r.text || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</pane-ref>`;
   // Two lines: what it says, then where it is (the last heading is enough on a chip; the title has it all).
-  const refFace = (r) => `<span class="rf"><b>${esc(r.text || r.pane)}</b><small>${esc([r.pane, (r.at || '').split(' › ').pop(), `${r.kind}${r.line ? ' ' + r.line : ''}${r.page ? ' ' + r.page : ''}`].filter(Boolean).join(' › '))}</small></span>`;
+  const refFace = (r) => `<span class="rf"><b>${esc(r.text || r.label || r.pane)}</b><small>${esc(r.label && r.text ? r.label : [r.pane, (r.at || '').split(' › ').pop(), r.label ? r.kind : refWhat(r)].filter(Boolean).join(' › '))}</small></span>`;
   const refChip = (r, cls) => `<span class="${cls}" title="${esc(refTitle(r))}">${icon('target')}${refFace(r)}</span>`;
   // Words for the composer from elsewhere (a plugin's view, features/plugins.js): added to the draft, never sent.
   AM.on('chat.insert', (text) => {

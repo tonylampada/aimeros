@@ -418,9 +418,10 @@ test('backend', async (h) => {
 
   await h.test('the view files are served, and the secret in a remote never is', async () => {
     for (const f of ['app.html', 'app.js', 'draw.js', 'lib.js', 'app.css']) assert.strictEqual((await fetch(`${t.url}/plugins/github/${f}`)).status, 200, f);
-    // The page is all its own files and the bridge: nothing from another origin, so the sandbox holds.
+    // The page is all its own files, the bridge and the target picker's eye the server adds: nothing from
+    // another origin, so the sandbox holds.
     const page = await (await fetch(`${t.url}/plugins/github/app.html`)).text();
-    assert.deepStrictEqual([...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).sort(), ['/assets/aimeros-plugin.js', 'app.css', 'app.js', 'draw.js', 'lib.js']);
+    assert.deepStrictEqual([...page.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).sort(), ['/assets/aimeros-plugin.js', '/assets/pick-in.js', 'app.css', 'app.js', 'draw.js', 'lib.js']);
     for (const p of ['/api/state', '/api/plugins?health=1', `/api/pane/list?space=${space}`]) assert.ok(!(await (await fetch(t.url + p)).text()).includes('made-up-secret'), p);
     assert.ok(!t.log().includes('made-up-secret'));
   });

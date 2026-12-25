@@ -26,6 +26,8 @@
     // GET /api/plugins/hello/greet?name=…: the plugin's own backend, the only one a view can reach.
     const { line } = await A.get('/greet', { name });
     $('line').textContent = line;
+    // What this line is, when the user points at it with the pane's target ("What the user points at").
+    $('line').dataset.aimerosRef = JSON.stringify({ kind: 'greeting', label: `Hello · the greeting for ${name || 'nobody'}` });
   }
   $('name').value = params.name || '';
   $('where').textContent = `${plugin.name} ${plugin.version}, in the space “${space.name}”.`;

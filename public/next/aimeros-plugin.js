@@ -17,6 +17,9 @@
 //   await A.file.write(text, version)      // → { version }; throws with .status 409 when the file changed meanwhile
 //   A.sendToConversation('text')           // puts the text in the composer of the open conversation, unsent
 //   await A.notifyAgent('text')            // sends it to the agent, after the user confirmed → true or false
+//   A.refFor = (el) => ({ el, kind, label, text, url })           // yours to set: what a thing is when the user
+//                                          // points at it with the pane's target (pick-in.js reads it; an element
+//                                          // can also carry data-aimeros-ref='{"kind":…,"label":…}')
 //
 // The theme's colours are set on :root as the same CSS variables the app uses (--bg, --fg, --acc, …), and
 // /assets/aimeros-plugin.css has the base styles to go with them.

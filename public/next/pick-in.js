@@ -1,7 +1,8 @@
 // The target picker's eye: turn a clicked element into a reference a person and an agent both read.
 // One classic script, two homes. aimeros loads it to describe what it draws itself (markdown, code, tables).
-// The server also adds it to every html page it serves in a pane: that page is sandboxed and aimeros cannot
-// see into it, so here the page does its own highlighting and posts the reference up. Nothing comes in but
+// The server also adds it to every html page it serves in a pane and to every view of a plugin: that page is
+// sandboxed and aimeros cannot see into it, so here the page does its own highlighting and posts the reference
+// up. A page can say what its things are (`named`, below); else the block under the pointer is described. Nothing comes in but
 // "pick on/off" and the addresses plugins take from the parent window, and nothing goes out but the
 // description of what was clicked (or, from a finger, of what it chose), or the address of a link a plugin takes.
 (() => {
@@ -31,9 +32,34 @@
     return stack.map((x) => x.t).filter(Boolean).join(' › ');
   }
 
+  // A page that knows what its things are says so (docs/plugins.md, "What the user points at"), and what it
+  // says is the reference: `kind`, a `label` that reads on its own ("PR #7 · src/a.js · line 12 (+)"), the
+  // `text`, a `url`. Two ways. A view of a plugin sets `aimeros.refFor = (el) => ({ el?, kind, label, text, url })`
+  // and is asked about the element under the pointer (`el` back is what to outline; nothing back is "no idea").
+  // Any page marks an element: data-aimeros-ref='{"kind":"…","label":"…","text":"…","url":"…"}', or just a label.
+  // The nearest marked ancestor answers. With neither, the block under the pointer is described as below.
+  function named(el, root) {
+    let r = null, at = null;
+    const A = window.aimeros;
+    if (A && typeof A.refFor === 'function') { try { r = A.refFor(el); } catch (e) { console.error(e); } }
+    if (r && typeof r === 'object') return { el: r.el instanceof Element ? r.el : block(el, root), r };
+    at = el.closest('[data-aimeros-ref]');
+    if (!at || !root.contains(at)) return null;
+    const v = at.getAttribute('data-aimeros-ref').trim();
+    try { r = v.startsWith('{') ? JSON.parse(v) : { label: v }; } catch { return null; }
+    return r && typeof r === 'object' ? { el: at, r } : null;
+  }
+  // What to outline for a pointer on `el`: the thing its page named, else the block.
+  const spot = (el, root) => (named(el, root) || { el: block(el, root) }).el;
+
   // A finger is blunter than a mouse: where the mouse takes a table's cell, it takes the row.
   function describe(el, root, finger) {
     root = root || document.body;
+    const said = named(el, root);
+    if (said) {
+      const r = said.r, str = (v, n) => (typeof v === 'string' || typeof v === 'number' ? squash(v, n) : ''), url = str(r.url, 2000);
+      return { el: said.el, kind: str(r.kind, 60) || 'item', at: '', label: str(r.label, 200) || undefined, text: r.text == null ? squash(said.el.textContent) : str(r.text, 600), url: /^https?:\/\//i.test(url) ? url : undefined, id: undefined };
+    }
     el = block(el, root);
     const cell = finger && el.closest('td,th');
     if (cell && cell !== root && root.contains(cell.parentElement)) el = cell.parentElement;
@@ -71,8 +97,8 @@
     };
   }
 
-  // How a reference reads in two parts: "line 12" and its text.
-  const says = (ref) => ({ kind: `${ref.kind || ''}${ref.line ? ' ' + ref.line : ''}${ref.page ? ' ' + ref.page : ''}`, text: ref.text || '' });
+  // How a reference reads in two parts: "line 12" (or the label its page gave it) and its text.
+  const says = (ref) => ({ kind: ref.label || `${ref.kind || ''}${ref.line ? ' ' + ref.line : ''}${ref.page ? ' ' + ref.page : ''}`, text: ref.text || '' });
 
   // ---------- a finger ----------
   // A finger covers what it points at and has nothing like a hover, so a touch (or a pen) does not pick the way
@@ -180,44 +206,57 @@
     };
   }
 
-  window.aimerosPick = { describe, block, boxer, squash, says, finger, touch };
+  window.aimerosPick = { describe, block, spot, boxer, squash, says, finger, touch };
 
-  // ---------- inside a sandboxed pane page ----------
-  if (window.parent === window || !/^\/pane\//.test(location.pathname)) return;
+  // ---------- inside a sandboxed page: an html pane's, or a plugin's view ----------
+  const home = /^\/(pane|plugins)\//.exec(location.pathname);
+  if (window.parent === window || !home) return;
+  const out = (d) => ({ kind: d.kind, at: d.at, text: d.text, id: d.id, label: d.label, url: d.url });
   const box = boxer(document);
   let on = false, fingers = null;
-  const over = (e) => { if (on && !finger(e) && e.target.nodeType === 1) box.show(block(e.target, document.body)); };
+  const over = (e) => { if (on && !finger(e) && e.target.nodeType === 1) box.show(spot(e.target, document.body)); };
   function click(e) {
     if (!on) return;
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     if (fingers && fingers.fingered(e)) return; // a tap chose; the app's bar sends
     const d = describe(e.target, document.body);
     set(false);
-    parent.postMessage({ aimeros: 'picked', ref: { kind: d.kind, at: d.at, text: d.text, id: d.id, title: document.title || undefined } }, '*');
+    parent.postMessage({ aimeros: 'picked', ref: { ...out(d), title: document.title || undefined } }, '*');
   }
   const swallow = (e) => { if (on) { e.preventDefault(); e.stopPropagation(); } };
   const key = (e) => { if (on && e.key === 'Escape') { set(false); parent.postMessage({ aimeros: 'pick-cancel' }, '*'); } };
   // A finger's choice goes up as it is made and let go of ("pick-lock", with a ref or null): the app draws the
   // bar, sends on Use, and says "pick-clear" on its ×.
+  let seen = null; // the last element aimed at and what it came to: a drag asks many times about one thing
   function hit(x, y) {
     const el = document.elementFromPoint(x, y);
     if (!el || el === document.documentElement || el === document.body) return null;
+    if (seen && seen.el === el) return seen.hit;
     const d = describe(el, document.body, true);
-    return { box: d.el, ref: { kind: d.kind, at: d.at, text: d.text, id: d.id } };
+    seen = { el, hit: { box: d.el, ref: out(d) } };
+    return seen.hit;
   }
   function set(v) {
     on = v;
+    if (v) parent.postMessage({ aimeros: 'pick-on' }, '*'); // heard: the app need not fall back to its one button
     document.documentElement.style.cursor = v ? 'crosshair' : '';
     if (!v) box.hide();
     if (v && !fingers) fingers = touch({ root: document.documentElement, hit, lock: (ref) => parent.postMessage({ aimeros: 'pick-lock', ref }, '*') });
     if (!v && fingers) { fingers.stop(); fingers = null; }
+    seen = null;
   }
   addEventListener('message', (e) => { if (e.source === parent && e.data && e.data.aimeros === 'pick-clear' && fingers) fingers.clear(); });
   addEventListener('message', (e) => { if (e.source === parent && e.data && e.data.aimeros === 'pick') set(!!e.data.on); });
 
+  addEventListener('pointerover', over, true);
+  addEventListener('click', click, true);
+  for (const t of ['pointerdown', 'mousedown', 'mouseup', 'pointerup']) addEventListener(t, swallow, true);
+  addEventListener('keydown', key, true);
   // ---------- links a plugin takes ----------
   // The app says which addresses open as a plugin's view (regular expressions, nothing else). A plain click on
   // such a link stays here and the address goes up; Cmd or Ctrl+click, and every other link, go where they go.
+  // A plugin's view has the bridge for this (aimeros-plugin.js).
+  if (home[1] !== 'pane') return;
   let taken = [];
   addEventListener('message', (e) => {
     if (e.source !== parent || !e.data || e.data.aimeros !== 'links' || !Array.isArray(e.data.links)) return;
@@ -232,8 +271,4 @@
     parent.postMessage({ aimeros: 'link', url: a.href }, '*');
   });
   parent.postMessage({ aimeros: 'links?' }, '*');
-  addEventListener('pointerover', over, true);
-  addEventListener('click', click, true);
-  for (const t of ['pointerdown', 'mousedown', 'mouseup', 'pointerup']) addEventListener(t, swallow, true);
-  addEventListener('keydown', key, true);
 })();

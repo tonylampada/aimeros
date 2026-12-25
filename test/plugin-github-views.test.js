@@ -122,6 +122,24 @@ test('logParts: a file of the pull request named in a log line is a link to its 
   assert.deepStrictEqual(G.logParts('nothing here', fl), [['nothing here']]);
 });
 
+test('what the user points at: each thing says the pull request, where it is, and its address on GitHub', () => {
+  const P = G.point, at = { kind: 'pr', repo: 'kestrel-labs/courier', n: 482, url: 'https://github.com/kestrel-labs/courier/pull/482' }, f = { p: 'src/queue/retry.ts', st: 'M', add: 33, del: 9 };
+  assert.deepStrictEqual(P.line(at, f, 'n', 12, '+', 'const a = 1;', 'abc'), { kind: 'diff line', label: 'PR #482 · src/queue/retry.ts · line 12 (+)', text: 'const a = 1;', url: `${at.url}/files#diff-abcR12` });
+  assert.deepStrictEqual(P.line(at, f, 'o', 9, '-', 'x', 'abc'), { kind: 'diff line', label: 'PR #482 · src/queue/retry.ts · line 9 (-)', text: 'x', url: `${at.url}/files#diff-abcL9` });
+  assert.deepStrictEqual(P.line(at, f, 'n', 3, '', 'y'), { kind: 'diff line', label: 'PR #482 · src/queue/retry.ts · line 3', text: 'y', url: `${at.url}/files` });
+  assert.deepStrictEqual(P.file(at, f, 'abc'), { kind: 'file', label: 'PR #482 · src/queue/retry.ts', text: 'changed, +33 −9', url: `${at.url}/files#diff-abc` });
+  assert.deepStrictEqual(P.thread(at, { path: 'src/queue/retry.ts', n: 43, state: 'open' }, { who: 'tomas-lind', text: 'Why?' }, `${at.url}#discussion_r1`),
+    { kind: 'review comment', label: 'PR #482 · src/queue/retry.ts:43 · tomas-lind', text: 'Why?', url: `${at.url}#discussion_r1` });
+  assert.strictEqual(P.thread(at, { path: 'a.ts', n: null, state: 'resolved' }, { who: 'x', text: 'y' }).label, 'PR #482 · a.ts · x (resolved)');
+  assert.deepStrictEqual(P.check(at, { workflow: 'CI', name: 'unit (sqlite store)', state: 'fail', url: 'https://github.com/x/runs/1' }, { failed: { n: 4, of: 6, name: 'Run pnpm test' }, log: { command: 'pnpm test --store sqlite', exit: 1 }, url: 'https://github.com/x/runs/1/job/2' }),
+    { kind: 'check', label: 'PR #482 · check CI / unit (sqlite store) · failing', text: 'Step 4 of 6 failed: pnpm test --store sqlite (exit code 1)', url: 'https://github.com/x/runs/1/job/2' });
+  assert.deepStrictEqual(P.check(at, { name: 'lint', state: 'pass' }, null), { kind: 'check', label: 'PR #482 · check lint · passed', text: '', url: at.url });
+  assert.deepStrictEqual(P.item('https://github.com', 'pr', 'kestrel-labs/courier', 482, 'Retry with jittered backoff'), { kind: 'pull request', label: 'kestrel-labs/courier#482 · Retry with jittered backoff', text: '', url: at.url });
+  assert.deepStrictEqual(P.item('https://github.com', 'issue', 'kestrel-labs/courier', 467, ''), { kind: 'issue', label: 'kestrel-labs/courier#467', text: '', url: 'https://github.com/kestrel-labs/courier/issues/467' });
+  assert.deepStrictEqual(P.comment({ ...at, kind: 'issue', n: 467 }, 'maya-okafor', 'Seen it too.', 'https://github.com/kestrel-labs/courier/issues/467#issuecomment-9'), { kind: 'comment', label: 'Issue #467 · comment by maya-okafor', text: 'Seen it too.', url: 'https://github.com/kestrel-labs/courier/issues/467#issuecomment-9' });
+  assert.deepStrictEqual(P.commit(at, 'https://github.com', '7be44d0', 'Add backoff'), { kind: 'commit', label: 'PR #482 · commit 7be44d0', text: 'Add backoff', url: 'https://github.com/kestrel-labs/courier/commit/7be44d0' });
+});
+
 test('Send to chat: a thread with its code and who said what; a failing check with its step and log', () => {
   const pr = { repo: 'kestrel-labs/courier', n: 482, url: 'https://github.com/kestrel-labs/courier/pull/482' };
   const said = G.chatThread(pr, { p: 'src/queue/retry.ts', name: 'retry.ts' }, { line: 43, startLine: 41, side: 'RIGHT', url: 'https://github.com/kestrel-labs/courier/pull/482#discussion_r1' }, ['a', 'b'], [{ who: 'tomas-lind', text: 'Why?' }, { who: 'maya-okafor', text: 'Because.' }]);

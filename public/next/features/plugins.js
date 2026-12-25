@@ -126,8 +126,10 @@ export function mount(AM) {
     addr(p) {
       const hit = viewOf(p), link = links.get(p.id);
       const text = String(p.url || '').replace(/^plugin:/, '');
-      return `<div class="src" title="${esc(p.url)}">${icon('plug')}<span><bdi dir="ltr">${hit ? `<b>${esc(hit.pl.name)}</b> · ` : ''}${esc(text)}</bdi></span></div><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>${link ? `<a class="ib sm" data-popout href="${esc(link)}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : ''}`;
+      return `<div class="src" title="${esc(p.url)}">${icon('plug')}<span><bdi dir="ltr">${hit ? `<b>${esc(hit.pl.name)}</b> · ` : ''}${esc(text)}</bdi></span></div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>${link ? `<a class="ib sm" data-popout href="${esc(link)}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : ''}`;
     },
+    // The web address the view said its pane stands for (A.setPane({ link })), if it said one.
+    link: (p) => links.get(p.id) || null,
     // Views a plugin offers in the + of the panes.
     launchers() {
       const out = [];

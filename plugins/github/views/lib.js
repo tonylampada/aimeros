@@ -345,9 +345,28 @@
     const log = d && d.log && d.log.lines.length ? `\n\n\`\`\`\n${d.log.lines.join('\n')}\n\`\`\`` : '';
     return `${head}${step}${notes}${log}\n\n${(d && d.url) || c.url || ''}`.trim();
   }
+  // ---------- what the user points at ----------
+  // The app's target (docs/plugins.md, "What the user points at") asks the view what a thing is. Each answer
+  // reads on its own, away from the screen: which pull request, which file and line, whose words, and the
+  // address of that very thing on GitHub. `at` is { kind: 'pr' | 'issue', repo, n, url }.
+  const tagOf = (at) => `${at.kind === 'issue' ? 'Issue' : 'PR'} #${at.n}`;
+  const point = {
+    // `side` is 'o' (the old file) or 'n'; `sign` is '+', '-' or '' for a line that did not change.
+    line: (at, f, side, n, sign, text, anchor) => ({ kind: 'diff line', label: `${tagOf(at)} · ${f.p} · line ${n}${sign ? ` (${sign})` : ''}`, text, url: `${at.url}/files${anchor ? `#diff-${anchor}${side === 'o' ? 'L' : 'R'}${n}` : ''}` }),
+    file: (at, f, anchor) => ({ kind: 'file', label: `${tagOf(at)} · ${f.p}`, text: `${{ A: 'added', D: 'deleted', R: 'renamed', M: 'changed' }[f.st] || 'changed'}, +${f.add} −${f.del}`, url: `${at.url}/files${anchor ? `#diff-${anchor}` : ''}` }),
+    // One comment of a review thread: who, what, and the file and line it is on.
+    thread: (at, t, c, url) => ({ kind: 'review comment', label: `${tagOf(at)} · ${t.path}${t.n ? `:${t.n}` : ''} · ${c.who}${t.state && t.state !== 'open' ? ` (${t.state})` : ''}`, text: c.text, url: url || at.url }),
+    check: (at, c, d) => ({ kind: 'check', label: `${tagOf(at)} · check ${c.workflow ? `${c.workflow} / ` : ''}${c.name} · ${{ fail: 'failing', pending: 'running', pass: 'passed' }[c.state] || c.state}`,
+      text: d && d.failed ? `Step ${d.failed.n} of ${d.failed.of} failed: ${d.log && d.log.command ? d.log.command : d.failed.name}${d.log && d.log.exit != null ? ` (exit code ${d.log.exit})` : ''}` : c.title || '', url: (d && d.url) || c.url || at.url }),
+    // A pull request or an issue, as a row of a list, a linked card or the header of its own page.
+    item: (origin, kind, repo, n, title) => ({ kind: kind === 'issue' ? 'issue' : 'pull request', label: `${repo}#${n}${title ? ` · ${title}` : ''}`, text: '', url: `${origin}/${repo}/${kind === 'issue' ? 'issues' : 'pull'}/${n}` }),
+    comment: (at, who, text, url, what = 'comment') => ({ kind: what, label: `${tagOf(at)} · ${what} by ${who}`, text, url: url || at.url }),
+    commit: (at, origin, short, message) => ({ kind: 'commit', label: `${tagOf(at)} · commit ${short}`, text: message, url: `${origin}/${at.repo}/commit/${short}` }),
+  };
+
   // What the user typed, shown before GitHub rendered it: plain, with `code` and line breaks.
   const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
 
   Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
-    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, draftHtml, dirParts, nameParts, midCut, startCut });
+    checkLine, reviewLine, mineGroups, reviewWord, checkWord, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
 })(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));
