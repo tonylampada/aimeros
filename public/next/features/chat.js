@@ -1006,6 +1006,7 @@ export function mount(AM) {
   AM.chat = {
     send: (text, refs = []) => (cur ? send(text, { files: refs.map((ref) => ({ ref })) }) : Promise.resolve(false)),
     interrupt: () => { if (cur) interrupt(cur.t); },
+    refLine, // a reference as the line the agent reads
     who: () => { const t = cur && findT(cur.t); return !t ? '' : AGENT[t.agent] ? AGENT[t.agent][3] : label(t); },
   };
   syncSend(); dockHeight();

@@ -1,0 +1,47 @@
+/* A call held by the native app (features/call.js). The element is in the page only when there is an app. */
+#callbtn.on { color: var(--ok); border-color: var(--ok); }
+body.oncall:not(.call-typing) #dock,
+body.oncall :is(#island, #island-tab, #island-edge),
+body.oncall #composer #mic { display: none !important; }
+body.oncall #newpill { bottom: calc(var(--dockh, 0px) + var(--callh, 0px) + 10px); }
+body.oncall:not(.call-typing) #newpill { bottom: calc(var(--callh, 0px) + 10px); }
+
+#call { flex: none; color: var(--fg); background: var(--surface); user-select: none; -webkit-user-select: none; }
+.call-who { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.call-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(15px * var(--ts)); }
+.call-who span { flex: none; color: var(--fg-2); font-size: calc(13px * var(--ts)); }
+.call-msg { color: var(--warn); font-size: calc(13px * var(--ts)); }
+.call-refs { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--acc); font-size: calc(12px * var(--ts)); }
+.call-refs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-refs svg { width: 15px; height: 15px; }
+.call-refs button { display: grid; place-items: center; width: 32px; height: 32px; }
+.call-keys { display: flex; align-items: center; justify-content: space-between; }
+.call-keys button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 58px; min-height: 58px; border-radius: 16px; color: var(--fg-2); }
+.call-keys small { font-size: calc(11px * var(--ts)); white-space: nowrap; }
+.call-keys [aria-pressed="true"] { color: var(--acc); background: var(--acc-soft); }
+.call-keys [data-call="end"] { color: var(--bad); }
+.call-keys [data-call="end"] svg { transform: rotate(135deg); }
+.call-keys [data-call="talk"] i { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: var(--acc); color: var(--acc-ink); }
+.call-keys [data-call="talk"] svg { width: 32px; height: 32px; }
+#call[data-phase="recording"] [data-call="talk"] i { background: var(--ok); }
+
+#call[data-face="panel"] { display: flex; flex-direction: column; gap: 10px; padding: 14px 14px calc(env(safe-area-inset-bottom, 0px) + 12px); border-top: 1px solid var(--line-2); border-radius: 20px 20px 0 0; }
+#call[data-face="panel"] [data-call="aim"] { display: none; }
+
+#call[data-face="bar"] { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; padding: 4px 12px; border-top: 1px solid var(--line-2); }
+#call[data-face="bar"] .call-who { flex: 1; }
+#call[data-face="bar"] .call-msg, #call[data-face="bar"] .call-refs { flex: 0 0 100%; order: 1; }
+#call[data-face="bar"] :is([data-call="aim"], [data-call="repeat"], [data-call="hands"]) { display: none; }
+#call.over .call-keys, #call.over .call-who { display: none; }
+#call.over .call-msg { padding: 8px 0; }
+
+#call[data-face="island"] { position: fixed; z-index: 20; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; width: max-content; max-width: calc(100% - 20px); padding: 8px 10px 6px; border: 1px solid var(--line-2); border-radius: 24px; box-shadow: 0 12px 34px var(--shadow); touch-action: none; }
+#call[data-face="island"] .call-who, #call[data-face="island"] .call-refs { max-width: 320px; }
+#call[data-face="island"] .call-who b { font-size: calc(12px * var(--ts)); }
+#call[data-face="island"] .call-who span { font-size: calc(12px * var(--ts)); }
+#call[data-face="island"] [data-call="type"] { display: none; }
+#call:is([data-face="island"], [data-face="bar"]) .call-keys { gap: 4px; }
+#call:is([data-face="island"], [data-face="bar"]) .call-keys button { min-width: 50px; min-height: 50px; }
+#call:is([data-face="island"], [data-face="bar"]) .call-keys small { display: none; }
+#call:is([data-face="island"], [data-face="bar"]) [data-call="talk"] i { width: 48px; height: 48px; }
+#call:is([data-face="island"], [data-face="bar"]) [data-call="talk"] svg { width: 23px; height: 23px; }

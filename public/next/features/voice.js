@@ -70,13 +70,14 @@ export function initVoice(AM) {
     const start = revision;
     request('/api/settings').then(data => { if (revision === start) update(data); }).catch(() => {});
   }
+  AM.speech = { hold: on => speech.hold(on) };
   AM.on('live', m => { if (m.type === 'settings') update(m.settings); });
   AM.on('conn', up => { if (up) load(); });
   load();
   prime(() => speech.auto, () => speech.stop());
 }
 
-let current;
+let current, held = false;
 const queue = [];
 
 async function play(job) {
@@ -96,6 +97,8 @@ async function play(job) {
 }
 
 export const speech = {
+  // During a native call (features/call.js) the app is the one that speaks.
+  hold(on) { held = on; if (on) this.stop(); },
   // Something is being read aloud, or waits to be.
   get active() { return !!current; },
   // What is being read aloud: {key, text}, the text as it is spoken. null when nothing is.
@@ -136,7 +139,7 @@ export const speech = {
   },
   enqueue(key, raw, space, voice, rate) {
     const text = stripForSpeech(raw);
-    if (!text) return;
+    if (!text || held) return;
     const job = { key, text, space, voice, rate, controller: new AbortController() };
     if (!current) return play(job);
     if (queue.length === 3) queue.pop();

@@ -1,0 +1,42 @@
+# Native shell
+
+AimerOS can run inside a native app that does what a page cannot: hold a voice call with a conversation while the screen is locked. The app has the microphone, the headphones and the sound. AimerOS draws everything the user sees of the call (`public/next/features/call.js`, `css/call.css`), so the app never has to know the page. In a plain browser there is no shell and none of it exists.
+
+The app defines `window.aimerosShell` before the page's scripts run:
+
+```js
+window.aimerosShell = {
+  call: true,          // it can hold a call
+  post(message) {},    // page to app
+  receive(message) {}, // app to page: the page puts its own function here, then posts `ready`
+}
+```
+
+## Page to app
+
+| `type` | Fields | |
+|---|---|---|
+| `ready` | | the page is listening: send the state |
+| `call.start` | `terminal`, `title` | call this conversation |
+| `call.move` | `terminal`, `title` | the call goes on with this one |
+| `call.end` | | |
+| `call.press` | `count` | 1: talk, send or interrupt. 2: repeat the last reply |
+| `call.hands` | `on` | hands-free |
+| `call.ref` | `line`, `label` | something pointed at in a pane, to go with the next words: the `<pane-ref>` line, and a few words to show |
+| `call.unref` | | forget what was pointed at |
+| `call.read` | | the user dismissed `message` |
+| `settings` | | a long press on the call button: show the app's own settings |
+
+## App to page
+
+One message, sent whole after every change:
+
+```js
+{ type: 'call', active: true, terminal: 't7', title: 'Selma', phase: 'ready', hands: false, refs: ['Field notes'], message: null }
+```
+
+`phase` is `connecting`, `ready`, `listening` (hands-free), `recording`, `sending`, `working`, `speaking`, `blocked` or `reconnecting`. `message` is a problem to show, also after the call ended.
+
+## What the user sees
+
+The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
