@@ -17,10 +17,14 @@ const WHY = {
   thread_not_found: [404, 'no such message in that conversation'],
   message_not_found: [404, 'no such message in that conversation'],
   not_in_channel: [403, 'the token\'s user is not in that channel'],
+  cannot_dm_bot: [403, 'this app takes no direct messages'],
   is_archived: [409, 'the channel is archived'],
   msg_too_long: [400, 'the message is too long for Slack'],
   no_text: [400, 'nothing to say'],
   restricted_action: [403, 'the workspace does not let this user post there'],
+  invalid_name: [400, 'Slack has no emoji of that name'],
+  too_many_reactions: [409, 'the message has as many reactions as Slack allows'],
+  too_many_emoji: [409, 'the message has as many different emoji as Slack allows'],
   user_not_found: [404, 'no such user'],
   file_not_found: [404, 'no such file'],
 };
@@ -106,8 +110,30 @@ module.exports = (ctx) => {
     return res;
   }
 
+  // A picture Slack gives to anyone who has its address (an emoji of the workspace's own): fetched without the
+  // token, only from Slack's hosts for such things (or the stand-in's), never where a redirect leads, and only
+  // when it is a picture and a small one. → { type, body }.
+  async function picture(url, max = 2 * 1024 * 1024) {
+    let u = null;
+    try { u = new URL(String(url)); } catch { throw fail(400, 'not an address'); }
+    const mine = process.env.AIMEROS_SLACK_API ? new URL(base()).host : null;
+    const ours = (u.protocol === 'https:' && /(^|\.)(slack-edge|slack)\.com$/i.test(u.hostname)) || (mine && u.host === mine);
+    if (!ours) throw fail(400, 'not a picture of Slack\'s');
+    let res;
+    try { res = await fetch(u, { signal: AbortSignal.timeout(15000), redirect: 'error' }); }
+    catch { throw fail(502, 'could not reach Slack for the picture'); }
+    const drop = (status, message) => { if (res.body) res.body.cancel().catch(() => {}); return fail(status, message); };
+    if (!res.ok) throw drop(res.status === 404 ? 404 : 502, `Slack did not give the picture (${res.status})`);
+    const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(png|jpe?g|gif|webp)$/.test(type)) throw drop(415, 'not a picture');
+    if (Number(res.headers.get('content-length')) > max) throw drop(413, 'the picture is too big');
+    const body = Buffer.from(await res.arrayBuffer());
+    if (body.length > max) throw fail(413, 'the picture is too big');
+    return { type, body };
+  }
+
   // Which token and which Slack the answers kept in memory belong to: when it changes they are let go. A hash,
   // so the token itself sits in no key.
   const key = () => crypto.createHash('sha256').update(`${base()}\n${token()}`).digest('hex').slice(0, 16);
-  return { call, all, download, tokenProblem, key, scopes: () => scopes, forget: () => { scopes = null; wait = 0; }, waiting: () => Math.max(0, wait - Date.now()) };
+  return { call, all, download, picture, tokenProblem, key, scopes: () => scopes, forget: () => { scopes = null; wait = 0; }, waiting: () => Math.max(0, wait - Date.now()) };
 };

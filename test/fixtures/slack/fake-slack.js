@@ -2,7 +2,7 @@
 // that answers the methods the plugin calls from a made-up story and never touches the network. The workspace
 // is "acme"; the people, the channels and every word are invented.
 //
-//   const slack = await start();            // { url, token, calls, posted, mode, say(), stop() }
+//   const slack = await start();            // { url, token, calls, posted, reacted, pictures, mode, say(), post(), stop() }
 //   process.env.AIMEROS_SLACK_API = slack.url;
 //
 //  - calls: every request, { method, params, auth } (auth: whether the right token came with it).
@@ -10,12 +10,15 @@
 //  - mode: { invalid, missing: { <method>: '<scope>' }, limited: { <method>: seconds }, scopes: [...] } to
 //    answer as a token Slack refuses, one that lacks a scope, or a "slow down".
 //  - say(channel, root, { user, text }): someone replies in a thread (what a followed thread is told of).
+//  - post(channel, { user, text }): someone writes in a channel (what its pane shows by itself).
+//  - reacted: what reactions.add and reactions.remove were asked, { channel, ts, name, on }.
+//  - pictures: each fetch of an emoji's picture, { name, auth } (auth: whether a token came with it; none should).
 const http = require('http');
 
 const TOKEN = 'xoxp-0000-made-up-for-tests';
 const TEAM = { id: 'T0ACME', name: 'acme', url: 'https://acme.slack.com/' };
 const ME = 'U0ROBIN';
-const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write'];
+const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write'];
 const USERS = {
   U0ROBIN: { name: 'robin', real: 'Robin Vale', display: 'Robin Vale' },
   U0INES: { name: 'ines', real: 'Ines Calder', display: 'Ines Calder' },
@@ -23,14 +26,21 @@ const USERS = {
   U0PRIYA: { name: 'priya', real: 'Priya Raman', display: 'Priya' },
 };
 const CHANNELS = {
-  C0DEPLOYS: { id: 'C0DEPLOYS', name: 'deploys', is_channel: true },
-  C0GEN: { id: 'C0GEN', name: 'general', is_channel: true },
-  G0INFRA: { id: 'G0INFRA', name: 'infra-oncall', is_group: true, is_private: true },
+  C0DEPLOYS: { id: 'C0DEPLOYS', name: 'deploys', is_channel: true, is_member: true, topic: { value: 'Deploys and rollbacks :acme-ship: Runbook: <https://runbooks.example/courier>' }, purpose: { value: 'Where courier ships' } },
+  C0GEN: { id: 'C0GEN', name: 'general', is_channel: true, is_member: true, topic: { value: '' }, purpose: { value: 'Company-wide announcements' } },
+  // A public channel the user never joined: found by name among all of them, and readable.
+  C0WATER: { id: 'C0WATER', name: 'watercooler', is_channel: true, is_member: false },
+  C0OLD: { id: 'C0OLD', name: 'launch-2029', is_channel: true, is_member: true, is_archived: true },
+  G0INFRA: { id: 'G0INFRA', name: 'infra-oncall', is_group: true, is_private: true, is_member: true },
+  // A private channel the user is not in: to them it does not exist.
+  G0BOARD: { id: 'G0BOARD', name: 'board-notes', is_group: true, is_private: true, is_member: false },
   D0INES: { id: 'D0INES', is_im: true, user: 'U0INES' },
   D0JONAS: { id: 'D0JONAS', is_im: true, user: 'U0JONAS' },
   G0MPDM: { id: 'G0MPDM', name: 'mpdm-robin--ines--priya-1', is_mpim: true, is_group: true, is_private: true },
 };
 // One transparent pixel: what stands for a screenshot.
+// The workspace's own emoji: a picture, another name for it, and another name for a common one.
+const EMOJI = { 'acme-ship': 'acme-ship', shipped: 'alias:acme-ship', yep: 'alias:+1', 'lost-alias': 'alias:nothing-there' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 const T0 = 1900000000; // the story's morning
@@ -59,6 +69,12 @@ function story(base) {
     [`D0INES/${ts(2000, 200)}`]: [{ ts: ts(2000, 200), user: 'U0INES', text: 'Are you around for the rollback?' }],
     [`D0INES/${ts(2000, 300)}`]: [{ ts: ts(2000, 300), user: 'U0INES', text: 'Never mind, Jonas has it :+1:' }],
     [`D0JONAS/${ts(100, 1)}`]: [{ ts: ts(100, 1), user: 'U0JONAS', text: 'lunch?' }],
+    // Written by a person through an app (their own token): Slack says who, and which app carried it.
+    [`C0DEPLOYS/${ts(1500, 1)}`]: [{ ts: ts(1500, 1), user: ME, bot_id: 'B0PANE', app_id: 'A0PANE', bot_profile: { id: 'B0PANE', app_id: 'A0PANE', name: 'acme-pane', icons: { image_72: `${base}/avatars/pane_72.png` } }, text: 'v2.4.2 is out :acme-ship: :shipped: :yep: :not-ours:',
+      reactions: [{ name: 'acme-ship', count: 2, users: ['U0INES', 'U0PRIYA'] }, { name: 'tada', count: 1, users: [ME] }] }],
+    // And one that is an app's own: no person behind it.
+    [`C0DEPLOYS/${ts(1600, 1)}`]: [{ ts: ts(1600, 1), bot_id: 'B0DEPLOY', subtype: 'bot_message', username: 'deploy-bot', text: 'Nightly build green.' }],
+    [`C0DEPLOYS/${ts(1700, 1)}`]: [{ ts: ts(1700, 1), user: 'U0PRIYA', subtype: 'channel_join', text: '<@U0PRIYA> has joined the channel' }],
   };
   // What search knows of #general: forty-five mentions (three pages), and one hit that only looks like one.
   for (let i = 0; i < 45; i++) threads[`C0GEN/${ts(3000 + i, 1)}`] = [{ ts: ts(3000 + i, 1), user: i % 3 ? 'U0INES' : 'U0PRIYA', text: `<@U0ROBIN> standup item ${i + 1}: review the courier retry budget` }];
@@ -67,15 +83,15 @@ function story(base) {
 }
 
 async function start() {
-  const calls = [], posted = [], mode = {};
+  const calls = [], posted = [], reacted = [], pictures = [], mode = {};
   let base = '', S = null, seq = 0;
   const all = () => Object.entries(S.threads).flatMap(([k, list]) => list.map((m) => ({ ...m, channel: k.split('/')[0] }))).sort((a, b) => Number(b.ts) - Number(a.ts));
   const link = (m) => `${TEAM.url}archives/${m.channel}/p${m.ts.replace('.', '')}${m.thread_ts && m.thread_ts !== m.ts ? `?thread_ts=${m.thread_ts}&cid=${m.channel}` : ''}`;
   const userOf = (id) => { const u = USERS[id]; return u ? { id, name: u.name, real_name: u.real, is_bot: false, profile: { display_name: u.display, real_name: u.real, image_48: `${base}/avatars/${u.name}_48.png`, image_72: `${base}/avatars/${u.name}_72.png` } } : null; };
   const info = (id) => {
     const c = CHANNELS[id];
-    if (!c) return null;
-    if (!c.is_im) return { ...c, name_normalized: c.name };
+    if (!c || (c.is_private && c.is_member === false)) return null;
+    if (!c.is_im) return { ...c, name_normalized: c.name };   // (a group message too: Slack gives it a name)
     const d = S.dm[id], latest = all().find((m) => m.channel === id);
     return { ...c, last_read: d.last_read, unread_count: d.unread, unread_count_display: d.unread, latest: latest ? { type: 'message', user: latest.user, text: latest.text, ts: latest.ts } : null };
   };
@@ -109,11 +125,24 @@ async function start() {
     'auth.test': () => ({ url: TEAM.url, team: TEAM.name, user: USERS[ME].name, team_id: TEAM.id, user_id: ME }),
     'users.info': (p) => { const u = userOf(p.user); return u ? { user: u } : { error: 'user_not_found' }; },
     'conversations.info': (p) => { const c = info(p.channel); return c ? { channel: c } : { error: 'channel_not_found' }; },
-    'users.conversations': () => ({ channels: Object.values(CHANNELS).filter((c) => c.is_im || c.is_mpim).map((c) => ({ ...c })), response_metadata: { next_cursor: '' } }),
+    // The conversations the user is in, of the kinds asked for (as Slack: public channels when none is said).
+    'users.conversations': (p) => ({ channels: Object.values(CHANNELS).filter((c) => kinds(p.types).includes(kind(c)) && c.is_member !== false && !(c.is_archived && p.exclude_archived === 'true')).map((c) => ({ ...c })), response_metadata: { next_cursor: '' } }),
+    // Every public channel, and the private ones the user is in: a page at a time.
+    'conversations.list': (p) => {
+      const list = Object.values(CHANNELS).filter((c) => kinds(p.types).includes(kind(c)) && (kind(c) === 'public_channel' || c.is_member !== false) && !(c.is_archived && p.exclude_archived === 'true'));
+      const limit = Math.min(1000, Number(p.limit) || 100), from = Number(p.cursor) || 0;
+      return { channels: list.slice(from, from + limit).map((c) => ({ ...c, name_normalized: c.name })), response_metadata: { next_cursor: from + limit < list.length ? String(from + limit) : '' } };
+    },
+    // A conversation's own messages, newest first: the first of each thread (with how many replies it has), not
+    // the replies. `oldest` and `latest` bound them; `has_more` says there are older ones in the range.
     'conversations.history': (p) => {
-      if (!CHANNELS[p.channel]) return { error: 'channel_not_found' };
-      const list = all().filter((m) => m.channel === p.channel && (!p.oldest || Number(m.ts) > Number(p.oldest)));
-      return { messages: list.slice(0, Number(p.limit) || 100).map(({ channel, ...m }) => m), has_more: false };
+      const c = CHANNELS[p.channel];
+      if (!c || (c.is_private && c.is_member === false)) return { error: 'channel_not_found' };
+      const list = Object.entries(S.threads).filter(([k]) => k.startsWith(`${p.channel}/`)).map(([, l]) => (l.length > 1 ? { ...l[0], thread_ts: l[0].ts, reply_count: l.length - 1, latest_reply: l[l.length - 1].ts } : l[0]))
+        .filter((m) => (!p.oldest || Number(m.ts) > Number(p.oldest)) && (!p.latest || (p.inclusive === 'true' ? Number(m.ts) <= Number(p.latest) : Number(m.ts) < Number(p.latest))))
+        .sort((a, b) => Number(b.ts) - Number(a.ts));
+      const limit = Math.min(1000, Number(p.limit) || 100);
+      return { messages: list.slice(0, limit), has_more: list.length > limit };
     },
     // The thread of a message. Asked with a reply's ts it gives that reply alone, which says whose thread it is.
     'conversations.replies': (p) => {
@@ -131,14 +160,46 @@ async function start() {
     },
     'search.messages': search,
     'files.info': (p) => { const f = Object.values(S.threads).flat().flatMap((m) => m.files || []).find((x) => x.id === p.file); return f ? { file: f } : { error: 'file_not_found' }; },
+    // As the user, through their app: the message says both. With no thread_ts it is a message of the channel.
     'chat.postMessage': (p) => {
+      const c = CHANNELS[p.channel];
+      if (!c) return { error: 'channel_not_found' };
+      if (c.is_archived) return { error: 'is_archived' };
+      if (c.is_member === false) return { error: 'not_in_channel' };
+      const m = { ts: ts(5000 + ++seq, 1), user: ME, bot_id: 'B0PANE', app_id: 'A0PANE', bot_profile: { id: 'B0PANE', app_id: 'A0PANE', name: 'acme-pane' }, text: String(p.text || '') };
+      if (!p.thread_ts) { S.threads[`${p.channel}/${m.ts}`] = [m]; posted.push({ channel: p.channel, text: m.text }); return { channel: p.channel, ts: m.ts, message: m }; }
       const list = S.threads[`${p.channel}/${p.thread_ts}`];
       if (!list) return { error: 'thread_not_found' };
-      const m = { ts: ts(5000 + ++seq, 1), user: ME, thread_ts: p.thread_ts, text: String(p.text || '') };
+      m.thread_ts = p.thread_ts;
       list.push(m); posted.push({ channel: p.channel, thread_ts: p.thread_ts, text: m.text });
       return { channel: p.channel, ts: m.ts, message: m };
     },
+    'emoji.list': () => ({ emoji: Object.fromEntries(Object.entries(EMOJI).map(([k, v]) => [k, v.startsWith('alias:') ? v : `${base}/emoji/${v}.png`])) }),
+    'reactions.add': (p) => react(p, true),
+    'reactions.remove': (p) => react(p, false),
   };
+  // The user's reaction on a message, put or taken back, as Slack keeps them: a name, who, how many.
+  function react(p, on) {
+    const m = Object.entries(S.threads).filter(([k]) => k.startsWith(`${p.channel}/`)).flatMap(([, l]) => l).find((x) => x.ts === p.timestamp);
+    if (!CHANNELS[p.channel]) return { error: 'channel_not_found' };
+    if (!m) return { error: 'message_not_found' };
+    const name = String(p.name || '');
+    if (!/^[a-z0-9_+'-]+$/.test(name) || /^no-such/.test(name)) return { error: 'invalid_name' };
+    m.reactions = m.reactions || [];
+    const r = m.reactions.find((x) => x.name === name);
+    if (on) {
+      if (r && r.users.includes(ME)) return { error: 'already_reacted' };
+      if (r) { r.users.push(ME); r.count = r.users.length; } else m.reactions.push({ name, count: 1, users: [ME] });
+    } else {
+      if (!r || !r.users.includes(ME)) return { error: 'no_reaction' };
+      r.users = r.users.filter((u) => u !== ME); r.count = r.users.length;
+      if (!r.count) m.reactions = m.reactions.filter((x) => x !== r);
+    }
+    reacted.push({ channel: p.channel, ts: p.timestamp, name, on });
+    return {};
+  }
+  const kind = (c) => (c.is_im ? 'im' : c.is_mpim ? 'mpim' : c.is_private ? 'private_channel' : 'public_channel');
+  const kinds = (types) => String(types || 'public_channel').split(',').map((x) => x.trim());
 
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, base), auth = req.headers.authorization === `Bearer ${TOKEN}`;
@@ -153,6 +214,13 @@ async function start() {
         if (f[1] === 'F0SHOT') { res.writeHead(200, { 'content-type': 'image/png', 'content-length': PNG.length }); return res.end(PNG); }
         if (f[1] === 'F0NOTES') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('<script>alert(1)</script> rollback at 14:05\n'); }
         res.writeHead(404); return res.end();
+      }
+      // An emoji's picture: Slack gives it to anyone, so no token should come with it.
+      const e = /^\/emoji\/([\w+'-]+)\.png$/.exec(u.pathname);
+      if (e) {
+        pictures.push({ name: e[1], auth: !!req.headers.authorization });
+        if (!Object.values(EMOJI).includes(e[1])) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': PNG.length }); return res.end(PNG);
       }
       if (u.pathname.startsWith('/avatars/')) { res.writeHead(200, { 'content-type': 'image/png', 'content-length': PNG.length }); return res.end(PNG); }
       const m = /^\/api\/([\w.]+)$/.exec(u.pathname);
@@ -173,9 +241,10 @@ async function start() {
   base = `http://127.0.0.1:${server.address().port}`;
   S = story(base);
   return {
-    url: `${base}/api`, base, token: TOKEN, calls, posted, mode, ROOT, LONG, ts, ME,
-    reset() { S = story(base); calls.length = 0; posted.length = 0; for (const k of Object.keys(mode)) delete mode[k]; },
+    url: `${base}/api`, base, token: TOKEN, calls, posted, reacted, pictures, mode, ROOT, LONG, ts, ME,
+    reset() { S = story(base); calls.length = 0; posted.length = 0; reacted.length = 0; pictures.length = 0; for (const k of Object.keys(mode)) delete mode[k]; },
     say(channel, root, { user = 'U0INES', text }) { const m = { ts: ts(6000 + ++seq, 1), user, thread_ts: root, text }; S.threads[`${channel}/${root}`].push(m); return m; },
+    post(channel, { user = 'U0INES', text }) { const m = { ts: ts(7000 + ++seq, 1), user, text }; S.threads[`${channel}/${m.ts}`] = [m]; return m; },
     stop: () => new Promise((ok) => { server.closeAllConnections(); server.close(ok); }),
   };
 }

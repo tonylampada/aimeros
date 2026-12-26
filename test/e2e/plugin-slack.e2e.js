@@ -2,7 +2,9 @@
 // workspace "acme", made-up people and words): its setup notes in Settings, a thread from a link in the chat,
 // pointing at a message, a draft an agent leaves and the reply only the user's two presses post, the inbox,
 // search, a GitHub link that opens the GitHub plugin (on the stand-in for gh), Investigate into the
-// conversation beside the pane (a stand-in agent that keeps what it was told), a followed thread, and a phone.
+// conversation beside the pane (a stand-in agent that keeps what it was told), a followed thread, a channel as
+// a conversation (by its link, its name, older messages, new ones by themselves, a message to it), reactions
+// and the workspace's own emoji, and a phone.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -21,6 +23,9 @@ const LINK = 'https://acme.slack.com/archives/C0DEPLOYS/p1900000000000100';
 const REPLY = 'https://acme.slack.com/archives/C0DEPLOYS/p1900000000000400?thread_ts=1900000000.000100&cid=C0DEPLOYS';
 const THREAD = 'plugin:slack/thread?channel=C0DEPLOYS&ts=p1900000000000100';
 const PR = 'plugin:github/pr?n=482&repo=kestrel-labs/courier';
+const CHANNEL_LINK = 'https://acme.slack.com/archives/C0DEPLOYS';
+const CHANNEL = 'plugin:slack/channel?channel=C0DEPLOYS';
+const GENERAL = 'plugin:slack/channel?channel=C0GEN';
 let slack, t, page, S, T0, harness;
 const outside = []; // the addresses that left for the browser: a new tab the test never lets reach the network
 
@@ -43,11 +48,14 @@ const texts = (sel, p = page) => frame(p).locator(sel).evaluateAll((els) => els.
 const toast = (p = page) => frame(p).locator('#toast').evaluate((e) => (e.hidden ? '' : e.textContent));
 const shot = async (name, p = page) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await new Promise((r) => setTimeout(r, 300)); await p.screenshot({ path: path.join(SHOTS, `${name}.png`) }); } };
 const posts = () => slack.calls.filter((c) => c.method === 'chat.postMessage').length;
+// Where a channel's pane is scrolled: at the newest, and how far from the top.
+const scroll = (p = page) => frame(p).locator('.scr').evaluate((s) => ({ top: s.scrollTop, end: s.scrollHeight - s.scrollTop - s.clientHeight < 80 }));
+const rx = (msg) => msg.locator('.rx').evaluateAll((els) => els.map((e) => [e.dataset.name, e.textContent.replace(/\s+/g, ' ').trim(), e.classList.contains('mine')]));
 
 test.before(async () => {
   slack = await fake.start();
   // Read by the server the harness starts: where Slack is, how often followed threads are asked, and the stand-in gh.
-  Object.assign(process.env, { AIMEROS_SLACK_API: slack.url, AIMEROS_SLACK_POLL_MS: '300', AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_STORY: 'courier', FAKE_GH_STATE: path.join(tmp, 'gh-state.json') });
+  Object.assign(process.env, { AIMEROS_SLACK_API: slack.url, AIMEROS_SLACK_POLL_MS: '300', AIMEROS_SLACK_CHANNEL_MS: '500', AIMEROS_GH: path.join(FIX, 'fake-gh.js'), FAKE_GH_STORY: 'courier', FAKE_GH_STATE: path.join(tmp, 'gh-state.json') });
   harness = require('./harness');
   t = await harness.open({ spaces: [{ name: '🛟 Ops', tabs: 1, argv: [process.execPath, STANDIN, HEARD] }] });
   page = t.page; S = t.spaces[0].id; T0 = t.spaces[0].tabs[0].terminal;
@@ -111,7 +119,7 @@ test('Settings: the plugin is off and says how to set it up; with no token it sa
 });
 
 test('a thread: a Slack link in the chat opens it in a pane, with who said what, and "Open in Slack" leaves', async () => {
-  await until(() => page.evaluate(() => AM.plugins.list().some((p) => p.id === 'slack' && p.links.length === 1)), 'the page knows the addresses Slack takes');
+  await until(() => page.evaluate(() => AM.plugins.list().some((p) => p.id === 'slack' && p.links.length === 3)), 'the page knows the addresses Slack takes');
   await t.api('/api/say', { to: T0, text: `echo see ${LINK}` });
   await page.locator(`#msgs a[href="${LINK}"]`).last().click();
   await until(async () => (await shown()) === THREAD, 'the thread is the pane shown');
@@ -334,6 +342,222 @@ test('search: Slack\'s operators, how many there are, more, and the other order'
   await until(async () => (await texts('.top .where'))[0] === '@Jonas Brandtacme', 'named by the person');
 });
 
+test('a channel: its link in the chat opens it as a conversation, the newest at the bottom, with its topic; its name and its id are the same pane', async () => {
+  await closeAll();
+  await t.api('/api/say', { to: T0, text: `echo look at ${CHANNEL_LINK}` });
+  await page.locator(`#msgs a[href="${CHANNEL_LINK}"]`).last().click();
+  await until(async () => (await shown()) === CHANNEL, 'the channel is the pane shown');
+  assert.deepStrictEqual(outside, [], 'nothing left for the browser');
+  await frame().locator('.msg').first().waitFor();
+  assert.match((await texts('.top .where'))[0], /^#deploysDeploys and rollbacks +Runbook: https:\/\/runbooks\.example\/courier$/);
+  assert.strictEqual(await frame().locator('.top .topic img.emo').getAttribute('alt'), ':acme-ship:', 'the topic\'s emoji is a picture too');
+  // Its own messages, oldest first, and the pane is at the newest. Replies are not here: a message says how many.
+  assert.deepStrictEqual(await texts('.msg .who'), ['Ines Calder', 'Jonas Brandt', 'Robin Vale', 'deploy-bot']);
+  const ts = await frame().locator('.msgs > [data-ts]').evaluateAll((els) => els.map((e) => Number(e.dataset.ts)));
+  assert.deepStrictEqual([ts.length, ts], [5, [...ts].sort((a, b) => a - b)]);
+  assert.strictEqual((await scroll()).end, true);
+  assert.deepStrictEqual((await texts('.thr b')), ['6 replies', '230 replies'], 'the four of the story, and the two the tests above added');
+  assert.match((await texts('.thr'))[0], /^6 replies ?Last reply Mar 17, 2030, \d\d:\d\d$/);
+  assert.match((await texts('.sys'))[0], /^@Priya has joined the channel/);
+  assert.match((await texts('.sep.day'))[0], /^Mar 17, 2030$/);
+  // Who wrote through an app is the person; an app's own message is the app.
+  const mine = frame().locator('.msg').nth(2), bot = frame().locator('.msg').nth(3);
+  assert.deepStrictEqual([await mine.locator('.tag').count(), await bot.locator('.tag').textContent()], [0, 'APP']);
+  // The workspace's own emoji are pictures, through the backend; another name of a common one is that one.
+  const emo = mine.locator('.tx img.emo');
+  assert.deepStrictEqual(await emo.evaluateAll((els) => els.map((e) => [e.getAttribute('src'), e.alt])), [['/api/plugins/slack/emoji?name=acme-ship', ':acme-ship:'], ['/api/plugins/slack/emoji?name=shipped', ':shipped:']]);
+  await until(() => emo.evaluateAll((els) => els.every((i) => i.complete && i.naturalWidth > 0)), 'the pictures came');
+  assert.match(await mine.locator('.tx').textContent(), /^v2\.4\.2 is out {3}👍 :not-ours:$/);
+  assert.deepStrictEqual(await rx(mine), [['acme-ship', '2', false], ['tada', '🎉 1', true]]);
+  assert.strictEqual(await mine.locator('.rx img.emo').count(), 1);
+  assert.ok(slack.pictures.length >= 1 && slack.pictures.every((x) => !x.auth), 'no token went for a picture');
+  const html = await frame().locator('html').evaluate((e) => e.outerHTML);
+  assert.ok(!html.includes(slack.token) && !html.includes(`${slack.base}/files/`) && !html.includes(`${slack.base}/emoji/`), 'no token and no address of Slack\'s in the view');
+  await until(async () => (await page.locator('.ptabs .ptab.on').innerText()).trim() === '#deploys', 'the pane is named by the channel');
+  await shot('channel');
+  // By its name and by its id: the pane that is open.
+  assert.strictEqual(await cli('slack', 'channel', '#deploys'), await cli('slack', 'channel', 'C0DEPLOYS'));
+  assert.deepStrictEqual(await panes(), [CHANNEL]);
+  await frame().locator('.top [data-a=ext]').click();
+  await until(() => outside.includes(CHANNEL_LINK), `"Open in Slack" went to the channel (got ${JSON.stringify(outside)})`);
+  outside.length = 0;
+});
+
+test('a channel: its thread opens from "N replies", and the thread\'s channel leads back; a message is pointable and can be investigated', async () => {
+  await frame().locator('.thr').first().click();
+  await until(async () => (await shown()) === THREAD, 'the thread is a pane of its own');
+  await frame().locator('.msg.root').waitFor();
+  await frame().locator('.top .where [data-chan]').click();
+  await until(async () => (await shown()) === CHANNEL, 'back on the channel');
+  assert.deepStrictEqual((await panes()).sort(), [CHANNEL, THREAD].sort());
+  // Pointing at a message of the channel.
+  await page.evaluate(() => { window.__refs = []; });
+  await until(() => frame().locator('html').evaluate(() => !!window.aimerosPick), 'the eye');
+  await page.click('#addr [data-target]');
+  const msg = frame().locator('.msg').nth(1);
+  await msg.locator('.tx').hover();
+  await msg.locator('.tx').click({ position: { x: 20, y: 8 } });
+  const ref = await until(() => page.evaluate(() => window.__refs[0]), 'a reference');
+  assert.match(ref.label, /^Slack · #deploys · Jonas Brandt · [A-Z][a-z]{2} \d{1,2}, 2030, \d\d:\d\d$/);
+  assert.deepStrictEqual([ref.kind, ref.text, ref.url, ref.src], ['slack message', 'Load test notes, run by run', 'https://acme.slack.com/archives/C0DEPLOYS/p1900001000000001', CHANNEL]);
+  await shot('channel-pick-ref');
+  while (await page.locator('#atts .att.ref [data-unatt]').count()) await page.locator('#atts .att.ref [data-unatt]').first().click();
+  const n = heard().filter((l) => /pane-ref/.test(l)).length;
+  await frame().locator('.msg').nth(2).locator('[data-a=investigate]').click();
+  const line = await until(() => heard().filter((l) => /pane-ref/.test(l))[n], 'the agent read the line');
+  assert.match(line, /^Investigate this Slack message: <pane-ref pane="#deploys" src="plugin:slack\/channel\?channel=C0DEPLOYS" kind="slack message" label="Slack · #deploys · Robin Vale · [^"]+" url="https:\/\/acme\.slack\.com\/archives\/C0DEPLOYS\/p1900001500000001">v2\.4\.2 is out/);
+});
+
+test('a channel: older messages come going up, and the place is kept; a new message shows by itself; scrolled up, a button says so', async () => {
+  await openPane(GENERAL);
+  await until(async () => (await frame().locator('.msg').count()) === 40, 'the newest forty');
+  assert.match((await texts('.msg .tx')).pop(), /standup item 45:/);
+  assert.strictEqual(await frame().locator('[data-a=older]').count(), 1);
+  assert.strictEqual((await scroll()).end, true);
+  // Up: the page before comes by itself, and what was on screen stays where it was.
+  await frame().locator('.scr').evaluate((s) => { s.scrollTop = 0; });
+  await until(async () => (await frame().locator('.msg').count()) === 46, 'the six before them');
+  assert.ok((await scroll()).top > 100, 'the pane did not jump to the top of what came');
+  assert.deepStrictEqual([await frame().locator('[data-a=older]').count(), (await texts('.msgs > .sep')).includes('The beginning of #general')], [0, true]);
+  assert.match((await texts('.msg .tx'))[0], /^who is U0ROBIN in the audit log\?$/);
+  const ts = await frame().locator('.msg').evaluateAll((els) => els.map((e) => Number(e.dataset.ts)));
+  assert.deepStrictEqual(ts, [...ts].sort((a, b) => a - b), 'oldest first, all the way');
+  await shot('channel-older');
+  // At the newest, someone writes: it shows without a refresh, and the pane stays at the newest.
+  await frame().locator('.scr').evaluate((s) => { s.scrollTop = s.scrollHeight; });
+  slack.post('C0GEN', { user: 'U0PRIYA', text: 'Lunch is here :tada:' });
+  await until(async () => (await texts('.msg .tx')).pop() === 'Lunch is here 🎉', 'the new message shows by itself');
+  assert.deepStrictEqual([await frame().locator('.msg').count(), (await scroll()).end, await frame().locator('.newm').isHidden()], [47, true, true]);
+  // Reading older ones, another arrives: the place is kept, and a button leads to it.
+  await frame().locator('.scr').evaluate((s) => { s.scrollTop = 200; });
+  slack.post('C0GEN', { user: 'U0JONAS', text: 'Save me a slice.' });
+  await until(() => frame().locator('.newm').isVisible(), '"New messages"');
+  assert.strictEqual((await scroll()).end, false);
+  await shot('channel-new-messages');
+  await frame().locator('.newm').click();
+  await until(async () => (await scroll()).end && (await frame().locator('.newm').isHidden()), 'at the newest');
+  assert.strictEqual((await texts('.msg .tx')).pop(), 'Save me a slice.');
+  // Hidden, it asks Slack nothing; and it never marked anything as read.
+  await openPane(CHANNEL);
+  await new Promise((r) => setTimeout(r, 700));
+  const n = slack.calls.filter((c) => c.method === 'conversations.history' && c.params.channel === 'C0GEN').length;
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.strictEqual(slack.calls.filter((c) => c.method === 'conversations.history' && c.params.channel === 'C0GEN').length, n, 'a pane that is not on screen does not ask');
+  assert.deepStrictEqual(slack.calls.filter((c) => /mark/.test(c.method)), []);
+});
+
+test('a channel\'s name opens it: a #channel in a message, and the channel of a row in search', async () => {
+  await openPane(THREAD);
+  await frame().locator('.msg').nth(3).locator('.tx .at.ch').click();
+  await until(async () => (await shown()) === GENERAL, 'the channel a message named');
+  await openPane('plugin:slack/search');
+  const input = frame().locator('.find input');
+  await input.fill('lunch?');
+  await input.press('Enter');
+  await until(async () => (await texts('.rowm .rh .in'))[0] === '@Jonas Brandt', 'the row');
+  await frame().locator('.rowm .rh .in').first().click();
+  await until(async () => (await shown()) === 'plugin:slack/channel?channel=D0JONAS', 'the direct message, as a conversation (not the message\'s thread)');
+  await until(async () => /^@Jonas Brandt/.test((await texts('.top .where'))[0] || ''), 'named by the person');
+  assert.deepStrictEqual(await texts('.msg .tx'), ['lunch?']);
+  assert.deepStrictEqual(outside, []);
+  // A row of search shows the workspace's emoji as a picture too.
+  await openPane('plugin:slack/search');
+  await input.fill('v2.4.2');
+  await input.press('Enter');
+  await until(async () => (await frame().locator('.rowm .sn img.emo').count()) === 2, 'the pictures in the row');
+  assert.deepStrictEqual(await texts('.rowm .rh b'), ['Robin Vale']);
+});
+
+test('a message to the channel: the agent leaves a draft; only Send and then Post message post it, once, as the user', async () => {
+  await openPane(CHANNEL);
+  const before = posts();
+  assert.match(await cli('slack', 'draft', 'deploys', 'Shipping v2.4.3 at noon.'), /^Draft left in the pane of #deploys\. Nothing was posted/);
+  const ta = frame().locator('.reply textarea');
+  await until(async () => (await ta.inputValue()) === 'Shipping v2.4.3 at noon.', 'the draft shows in the pane that is open');
+  assert.strictEqual((await panes()).filter((u) => u === CHANNEL).length, 1, 'the same pane');
+  assert.deepStrictEqual([await frame().locator('.reply .from').innerText(), await frame().locator('.reply .as').innerText(), await ta.getAttribute('placeholder')], ['Draft from the agent. Read it, change it, then send it yourself.', 'Posts as Robin Vale in #deploys', 'Message…']);
+  assert.strictEqual(posts(), before, 'nothing was posted');
+  await shot('channel-draft-from-agent');
+  await ta.fill('Shipping v2.4.3 at noon. :acme-ship:');
+  await until(async () => ((await t.get('/api/plugins/slack/channel/state?channel=C0DEPLOYS')).draft || {}).by === 'user', 'the edit is kept');
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').waitFor();
+  assert.match(await frame().locator('.confirm p').innerText(), /^Post this message in #deploys as Robin Vale\? Everyone in the channel sees it/);
+  assert.strictEqual(await frame().locator('.confirm [data-a=post]').innerText(), 'Post message');
+  assert.strictEqual(posts(), before, 'Send alone posts nothing');
+  await shot('channel-send-confirm');
+  await frame().locator('.confirm [data-a=cancel]').click();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepStrictEqual([await frame().locator('.confirm').isHidden(), posts()], [true, before]);
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').click();
+  await until(() => posts() === before + 1, 'the message is posted');
+  assert.deepStrictEqual(slack.posted[slack.posted.length - 1], { channel: 'C0DEPLOYS', text: 'Shipping v2.4.3 at noon. :acme-ship:' }, 'to the channel, not to a thread');
+  await until(async () => /^Shipping v2\.4\.3 at noon\./.test((await texts('.msg .tx')).pop()), 'it shows at the bottom');
+  const last = frame().locator('.msg').last();
+  assert.deepStrictEqual([await last.locator('.who').textContent(), await last.locator('.tag').count(), await last.locator('.tx img.emo').count(), (await scroll()).end, await ta.inputValue()], ['Robin Vale', 0, 1, true, ''], 'the user\'s, not the app\'s that carried it');
+  assert.strictEqual((await t.get('/api/plugins/slack/channel/state?channel=C0DEPLOYS')).draft, null);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.strictEqual(posts(), before + 1, 'once');
+});
+
+test('reactions: a tap puts yours on one or takes it back; "add a reaction" picks one, by name, the workspace\'s too; a refusal goes back', async () => {
+  const first = frame().locator('.msg').first();
+  assert.deepStrictEqual(await rx(first), [['eyes', '👀 2', true], ['+1', '👍 1', false]]);
+  const n = slack.reacted.length;
+  // On one somebody else put: yours joins it. Again: taken back. No question either time.
+  await first.locator('.rx[data-name="+1"]').click();
+  await until(async () => JSON.stringify((await rx(first))[1]) === JSON.stringify(['+1', '👍 2', true]), 'it shows at once');
+  await until(() => slack.reacted.length === n + 1, 'Slack was told');
+  assert.deepStrictEqual(slack.reacted[n], { channel: 'C0DEPLOYS', ts: slack.ROOT, name: '+1', on: true });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.deepStrictEqual((await rx(first))[1], ['+1', '👍 2', true], 'and stays when Slack is asked again');
+  await first.locator('.rx[data-name="+1"]').click();
+  await until(async () => JSON.stringify((await rx(first))[1]) === JSON.stringify(['+1', '👍 1', false]), 'taken back');
+  await until(() => slack.reacted.length === n + 2, 'Slack was told');
+  assert.deepStrictEqual(slack.reacted[n + 1], { channel: 'C0DEPLOYS', ts: slack.ROOT, name: '+1', on: false });
+  // Another one: the list, with the common ones and the workspace's own; found by name.
+  await first.locator('.mh [data-a=rx-add]').click();
+  const pick = frame().locator('#pick');
+  await pick.locator('.pe[data-own]').first().waitFor();
+  assert.deepStrictEqual(await pick.locator('h3').evaluateAll((els) => els.map((e) => e.textContent)), ['Common', 'This workspace']);
+  assert.deepStrictEqual(await pick.locator('.pe[data-own]').evaluateAll((els) => els.map((e) => e.dataset.name)), ['acme-ship', 'shipped']);
+  await until(() => pick.locator('.pe[data-own] img').evaluateAll((els) => els.length === 2 && els.every((i) => i.complete && i.naturalWidth > 0)), 'their pictures');
+  await shot('reaction-picker');
+  await pick.locator('input').fill('ship');
+  await until(async () => JSON.stringify(await pick.locator('.pe').evaluateAll((els) => els.map((e) => e.dataset.name))) === JSON.stringify(['ship', 'shipped', 'acme-ship']), 'found by name');
+  await shot('reaction-picker-search');
+  await pick.locator('.pe[data-name=acme-ship]').click();
+  await until(async () => (await pick.count()) === 0, 'the list closed');
+  await until(async () => JSON.stringify((await rx(first))[2]) === JSON.stringify(['acme-ship', '1', true]), 'the reaction is on the message');
+  assert.strictEqual(await first.locator('.rx[data-name=acme-ship] img.emo').count(), 1, 'as its picture');
+  await until(() => slack.reacted.length === n + 3, 'Slack was told');
+  assert.deepStrictEqual(slack.reacted[n + 2], { channel: 'C0DEPLOYS', ts: slack.ROOT, name: 'acme-ship', on: true });
+  // The last ones used come first next time; Escape closes.
+  await first.locator('.rxs [data-a=rx-add]').click();
+  await until(async () => JSON.stringify(await pick.locator('h3').evaluateAll((els) => els.map((e) => e.textContent))) === JSON.stringify(['Recent', 'Common', 'This workspace']), 'recent ones');
+  assert.strictEqual(await pick.locator('.pg').first().locator('.pe').first().getAttribute('data-name'), 'acme-ship');
+  await pick.locator('input').press('Escape');
+  await until(async () => (await pick.count()) === 0, 'closed');
+  // Slack refuses (a token that may not react): what showed goes back, and the view says why.
+  slack.mode.missing = { 'reactions.add': 'reactions:write' };
+  await first.locator('.rx[data-name="+1"]').click();
+  await until(async () => /^Not added: the token lacks the scope reactions:write/.test(await toast()), 'the refusal is said');
+  assert.deepStrictEqual((await rx(first))[1], ['+1', '👍 1', false], 'back to what it was');
+  delete slack.mode.missing;
+  await shot('reactions');
+  // The same in a thread.
+  await openPane(THREAD);
+  const root = frame().locator('.msg.root');
+  await until(async () => (await rx(root)).length === 3, 'the thread has them');
+  await root.locator('.rx[data-name=eyes]').click();
+  await until(async () => JSON.stringify((await rx(root))[0]) === JSON.stringify(['eyes', '👀 1', false]), 'mine is taken back');
+  await until(() => slack.reacted.some((r) => r.name === 'eyes' && r.on === false), 'Slack was told');
+  await root.locator('.rx[data-name=eyes]').click();
+  await until(async () => JSON.stringify((await rx(root))[0]) === JSON.stringify(['eyes', '👀 2', true]), 'and put again');
+  assert.strictEqual(posts(), slack.posted.length, 'a reaction posts no message');
+});
+
 test('Slack refuses the token later: the view says so, and nothing else breaks', async () => {
   slack.mode.invalid = true;
   await openPane('plugin:slack/thread?channel=G0INFRA&ts=p1900000500000001');
@@ -368,8 +592,43 @@ test('a phone: the thread reads in a narrow pane, and a reply takes the same two
   await p.close();
 });
 
+test('a phone: a channel reads in a narrow pane, a reaction and a message take the same presses, and the list of emoji fits', async () => {
+  await closeAll();
+  const p = await t.newPage({ viewport: harness.PHONE });
+  await p.evaluate(() => window.AM.phone('panes'));
+  await t.api('/api/pane/open', { space: S, target: CHANNEL });
+  await frame(p).locator('.msg').first().waitFor();
+  const wide = await frame(p).locator('html').evaluate((e) => [e.scrollWidth, e.clientWidth]);
+  assert.ok(wide[0] <= wide[1] + 1, `nothing wider than the pane (${wide})`);
+  const small = await frame(p).locator('.top button, .top a.btn, .reply [data-a=send], .msg .ib, .thr, .rx, .rxa').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width && (r.width < 32 || r.height < 32)).length);
+  assert.strictEqual(small, 0, 'every control is big enough for a finger');
+  assert.strictEqual((await scroll(p)).end, true);
+  await shot('channel-phone', p);
+  // A reaction, by a tap.
+  const first = frame(p).locator('.msg').first(), n = slack.reacted.length;
+  await first.locator('.rx[data-name="+1"]').evaluate((b) => b.click());
+  await until(() => slack.reacted.length === n + 1 && slack.reacted[n].name === '+1' && slack.reacted[n].on, 'a reaction from the phone');
+  await first.locator('.mh [data-a=rx-add]').evaluate((b) => b.click());
+  await frame(p).locator('#pick .pe[data-own]').first().waitFor();
+  const box = await frame(p).locator('#pick .pk').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth + 1, r.bottom <= innerHeight + 1, r.height <= innerHeight * 0.71]; });
+  assert.deepStrictEqual(box, [true, true, true, true], 'the list is a sheet inside the pane');
+  await shot('reaction-picker-phone', p);
+  await frame(p).locator('#pick [data-a=pick-close].ic').evaluate((b) => b.click());
+  // A message to the channel: Send asks, Post message posts.
+  const before = posts();
+  await frame(p).locator('.reply textarea').fill('From the phone, to the channel.');
+  await frame(p).locator('[data-a=send]').evaluate((b) => b.click());
+  await until(() => frame(p).locator('.confirm [data-a=post]').count(), 'the question');
+  assert.strictEqual(posts(), before);
+  await frame(p).locator('.confirm [data-a=post]').evaluate((b) => b.click());
+  await until(() => posts() === before + 1, 'posted from the phone');
+  assert.deepStrictEqual(slack.posted[slack.posted.length - 1], { channel: 'C0DEPLOYS', text: 'From the phone, to the channel.' });
+  await p.close();
+});
+
 test('the console stayed clean, and the token never reached a browser', async () => {
   assert.deepStrictEqual(t.errors.filter((e) => !/sandbox|Blocked a frame|Failed to load resource|net::ERR/i.test(e)), []);
   assert.ok(slack.calls.every((c) => c.auth), 'every call to Slack carried the token, from the server');
+  assert.ok(slack.pictures.every((x) => !x.auth), 'and a picture anyone may have was fetched without it');
   assert.ok(!t.log().includes(slack.token), 'and the server\'s log does not have it');
 });

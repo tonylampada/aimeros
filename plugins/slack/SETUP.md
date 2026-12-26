@@ -24,6 +24,8 @@ oauth_config:
       - users:read
       - search:read
       - files:read
+      - emoji:read
+      - reactions:write
       - chat:write
 settings:
   org_deploy_enabled: false
@@ -46,15 +48,18 @@ settings:
 
 | Scope | Used for |
 |---|---|
-| `channels:history`, `groups:history`, `im:history`, `mpim:history` | Reading a thread in a public channel, a private one, a direct message, a group message |
-| `channels:read`, `groups:read`, `im:read`, `mpim:read` | A conversation's name, and which direct messages are unread |
+| `channels:history`, `groups:history`, `im:history`, `mpim:history` | Reading a channel or a thread: a public channel, a private one, a direct message, a group message |
+| `channels:read`, `groups:read`, `im:read`, `mpim:read` | A conversation's name and topic, finding a channel by its name, and which direct messages are unread |
 | `users:read` | Names and pictures |
 | `search:read` | Search, and the inbox's mentions and bookmarks |
 | `files:read` | Pictures and files of a message |
-| `chat:write` | Posting a reply, as you, when you press Send and confirm |
+| `emoji:read` | The emoji your workspace made (`:its-own:`), shown as pictures. Without it they stay as their names |
+| `reactions:write` | Adding a reaction to a message, or taking yours back, when you tap one |
+| `chat:write` | Posting a reply or a message, as you, when you press Send and confirm |
 
 ### Good to know
 
 - The token does not expire. To take the plugin's access away, remove the app in its page (**Basic Information → Delete App**), or clear the Token field here.
-- It is a **user** token: the plugin sees what you see, and a reply is posted as you. There is no bot.
+- It is a **user** token: the plugin sees what you see, and a reply, a message or a reaction is yours. There is no bot.
+- A scope added later (the status names one that is missing): add it under **OAuth & Permissions → User Token Scopes**, press **Reinstall to Workspace**, and paste the token again if it changed.
 - An app you install in your own workspace keeps Slack's ordinary rate limits. Slack's lower limits of 2025 are for apps distributed to other workspaces.

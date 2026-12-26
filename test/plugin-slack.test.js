@@ -1,5 +1,6 @@
-// The Slack plugin (plugins/slack): what names a message, Slack's mrkdwn made HTML, Slack's answers made plain,
-// and its routes, CLI verbs, drafts, followed threads and health against a stand-in for Slack's Web API
+// The Slack plugin (plugins/slack): what names a message and a channel, Slack's mrkdwn made HTML, its emoji,
+// Slack's answers made plain, and its routes (a thread, a channel, reactions), CLI verbs, drafts, followed
+// threads and health against a stand-in for Slack's Web API
 // (test/fixtures/slack/fake-slack.js). The workspace, the people and every word are made up; nothing reaches
 // the network, and nothing is ever posted to a real Slack.
 const test = require('node:test');
@@ -11,7 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const plugins = require('../lib/plugins');
-const { isChannel, isTs, tsOf, pOf, parseLink, permalink } = require('../plugins/slack/lib/ref');
+const { isChannel, isTs, tsOf, pOf, parseLink, parseChannel, permalink } = require('../plugins/slack/lib/ref');
 const shape = require('../plugins/slack/lib/shape');
 const L = require('../plugins/slack/views/lib.js');
 const fake = require('./fixtures/slack/fake-slack.js');
@@ -53,6 +54,16 @@ test('a permalink: its channel, its message, its thread; and back', () => {
   assert.strictEqual(permalink('', 'C0DEPLOYS', '1900000000.000100'), null);
 });
 
+test('what names a channel: its name, its id, its address in Slack', () => {
+  assert.deepStrictEqual([parseChannel('#deploys'), parseChannel('deploys'), parseChannel(' infra-oncall '), parseChannel('#launch_2029.eu')], [{ name: 'deploys' }, { name: 'deploys' }, { name: 'infra-oncall' }, { name: 'launch_2029.eu' }]);
+  assert.deepStrictEqual([parseChannel('C0DEPLOYS'), parseChannel('D0INES'), parseChannel('G0MPDM')], [{ id: 'C0DEPLOYS' }, { id: 'D0INES' }, { id: 'G0MPDM' }]);
+  assert.deepStrictEqual(parseChannel('https://acme.slack.com/archives/C0DEPLOYS'), { id: 'C0DEPLOYS' });
+  assert.deepStrictEqual(parseChannel('acme.slack.com/archives/G0INFRA/'), { id: 'G0INFRA' });
+  assert.deepStrictEqual(parseChannel('https://acme.slack.com/archives/C0DEPLOYS/p1900000000000100?thread_ts=1900000000.000100'), { id: 'C0DEPLOYS' }, 'a message\'s address names its channel too');
+  assert.deepStrictEqual(parseChannel('https://app.slack.com/client/T0ACME/D0INES/thread/D0INES-1900002000.000200'), { id: 'D0INES' }, 'the address the web app shows');
+  for (const bad of ['', null, 'not a channel', 'Deploys', '#', '-x', 'https://acme.slack.com/archives/deploys', 'https://slack.com.evil.example/archives/C0DEPLOYS', 'https://evil.example/archives/C0DEPLOYS', 'https://acme.slack.com/files/U0/F0/x.png', 'x'.repeat(81)]) assert.strictEqual(parseChannel(bad), null, String(bad));
+});
+
 // ---------- Slack's mrkdwn ----------
 const NAMES = { users: { U0ROBIN: 'Robin Vale' }, channels: { C0GEN: 'general' } };
 test('mrkdwn: bold, italic, strike, code, a quote, mentions, links, emoji', () => {
@@ -64,7 +75,7 @@ test('mrkdwn: bold, italic, strike, code, a quote, mentions, links, emoji', () =
   assert.strictEqual(h('one\n&gt; quoted *line*\n&gt; and more\ntwo'), 'one<blockquote>quoted <b>line</b><br>and more</blockquote>two');
   assert.strictEqual(h('&gt;&gt;&gt; all of\nthis'), '<blockquote>all of<br>this</blockquote>');
   assert.strictEqual(h('<@U0ROBIN> and <@U0NOBODY> and <@U0X|pat>'), '<span class="at" data-user="U0ROBIN">@Robin Vale</span> and <span class="at" data-user="U0NOBODY">@U0NOBODY</span> and <span class="at" data-user="U0X">@pat</span>');
-  assert.strictEqual(h('<#C0GEN> <#C0X|ops> <!here> <!channel> <!subteam^S1|@oncall>'), '<span class="at ch">#general</span> <span class="at ch">#ops</span> <span class="at">@here</span> <span class="at">@channel</span> <span class="at">@oncall</span>');
+  assert.strictEqual(h('<#C0GEN> <#C0X|ops> <!here> <!channel> <!subteam^S1|@oncall>'), '<span class="at ch" data-chan="C0GEN" role="link" tabindex="0">#general</span> <span class="at ch" data-chan="C0X" role="link" tabindex="0">#ops</span> <span class="at">@here</span> <span class="at">@channel</span> <span class="at">@oncall</span>');
   assert.strictEqual(h('<!date^1900000000^{date}|Mar 17>'), 'Mar 17');
   assert.strictEqual(h('<https://runbooks.example/a?b=1&amp;c=2>'), '<a href="https://runbooks.example/a?b=1&amp;c=2" target="_blank" rel="noopener">runbooks.example/a?b=1&amp;c=2</a>');
   assert.strictEqual(h('<https://runbooks.example/a|the *runbook*>'), '<a href="https://runbooks.example/a" target="_blank" rel="noopener">the *runbook*</a>');
@@ -76,6 +87,62 @@ test('mrkdwn: bold, italic, strike, code, a quote, mentions, links, emoji', () =
   assert.strictEqual(h('a\n\nb'), 'a<br><br>b');
   assert.strictEqual(h(''), '');
   assert.strictEqual(h(null), '');
+});
+
+test('emoji: a common one is its character; the workspace\'s own is a picture by name; another name leads to either; any other stays its name', () => {
+  const names = { emoji: { 'acme-ship': 1, shipped: 1, yep: '+1', odd: 'no-such-thing' } };
+  const img = (n) => `<img class="emo" src="/api/plugins/slack/emoji?name=${n}" alt=":${n}:" title=":${n}:" loading="lazy">`;
+  assert.strictEqual(L.mrkdwn('out :acme-ship: :shipped: :yep: :tada: :odd: :not-ours:', names), `out ${img('acme-ship')} ${img('shipped')} 👍 🎉 :odd: :not-ours:`);
+  assert.strictEqual(L.mrkdwn('`:acme-ship:` stays', names), '<code>:acme-ship:</code> stays', 'not inside code');
+  assert.strictEqual(L.mrkdwn(':acme-ship:'), ':acme-ship:', 'with no word of the workspace\'s emoji it is text, and no error');
+  assert.strictEqual(L.mrkdwn(':acme-ship:', { emoji: { constructor: 1 } }), ':acme-ship:');
+  assert.strictEqual(L.plain('out :acme-ship: :yep:', names), 'out :acme-ship: 👍', 'plain words keep the name of a picture');
+  assert.strictEqual(L.snippet('a <b> &amp; :acme-ship: :tada:', names), `a &lt;b&gt; &amp; ${img('acme-ship')} 🎉`, 'a row\'s words: escaped, with the picture');
+  assert.deepStrictEqual([L.emojiHtml('acme-ship', names), L.emojiHtml('eyes', names), L.emojiHtml('x<y', names)], [img('acme-ship'), '👀', ':x&lt;y:']);
+  // The list a reaction is picked from: each common emoji once, and a search by name.
+  const common = L.common();
+  assert.ok(common.length > 60 && new Set(common.map((c) => c[1])).size === common.length && common.some(([n, c]) => n === '+1' && c === '👍'));
+  assert.deepStrictEqual(L.findEmoji('thumb', ['thumbs-acme', 'acme-ship']).map((e) => [e.name, !!e.own]), [['thumbs-acme', true], ['+1', false], ['-1', false]], 'a common emoji is found by any of its names');
+  assert.deepStrictEqual(L.findEmoji(':ship', ['acme-ship']).map((e) => e.name), ['ship', 'acme-ship'], 'those that open with the words come first');
+  assert.deepStrictEqual(L.findEmoji('zzz', ['acme-ship']), []);
+  assert.strictEqual(L.findEmoji('', ['acme-ship']).length, common.length + 1);
+});
+
+test('a reaction of the user\'s: put, counted, taken back; one nobody has left is gone', () => {
+  const start = [{ name: 'eyes', count: 2, mine: false }, { name: 'tada', count: 1, mine: true }];
+  assert.deepStrictEqual(L.react(start, 'eyes', true), [{ name: 'eyes', count: 3, mine: true }, { name: 'tada', count: 1, mine: true }]);
+  assert.deepStrictEqual(L.react(start, 'tada', false), [{ name: 'eyes', count: 2, mine: false }]);
+  assert.deepStrictEqual(L.react(start, 'acme-ship', true), [...start, { name: 'acme-ship', count: 1, mine: true }]);
+  assert.deepStrictEqual(L.react(start, 'tada', true), start, 'already mine');
+  assert.deepStrictEqual(L.react(start, 'eyes', false), start, 'not mine to take back');
+  assert.deepStrictEqual(L.react(L.react(start, 'eyes', true), 'eyes', false), start, 'and back');
+  assert.deepStrictEqual(start, [{ name: 'eyes', count: 2, mine: false }, { name: 'tada', count: 1, mine: true }], 'the list it was given is not changed');
+  assert.deepStrictEqual(L.react(null, 'eyes', true), [{ name: 'eyes', count: 1, mine: true }]);
+});
+
+test('a channel kept up to date: the newest page replaces what it covers, older messages stay, and a hole is never shown', () => {
+  const m = (n, extra = {}) => ({ ts: `${n}.000001`, text: `m${n}`, ...extra });
+  const have = [m(1), m(2), m(3), m(4)];
+  // Nothing new: the same messages, and what the page says of them (a reaction) is taken.
+  let r = L.mergeLatest(have, { messages: [m(3), m(4, { reactions: ['x'] })], more: true }, true);
+  assert.deepStrictEqual([r.messages.map((x) => x.ts.split('.')[0]).join(), r.messages[3].reactions, r.more, r.fresh, r.gap], ['1,2,3,4', ['x'], true, [], false]);
+  // Two new ones, and one of the page's range that is gone (deleted in Slack).
+  r = L.mergeLatest(have, { messages: [m(3), m(5), m(6, { mine: true })], more: true }, false);
+  assert.deepStrictEqual([r.messages.map((x) => x.text).join(), r.fresh.map((x) => x.text).join(), r.more], ['m1,m2,m3,m5,m6', 'm5,m6', false], 'what is older keeps what the pane knew of "more"');
+  // More arrived than a page holds: the page alone, and the rest can be loaded.
+  r = L.mergeLatest(have, { messages: [m(50), m(51)], more: true }, false);
+  assert.deepStrictEqual([r.messages.map((x) => x.text).join(), r.more, r.gap], ['m50,m51', true, true]);
+  // The whole channel fits the page: nothing older to keep, nothing more.
+  r = L.mergeLatest(have, { messages: [m(1), m(2), m(3), m(4), m(5)], more: false }, true);
+  assert.deepStrictEqual([r.messages.length, r.more, r.fresh.length], [5, false, 1]);
+  // The first page: nothing is "new" to someone who had nothing.
+  r = L.mergeLatest([], { messages: [m(1), m(2)], more: true }, false);
+  assert.deepStrictEqual([r.messages.length, r.more, r.fresh], [2, true, []]);
+  assert.deepStrictEqual(L.mergeLatest(have, { messages: [], more: false }, true), { messages: [], more: false, fresh: [], gap: false }, 'an empty channel');
+  // The line between two days.
+  const at = (y, mo, d, h) => new Date(y, mo, d, h).getTime() / 1000, now = new Date(2031, 2, 2, 15).getTime();
+  assert.deepStrictEqual([L.day(at(2031, 2, 2, 1), now), L.day(at(2031, 2, 1, 23), now), L.day(at(2031, 0, 9, 9), now), L.day(at(2030, 11, 31, 9), now), L.day('x', now)], ['Today', 'Yesterday', 'Jan 9', 'Dec 31, 2030', '']);
+  assert.deepStrictEqual([L.sameDay(at(2031, 2, 2, 1), at(2031, 2, 2, 23)), L.sameDay(at(2031, 2, 1, 23), at(2031, 2, 2, 0))], [true, false]);
 });
 
 test('mrkdwn: nothing of a message runs as HTML', () => {
@@ -151,6 +218,10 @@ test('shape: a message, its files (a remote one is never fetched), a bot, an att
   assert.deepStrictEqual([m.view.edited, m.view.replies, m.view.user, m.view.bot], [true, 3, 'U0INES', null]);
   const b = shape.message({ ts: '1.000002', bot_id: 'B1', subtype: 'bot_message', username: 'deploy-bot', text: '', attachments: [{ title: 'Rollback started', title_link: 'https://deploy.example/1', text: 'courier → v2.4.0', service_name: 'Deploys' }, { fallback: '' }, { title: 'x', title_link: 'javascript:alert(1)' }] }, 'U0ROBIN').view;
   assert.strictEqual(b.bot, 'deploy-bot');
+  // A person who wrote through an app (their own token): Slack names both, and the person is who wrote it.
+  const through = shape.message({ ts: '1.000003', user: 'U0ROBIN', bot_id: 'B0PANE', app_id: 'A0PANE', bot_profile: { name: 'acme-pane', icons: { image_72: 'https://avatars.example/pane.png' } }, text: 'On it.' }, 'U0ROBIN').view;
+  assert.deepStrictEqual([through.user, through.bot, through.icon], ['U0ROBIN', null, null], 'not the app');
+  assert.strictEqual(shape.message({ ts: '1.000004', bot_id: 'B1', bot_profile: { name: 'acme-pane' }, text: 'x' }, 'U0ROBIN').view.bot, 'acme-pane', 'with no user it is the app\'s own');
   assert.deepStrictEqual(b.attachments, [{ title: 'Rollback started', text: 'courier → v2.4.0', link: 'https://deploy.example/1', by: 'Deploys' }, { title: 'x', text: '', link: null, by: '' }]);
   assert.deepStrictEqual(shape.named('<@U0ROBIN> <@U0X|pat> <#C0GEN> <#C0X|ops> <@U0ROBIN>'), { users: ['U0ROBIN', 'U0X'], channels: ['C0GEN'] });
 });
@@ -204,15 +275,21 @@ test('the manifest holds: settings, views, the link it takes, its verbs, its set
   assert.deepStrictEqual(errors, []);
   assert.strictEqual(m.settings.token.secret, true);
   assert.strictEqual(m.help, 'SETUP.md');
-  assert.deepStrictEqual(Object.keys(m.views), ['thread', 'inbox', 'search']);
-  assert.deepStrictEqual(Object.keys(m.cli.verbs), ['thread', 'draft', 'inbox', 'search']);
+  assert.deepStrictEqual(Object.keys(m.views), ['thread', 'channel', 'inbox', 'search']);
+  assert.deepStrictEqual(Object.keys(m.cli.verbs), ['thread', 'channel', 'draft', 'inbox', 'search'], 'no verb sends, and none reacts');
   const hit = (u) => plugins.matchLink([{ id: 'slack', links: m.links.map((l) => ({ ...plugins.linkPattern(l.match, {}), view: l.view, params: l.params })) }], u);
   assert.deepStrictEqual(hit('https://acme.slack.com/archives/C0DEPLOYS/p1900000000000200?thread_ts=1900000000.000100&cid=C0DEPLOYS'), { id: 'slack', view: 'thread', params: { channel: 'C0DEPLOYS', ts: 'p1900000000000200' } });
   assert.ok(hit('https://acme.enterprise.slack.com/archives/G0INFRA/p1900000500000001'));
-  for (const no of ['https://slack.com/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/archives/C0DEPLOYS', 'https://acme.slack.com/archives/C0DEPLOYS/1900000000', 'https://acme.slack.com.evil.example/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/files/U0/F0/x.png']) assert.strictEqual(hit(no), null, no);
+  // A channel's own address (no message in it) is the channel's view; so is the one the web app shows.
+  assert.deepStrictEqual(hit('https://acme.slack.com/archives/C0DEPLOYS'), { id: 'slack', view: 'channel', params: { channel: 'C0DEPLOYS' } });
+  assert.deepStrictEqual(hit('https://acme.slack.com/archives/D0INES/'), { id: 'slack', view: 'channel', params: { channel: 'D0INES' } });
+  assert.deepStrictEqual(hit('https://app.slack.com/client/T0ACME/C0DEPLOYS'), { id: 'slack', view: 'channel', params: { channel: 'C0DEPLOYS' } });
+  assert.deepStrictEqual(hit('https://app.slack.com/client/T0ACME/G0INFRA/thread/G0INFRA-1900000500.000001'), { id: 'slack', view: 'channel', params: { channel: 'G0INFRA' } });
+  for (const no of ['https://slack.com/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/archives/x-files', 'https://acme.slack.com/archives/C0DEPLOYS/1900000000', 'https://app.slack.com/client/T0ACME', 'https://app.slack.com/client/T0ACME/browse-channels', 'https://acme.slack.com.evil.example/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/files/U0/F0/x.png']) assert.strictEqual(hit(no), null, no);
   // The setup notes carry a manifest with exactly the scopes the plugin uses.
   const setup = fs.readFileSync(path.join(dir, 'SETUP.md'), 'utf8'), scopes = [...setup.matchAll(/^ {6}- ([a-z:]+)$/gm)].map((x) => x[1]);
-  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write']);
+  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write']);
+  for (const sc of scopes) assert.ok(setup.includes(`\`${sc}\``), `${sc} is in the table of what each scope is for`);
   assert.match(fs.readFileSync(path.join(dir, 'backend.js'), 'utf8'), new RegExp(`NEEDED = \\[${scopes.map((s) => `'${s}'`).join(', ')}\\]`), 'the same list the health check asks for');
 });
 
@@ -234,11 +311,18 @@ test('health: no token, a bot token, a token Slack refuses, a missing scope, and
   P.setSettings('slack', { token: slack.token });
   h = await P.health('slack');
   assert.deepStrictEqual(h, { ok: true, text: 'Connected as Robin Vale in acme', hint: null, detail: 'acme.slack.com · the token is kept on this machine and never sent to a browser' });
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read', 'emoji:read', 'reactions:write'];
   h = await P.health('slack');
   assert.strictEqual(h.ok, false);
   assert.strictEqual(h.title, 'The token lacks the scopes search:read, chat:write');
   assert.match(h.detail, /^Connected as Robin Vale in acme\. .*User Token Scopes, reinstall/);
+  // A token made before the plugin showed the workspace's emoji and took reactions: it says which to add.
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write'];
+  h = await P.health('slack');
+  assert.deepStrictEqual([h.ok, h.text, h.title], [false, 'Connected as Robin Vale in acme, but the token lacks 2 scopes', 'The token lacks the scopes emoji:read, reactions:write']);
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'reactions:write', 'chat:write'];
+  h = await P.health('slack');
+  assert.deepStrictEqual([h.text, h.title], ['Connected as Robin Vale in acme, but the token lacks a scope', 'The token lacks the scope emoji:read']);
   slack.mode.scopes = null; slack.mode.invalid = true;
   assert.match((await P.health('slack')).title, /Slack does not know this token/);
   P.close();
@@ -319,7 +403,7 @@ test('a draft: the agent\'s verb leaves it and opens the pane, it never posts; t
   assert.strictEqual(local().drafts[`C0DEPLOYS/${slack.ROOT}`].text, 'second, edited');
   assert.strictEqual((await post('draft', { channel: 'C0DEPLOYS', ts: slack.ROOT, text: '  ' })).draft, null);
   assert.deepStrictEqual(local().drafts, {});
-  for (const [args, re] of [[[], /aimeros slack draft <permalink> "<text>"/], [['not a link', 'x'], /aimeros slack draft/], [[reply], /the text is the reply to propose/], [[reply, 'x'.repeat(12001)], /over 12000 characters/]]) {
+  for (const [args, re] of [[[], /aimeros slack draft <permalink \| channel> "<text>"/], [['not a link', 'x'], /aimeros slack draft/], [[reply], /the text is the reply to propose/], [[reply, 'x'.repeat(12001)], /over 12000 characters/]]) {
     await assert.rejects(() => P.cli({ command: 'slack', verb: 'draft', args, who: {} }), (e) => e.status === 400 && re.test(e.message));
   }
   await assert.rejects(() => P.cli({ command: 'slack', verb: 'draft', args: ['C0DEPLOYS/p1900000999000001', 'x'], who: {} }), { status: 404 });
@@ -531,6 +615,229 @@ test('the verbs: thread, inbox, search open their views; wrong words say how', a
   P.close();
 });
 
+// ---------- a channel ----------
+const DEPLOYS = '?channel=C0DEPLOYS';
+test('a channel: its own messages oldest first, who wrote each, how many replies, its topic; replies stay in their threads', async () => {
+  const { P, get } = manager();
+  const c = await get('channel', DEPLOYS);
+  assert.deepStrictEqual(c.channel, { id: 'C0DEPLOYS', kind: 'channel', name: 'deploys', label: '#deploys', topic: 'Deploys and rollbacks :acme-ship: Runbook: <https://runbooks.example/courier>', member: true, archived: false });
+  assert.deepStrictEqual([c.team, c.me, c.permalink, c.more, c.draft], [{ name: 'acme', url: 'https://acme.slack.com' }, { id: 'U0ROBIN', name: 'Robin Vale' }, 'https://acme.slack.com/archives/C0DEPLOYS', false, null]);
+  assert.deepStrictEqual(c.messages.map((m) => [m.ts, m.name, m.replies, m.lastReply, m.thread]), [
+    [slack.ROOT, 'Ines Calder', 4, '1900000000.000500', null], [slack.LONG, 'Jonas Brandt', 230, slack.ts(1230, 1), null],
+    [slack.ts(1500, 1), 'Robin Vale', 0, null, null], [slack.ts(1600, 1), 'deploy-bot', 0, null, null], [slack.ts(1700, 1), 'Priya', 0, null, null]], 'five messages, not the 234 replies');
+  assert.deepStrictEqual(c.messages.map((m) => m.permalink)[0], 'https://acme.slack.com/archives/C0DEPLOYS/p1900000000000100');
+  assert.strictEqual(c.messages[4].subtype, 'channel_join');
+  assert.strictEqual(c.messages[0].files[0].id, 'F0SHOT', 'files by id, as in a thread');
+  assert.ok(!JSON.stringify(c).includes(`${slack.base}/files/`) && !JSON.stringify(c).includes(slack.token));
+  assert.deepStrictEqual(c.names.users, { U0ROBIN: 'Robin Vale', U0INES: 'Ines Calder', U0JONAS: 'Jonas Brandt', U0PRIYA: 'Priya' });
+  assert.deepStrictEqual(called('conversations.history').map((x) => [x.params.channel, x.params.limit, x.params.latest || '', x.params.oldest || '']), [['C0DEPLOYS', '40', '', '']]);
+  assert.strictEqual(called('conversations.replies').length + called('search.messages').length, 0, 'no thread is read, and search is not asked');
+  // Asked again at once (a phone and a desk): Slack is not. ↻ asks.
+  await get('channel', DEPLOYS);
+  assert.strictEqual(called('conversations.history').length, 1);
+  await get('channel', `${DEPLOYS}&fresh=1`);
+  assert.strictEqual(called('conversations.history').length, 2);
+  assert.strictEqual(called('conversations.info').filter((x) => x.params.channel === 'C0DEPLOYS').length, 1, 'what the channel is called is kept');
+  P.close();
+});
+
+test('a channel: who wrote through an app is the person; an app\'s own message is the app; the workspace\'s emoji by name', async () => {
+  const { P, get } = manager();
+  const c = await get('channel', DEPLOYS), [, , mine, bot] = c.messages;
+  assert.deepStrictEqual([mine.name, mine.app, mine.mine, /\/avatars\/robin_72\.png$/.test(mine.avatar)], ['Robin Vale', false, true, true], 'not "acme-pane APP": the token\'s user wrote it');
+  assert.deepStrictEqual([bot.name, bot.app, bot.mine, bot.user], ['deploy-bot', true, false, null]);
+  // The same in the thread of that message, and in a row of search.
+  const th = await get('thread', `?channel=C0DEPLOYS&ts=${slack.ts(1500, 1)}`);
+  assert.deepStrictEqual([th.messages[0].name, th.messages[0].app], ['Robin Vale', false]);
+  const row = (await get('search', '?q=v2.4.2')).rows[0];
+  assert.deepStrictEqual([row.name, row.names.emoji], ['Robin Vale', { 'acme-ship': 1, shipped: 1, yep: '+1' }]);
+  // A picture of the workspace's (and another name for it), another name for a common emoji; what is no emoji is left.
+  assert.deepStrictEqual(c.names.emoji, { 'acme-ship': 1, shipped: 1, yep: '+1' });
+  assert.deepStrictEqual(th.names.emoji, { 'acme-ship': 1, shipped: 1, yep: '+1' });
+  assert.deepStrictEqual(mine.reactions, [{ name: 'acme-ship', count: 2, mine: false }, { name: 'tada', count: 1, mine: true }]);
+  assert.match(L.mrkdwn(mine.text, c.names), /^v2\.4\.2 is out <img class="emo" src="\/api\/plugins\/slack\/emoji\?name=acme-ship"[^>]*> <img class="emo" src="\/api\/plugins\/slack\/emoji\?name=shipped"[^>]*> 👍 :not-ours:$/);
+  assert.strictEqual(called('emoji.list').length, 1, 'the list is asked once');
+  assert.ok(!JSON.stringify([c, th, row]).includes(`${slack.base}/emoji/`), 'no address of a picture in what a view gets');
+  assert.deepStrictEqual(await get('emojis'), { custom: ['acme-ship', 'shipped'] }, 'what a reaction can be picked from: the pictures, not another name of a common one');
+  // A thread with only common emoji asks nothing of the workspace's.
+  const { P: P2, get: get2 } = manager();
+  const plainTh = await get2('thread', THREAD);
+  assert.deepStrictEqual([called('emoji.list').length, 'emoji' in plainTh.names], [0, false]);
+  P.close(); P2.close();
+});
+
+test('emoji without the scope: the names stay as text, nothing fails, and Slack is not asked each time', async () => {
+  const { P, get } = manager();
+  slack.mode.missing = { 'emoji.list': 'emoji:read' };
+  const c = await get('channel', DEPLOYS);
+  assert.deepStrictEqual([c.messages.length, 'emoji' in c.names], [5, false]);
+  assert.strictEqual(L.mrkdwn(c.messages[2].text, c.names), 'v2.4.2 is out :acme-ship: :shipped: :yep: :not-ours:');
+  await get('channel', `${DEPLOYS}&fresh=1`);
+  await get('thread', `?channel=C0DEPLOYS&ts=${slack.ts(1500, 1)}`);
+  assert.strictEqual(called('emoji.list').length, 1);
+  assert.deepStrictEqual(await get('emojis'), { custom: [] });
+  P.close();
+});
+
+test('a channel: a page at a time, older ones before the oldest shown; what is new shows when asked again', async () => {
+  const { P, get } = manager();
+  const c = await get('channel', '?channel=C0GEN');
+  assert.deepStrictEqual([c.messages.length, c.more, c.channel.label, c.channel.topic], [40, true, '#general', 'Company-wide announcements']);
+  assert.deepStrictEqual([c.messages[0].text, c.messages[39].text].map((t) => /item (\d+)/.exec(t)[1]), ['6', '45'], 'the newest forty, the newest last');
+  const ts = c.messages.map((m) => Number(m.ts));
+  assert.deepStrictEqual(ts, [...ts].sort((a, b) => a - b));
+  const old = await get('channel', `?channel=C0GEN&before=${c.messages[0].ts}`);
+  assert.deepStrictEqual([Object.keys(old).sort(), old.messages.length, old.more, old.messages[0].text, old.messages[5].text.slice(-34)], [['messages', 'more', 'names'], 6, false, 'who is U0ROBIN in the audit log?', 'item 5: review the courier retry budget'.slice(-34)]);
+  assert.deepStrictEqual(called('conversations.history').map((x) => [x.params.latest || '', x.params.inclusive || '']), [['', ''], [c.messages[0].ts, 'false']]);
+  await assert.rejects(() => get('channel', '?channel=C0GEN&before=yesterday'), { status: 400, message: /before/ });
+  // Someone writes: the page kept for a moment does not know; Slack, asked again, does. The view makes them one.
+  const said = slack.post('C0GEN', { user: 'U0PRIYA', text: 'Lunch is here :tada:' });
+  const now = await get('channel', '?channel=C0GEN&fresh=1');
+  assert.deepStrictEqual([now.messages.length, now.messages[39].ts, now.messages[39].name, now.every], [40, said.ts, 'Priya', 12000]);
+  const merged = L.mergeLatest([...old.messages, ...c.messages], now, false);
+  assert.deepStrictEqual([merged.messages.length, merged.fresh.map((m) => m.text), merged.more, merged.gap], [47, ['Lunch is here :tada:'], false, false]);
+  P.close();
+});
+
+test('a channel: a private one, a direct message, a group message, one the user never joined; and what is not there', async () => {
+  const { P, get } = manager();
+  const infra = await get('channel', '?channel=G0INFRA');
+  assert.deepStrictEqual([infra.channel.label, infra.channel.kind, infra.messages.map((m) => m.text)], ['#infra-oncall', 'private', ['Rotating the *staging* certificates tonight.']]);
+  const dm = await get('channel', '?channel=D0INES');
+  assert.deepStrictEqual([dm.channel.label, dm.channel.kind, dm.channel.member, dm.messages.map((m) => m.text), dm.permalink], ['@Ines Calder', 'dm', true, ['Are you around for the rollback?', 'Never mind, Jonas has it :+1:'], 'https://acme.slack.com/archives/D0INES']);
+  const group = await get('channel', '?channel=G0MPDM');
+  assert.deepStrictEqual([group.channel.label, group.channel.kind, group.channel.topic, group.messages], ['a group message', 'group', '@robin, @ines, @priya', []]);
+  const water = await get('channel', '?channel=C0WATER');
+  assert.deepStrictEqual([water.channel.label, water.channel.member, water.messages, water.more], ['#watercooler', false, [], false], 'a public channel reads without joining it');
+  assert.strictEqual((await get('channel', '?channel=C0OLD')).channel.archived, true);
+  await assert.rejects(() => get('channel', '?channel=G0BOARD'), { status: 404, message: 'no such conversation, or the token\'s user is not in it' });
+  await assert.rejects(() => get('channel', '?channel=C0NOPE'), { status: 404, message: /no such conversation/ });
+  await assert.rejects(() => get('channel', '?channel=deploys'), { status: 400, message: /need channel/ });
+  await assert.rejects(() => get('channel'), { status: 400 });
+  await get('channel', DEPLOYS);
+  slack.mode.missing = { 'conversations.history': 'channels:history' };
+  await assert.rejects(() => get('channel', `${DEPLOYS}&fresh=1`), { status: 403, message: /the token lacks the scope channels:history: add it under OAuth & Permissions → User Token Scopes/ });
+  // Reading marks nothing as read, and writes nothing.
+  assert.deepStrictEqual(slack.calls.map((x) => x.method).filter((m) => /mark|post|reactions|update|delete/i.test(m)), []);
+  P.close();
+});
+
+test('the verb: a channel by its name, its id or its link; a name is found among the user\'s channels, then all; wrong words say how', async () => {
+  const { P, get } = manager();
+  const cli = (verb, ...args) => P.cli({ command: 'slack', verb, args, who: {} });
+  const open = (id) => ({ view: 'channel', params: { channel: id }, title: null });
+  assert.deepStrictEqual((await cli('channel', 'C0DEPLOYS')).open, open('C0DEPLOYS'));
+  assert.deepStrictEqual((await cli('channel', 'https://acme.slack.com/archives/G0INFRA')).open, open('G0INFRA'));
+  assert.deepStrictEqual((await cli('channel', 'https://acme.slack.com/archives/C0DEPLOYS/p1900000000000100')).open, open('C0DEPLOYS'));
+  assert.deepStrictEqual((await cli('channel', 'D0INES')).open, open('D0INES'));
+  assert.strictEqual(slack.calls.length, 0, 'an id asks Slack nothing: the view does');
+  assert.deepStrictEqual((await cli('channel', '#deploys')).open, open('C0DEPLOYS'));
+  assert.deepStrictEqual((await cli('channel', 'infra-oncall')).open, open('G0INFRA'), 'a private one the user is in');
+  assert.deepStrictEqual((await cli('channel', 'launch-2029')).open, open('C0OLD'), 'an archived one they were in');
+  assert.deepStrictEqual(slack.calls.map((x) => [x.method, x.params.types, x.params.exclude_archived]), [['users.conversations', 'public_channel,private_channel', 'false']], 'one list, kept');
+  assert.deepStrictEqual((await cli('channel', 'watercooler')).open, open('C0WATER'), 'a public one they never joined: among all of them');
+  assert.deepStrictEqual(called('conversations.list').map((x) => [x.params.types, x.params.limit]), [['public_channel,private_channel', '1000']]);
+  await assert.rejects(() => cli('channel', '#nope'), { status: 404, message: /^no channel named #nope among those the token's user can see: the public channels, and the private ones they are in/ });
+  await assert.rejects(() => cli('channel', 'board-notes'), { status: 404 }, 'a private channel the user is not in is not found');
+  assert.strictEqual(slack.calls.length, 2, 'both lists are kept: a name asks nothing the second time');
+  assert.deepStrictEqual(await get('channel/id', '?name=%23general'), { id: 'C0GEN' });
+  for (const args of [[], ['two', 'words'], ['Not A Channel'], ['https://example.com/archives/C0DEPLOYS']]) await assert.rejects(() => cli('channel', ...args), (e) => e.status === 400 && /^aimeros slack channel <name \| id \| link>\n.*its name \(deploys, or "#deploys" in quotes\), its id/.test(e.message));
+  const { P: P2 } = manager();
+  slack.mode.missing = { 'users.conversations': 'channels:read' };
+  await assert.rejects(() => P2.cli({ command: 'slack', verb: 'channel', args: ['deploys'], who: {} }), { status: 403, message: /the token lacks the scope channels:read/ });
+  P.close(); P2.close();
+});
+
+test('a message to the channel: the agent leaves a draft and never posts; only the user\'s confirmed press from the pane does', async () => {
+  const { P, get, post, local } = manager();
+  const cli = (...args) => P.cli({ command: 'slack', verb: 'draft', args, who: { terminal: 't7' } });
+  const r = await cli('#deploys', 'Shipping v2.4.3', 'at noon.');
+  assert.deepStrictEqual(r.open, { view: 'channel', params: { channel: 'C0DEPLOYS' }, title: null });
+  assert.deepStrictEqual(r.out, ['Draft left in the pane of #deploys. Nothing was posted: the user reads it, changes it and sends it.']);
+  assert.deepStrictEqual([(await get('channel/state', DEPLOYS)).draft.text, (await get('channel/state', DEPLOYS)).draft.by, (await get('channel', DEPLOYS)).draft.text], ['Shipping v2.4.3 at noon.', 'agent', 'Shipping v2.4.3 at noon.']);
+  // It is the channel's draft, not a thread's; and a thread's is not the channel's.
+  assert.strictEqual((await get('thread/state', `?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft, null);
+  await P.cli({ command: 'slack', verb: 'draft', args: ['C0DEPLOYS/p1900000000000100', 'in the thread'], who: {} });
+  assert.deepStrictEqual(Object.keys(local().drafts).sort(), [`C0DEPLOYS/${slack.ROOT}`, 'C0DEPLOYS/channel']);
+  assert.strictEqual((await cli('https://acme.slack.com/archives/D0INES', 'On my way.')).out[0], 'Draft left in the pane of @Ines Calder. Nothing was posted: the user reads it, changes it and sends it.');
+  await assert.rejects(() => cli('#nope', 'x'), { status: 404, message: /no channel named #nope/ });
+  await assert.rejects(() => cli('C0NOPE', 'x'), { status: 404 }, 'a conversation that is not there gets no draft');
+  await assert.rejects(() => cli('#deploys'), { status: 400, message: /the text is the message to propose/ });
+  assert.deepStrictEqual([slack.posted, called('chat.postMessage').length], [[], 0], 'nothing went to Slack');
+  // The user's edit replaces it; then the same two guards as a reply.
+  assert.strictEqual((await post('channel/draft', { channel: 'C0DEPLOYS', text: 'Shipping v2.4.3 at noon, a < b.' })).draft.by, 'user');
+  const body = { channel: 'C0DEPLOYS', text: 'Shipping v2.4.3 at noon, a < b.' };
+  await assert.rejects(() => post('channel/send', body), { status: 428, message: 'not sent: a message is posted only after the user confirmed it' });
+  await assert.rejects(() => post('channel/send', { ...body, confirm: 1 }), { status: 428 });
+  await assert.rejects(() => post('channel/send', { ...body, confirm: true }, null), { status: 403, message: 'not sent: a message is posted from the pane, by the user' });
+  await assert.rejects(() => post('channel/send', { channel: 'C0DEPLOYS', text: '  ', confirm: true }), { status: 400, message: /need text/ });
+  await assert.rejects(() => post('channel/send', { channel: 'deploys', text: 'x', confirm: true }), { status: 400, message: /need channel/ });
+  assert.deepStrictEqual(slack.posted, []);
+  assert.ok(local().drafts['C0DEPLOYS/channel'], 'a refusal keeps the draft');
+  const sent = await post('channel/send', { ...body, confirm: true });
+  assert.deepStrictEqual(slack.posted, [{ channel: 'C0DEPLOYS', text: 'Shipping v2.4.3 at noon, a &lt; b.' }], 'to the channel, not to a thread, and what Slack would read as markup is escaped');
+  assert.strictEqual(local().drafts['C0DEPLOYS/channel'], undefined);
+  assert.ok(local().drafts[`C0DEPLOYS/${slack.ROOT}`], 'the thread\'s draft is not touched');
+  const c = await get('channel', DEPLOYS), last = c.messages[c.messages.length - 1];
+  assert.deepStrictEqual([c.messages.length, last.ts, last.name, last.app, last.mine, c.draft], [6, sent.ts, 'Robin Vale', false, true, null], 'the channel is read again, and the message is the user\'s (not the app\'s that carried it)');
+  // Where Slack refuses: said, and nothing posted.
+  await assert.rejects(() => post('channel/send', { channel: 'C0OLD', text: 'x', confirm: true }), { status: 409, message: 'the channel is archived' });
+  await assert.rejects(() => post('channel/send', { channel: 'C0WATER', text: 'x', confirm: true }), { status: 403, message: 'the token\'s user is not in that channel' });
+  await assert.rejects(() => P.handle('slack', 'GET', 'channel/send', { url: url('?channel=C0DEPLOYS&text=x&confirm=true') }), { status: 404 });
+  assert.strictEqual(slack.posted.length, 1);
+  P.close();
+});
+
+// ---------- reactions ----------
+test('a reaction: put and taken back from the pane only, as the user; what is already so is no error; no verb reacts', async () => {
+  const { P, get, post } = manager();
+  const at = { channel: 'C0DEPLOYS', ts: slack.ROOT };
+  await get('thread', THREAD); await get('channel', DEPLOYS);
+  const n = slack.calls.length;
+  assert.deepStrictEqual(await post('react', { ...at, name: 'tada', on: true }), { ok: true, on: true });
+  assert.deepStrictEqual(slack.reacted, [{ ...at, name: 'tada', on: true }]);
+  assert.deepStrictEqual(slack.calls.slice(n).map((x) => [x.method, x.params.channel, x.params.timestamp, x.params.name]), [['reactions.add', 'C0DEPLOYS', slack.ROOT, 'tada']]);
+  // Both the thread and the channel are read again, and show it as the user's.
+  assert.deepStrictEqual((await get('thread', THREAD)).messages[0].reactions, [{ name: 'eyes', count: 2, mine: true }, { name: '+1', count: 1, mine: false }, { name: 'tada', count: 1, mine: true }]);
+  assert.deepStrictEqual((await get('channel', DEPLOYS)).messages[0].reactions.map((r) => [r.name, r.mine]), [['eyes', true], ['+1', false], ['tada', true]]);
+  // On one somebody else put: the count goes up. A reply of a thread takes one too. One of the workspace's own.
+  await post('react', { ...at, name: '+1', on: true });
+  await post('react', { channel: 'C0DEPLOYS', ts: '1900000000.000200', name: ':acme-ship:', on: true });
+  const th = await get('thread', THREAD);
+  assert.deepStrictEqual([th.messages[0].reactions[1], th.messages[1].reactions, th.names.emoji], [{ name: '+1', count: 2, mine: true }, [{ name: 'bookmark', count: 1, mine: true }, { name: 'acme-ship', count: 1, mine: true }], { 'acme-ship': 1 }]);
+  // Taken back: the count goes down, and one nobody has left is gone.
+  assert.deepStrictEqual(await post('react', { ...at, name: 'tada', on: false }), { ok: true, on: false });
+  await post('react', { ...at, name: 'eyes', on: false });
+  assert.deepStrictEqual((await get('thread', THREAD)).messages[0].reactions, [{ name: 'eyes', count: 1, mine: false }, { name: '+1', count: 2, mine: true }]);
+  // Already so (pressed on another device meanwhile): not an error, and nothing changes.
+  const before = slack.reacted.length;
+  assert.deepStrictEqual(await post('react', { ...at, name: '+1', on: true }), { ok: true, on: true });
+  assert.deepStrictEqual(await post('react', { ...at, name: 'eyes', on: false }), { ok: true, on: false });
+  assert.strictEqual(slack.reacted.length, before);
+  // Never without a browser behind it; never by a verb; never by a GET.
+  await assert.rejects(() => post('react', { ...at, name: 'rocket', on: true }, null), { status: 403, message: 'not sent: a reaction is put from the pane, by the user' });
+  await assert.rejects(() => P.cli({ command: 'slack', verb: 'react', args: ['C0DEPLOYS/p1900000000000100', 'rocket'], who: {} }), { status: 400, message: /no such verb/ });
+  await assert.rejects(() => P.handle('slack', 'GET', 'react', { url: url(`?channel=C0DEPLOYS&ts=${slack.ROOT}&name=rocket&on=true`) }), { status: 404 });
+  // What is not a reaction, or not there.
+  for (const [body, status, re] of [[{ ...at, name: 'a b', on: true }, 400, /need name/], [{ ...at, name: '', on: true }, 400, /need name/], [{ ...at, name: 'rocket' }, 400, /need on/], [{ ...at, name: 'rocket', on: 'yes' }, 400, /need on/],
+    [{ channel: 'C0DEPLOYS', ts: 'x', name: 'rocket', on: true }, 400, /need ts/], [{ ...at, name: 'no-such-emoji', on: true }, 400, /Slack has no emoji of that name/], [{ channel: 'C0DEPLOYS', ts: '1900000999.000001', name: 'rocket', on: true }, 404, /no such message/]]) {
+    await assert.rejects(() => post('react', body), (e) => e.status === status && re.test(e.message), JSON.stringify(body));
+  }
+  slack.mode.missing = { 'reactions.add': 'reactions:write' };
+  await assert.rejects(() => post('react', { ...at, name: 'rocket', on: true }), { status: 403, message: /the token lacks the scope reactions:write/ });
+  assert.ok(!slack.reacted.some((r) => r.name === 'rocket'), 'none of those reached a message');
+  assert.deepStrictEqual(slack.posted, []);
+  P.close();
+});
+
+test('investigate from a channel: the reference names the channel\'s pane', async () => {
+  const { P, post, told } = manager();
+  await post('investigate', { channel: 'C0DEPLOYS', ts: slack.ts(1500, 1), root: slack.ts(1500, 1), view: 'channel', terminal: 't7', title: '#deploys' });
+  await until(() => told.length === 1, 'the agent is told');
+  assert.match(told[0][1], /^Investigate this Slack message: <pane-ref pane="#deploys" src="plugin:slack\/channel\?channel=C0DEPLOYS" kind="slack message" label="Slack · #deploys · Robin Vale · [^"]+" url="https:\/\/acme\.slack\.com\/archives\/C0DEPLOYS\/p1900001500000001">v2\.4\.2 is out :acme-ship: :shipped: 👍 :not-ours:<\/pane-ref>$/);
+  P.close();
+});
+
 // ---------- on a real server: over HTTP, with the `aimeros` command ----------
 test('a real server: the token stays out of every answer, a reply needs a browser, files come through without the token, the verbs work', async (h) => {
   slack.reset();
@@ -588,8 +895,8 @@ test('a real server: the token stays out of every answer, a reply needs a browse
   assert.deepStrictEqual(panes.map((x) => [x.id, x.url]), [[pane, 'plugin:slack/thread?channel=C0DEPLOYS&ts=p1900000000000100']]);
   assert.strictEqual((await t.get(`${G}/thread/state?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft.text, 'Rolling back now.');
   assert.deepStrictEqual(slack.posted, []);
-  const bad = await cli('slack', 'draft', 'nope', 'x');
-  assert.deepStrictEqual([bad.code, /aimeros slack draft <permalink> "<text>"/.test(bad.err)], [1, true]);
+  const bad = await cli('slack', 'draft', 'not a link', 'x');
+  assert.deepStrictEqual([bad.code, /aimeros slack draft <permalink \| channel> "<text>"/.test(bad.err)], [1, true]);
   assert.strictEqual((await cli('slack', 'thread', 'https://acme.slack.com/archives/C0DEPLOYS/p1900000000000100')).out, pane, 'the thread\'s own link is the pane that is already there');
 
   // Posting: not from a script (no Origin, the way `aimeros` and curl ask), not without the confirmation.
@@ -611,6 +918,43 @@ test('a real server: the token stays out of every answer, a reply needs a browse
   await sleep(400);
   assert.deepStrictEqual(pushes, ['/push/1'], 'once');
 
+  // A channel, by the verb: its pane is the channel's, whatever named it; a draft for it never posts.
+  const ch = await cli('slack', 'channel', '#deploys');
+  assert.strictEqual(ch.code, 0, ch.err);
+  assert.strictEqual((await t.get('/api/state')).spaces.find((s) => s.id === S).panes.find((x) => x.id === ch.out).url, 'plugin:slack/channel?channel=C0DEPLOYS');
+  assert.strictEqual((await cli('slack', 'channel', 'https://acme.slack.com/archives/C0DEPLOYS')).out, ch.out, 'its link is the same pane');
+  const none = await cli('slack', 'channel', 'nope');
+  assert.deepStrictEqual([none.code, /no channel named #nope/.test(none.err)], [1, true]);
+  const n0 = slack.posted.length;
+  assert.match((await cli('slack', 'draft', 'deploys', 'Shipping at noon.')).out, /^Draft left in the pane of #deploys\. Nothing was posted/);
+  const say = (body, headers = {}) => fetch(`${t.url}${G}/channel/send`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (x) => [x.status, (await x.json()).error || 'ok']);
+  assert.deepStrictEqual(await say({ channel: 'C0DEPLOYS', text: 'Shipping at noon.', confirm: true }), [403, 'not sent: a message is posted from the pane, by the user']);
+  assert.deepStrictEqual(await say({ channel: 'C0DEPLOYS', text: 'Shipping at noon.' }, { origin: t.url }), [428, 'not sent: a message is posted only after the user confirmed it']);
+  assert.strictEqual(slack.posted.length, n0);
+  assert.deepStrictEqual(await say({ channel: 'C0DEPLOYS', text: 'Shipping at noon.', confirm: true }, { origin: t.url }), [200, 'ok']);
+  assert.deepStrictEqual(slack.posted[n0], { channel: 'C0DEPLOYS', text: 'Shipping at noon.' });
+
+  // A reaction: not from a script, not from another site; from the pane, yes.
+  const react = (body, headers = {}) => fetch(`${t.url}${G}/react`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (x) => [x.status, (await x.json()).error || 'ok']);
+  const tada = { channel: 'C0DEPLOYS', ts: slack.ROOT, name: 'tada', on: true };
+  assert.deepStrictEqual(await react(tada), [403, 'not sent: a reaction is put from the pane, by the user']);
+  assert.deepStrictEqual(await react(tada, { origin: 'https://evil.example' }), [403, 'foreign origin']);
+  assert.match((await cli('slack', 'react', 'C0DEPLOYS/p1900000000000100', 'tada')).err, /no such verb/);
+  assert.deepStrictEqual(slack.reacted, []);
+  assert.deepStrictEqual(await react(tada, { origin: t.url }), [200, 'ok']);
+  assert.deepStrictEqual(slack.reacted, [tada]);
+
+  // An emoji of the workspace's: its picture through the backend, fetched once, with no token sent for it.
+  r = await fetch(`${t.url}${G}/emoji?name=acme-ship`);
+  assert.deepStrictEqual([r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options'), r.headers.get('content-security-policy'), r.headers.get('cache-control')], [200, 'image/png', 'nosniff', "default-src 'none'; sandbox", 'private, max-age=86400']);
+  assert.strictEqual(Buffer.from(await r.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+  assert.strictEqual((await fetch(`${t.url}${G}/emoji?name=acme-ship`)).status, 200);
+  assert.strictEqual((await fetch(`${t.url}${G}/emoji?name=shipped`)).status, 200, 'another name for it is the same picture');
+  assert.deepStrictEqual(slack.pictures, [{ name: 'acme-ship', auth: false }, { name: 'acme-ship', auth: false }], 'once per name, and the token did not go with it');
+  for (const [name, status] of [['yep', 404], ['lost-alias', 404], ['tada', 404], ['nope', 404], ['a/b', 400], ['', 400], ['../x', 400]]) assert.strictEqual((await fetch(`${t.url}${G}/emoji?name=${encodeURIComponent(name)}`)).status, status, name);
+  assert.strictEqual(slack.pictures.length, 2);
+  for (const at of [`${G}/channel?channel=C0DEPLOYS`, `${G}/emojis`, `${G}/channel/state?channel=C0DEPLOYS`]) { const text = await (await fetch(t.url + at)).text(); assert.ok(!text.includes(slack.token) && !text.includes('xoxp-0000') && !text.includes(`${slack.base}/emoji/`), at); }
+
   // Nothing Slack said, and no token, in the server's log.
-  assert.ok(!t.log().includes(slack.token) && !/rolled back|Rolling back|courier/.test(t.log()), t.log());
+  assert.ok(!t.log().includes(slack.token) && !/rolled back|Rolling back|courier|Shipping|v2\.4/.test(t.log()), t.log());
 });

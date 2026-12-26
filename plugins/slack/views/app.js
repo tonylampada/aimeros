@@ -1,4 +1,5 @@
-// The Slack views' state and what happens on a click: a thread with its reply box, the inbox, search. What
+// The Slack views' state and what happens on a click: a thread with its reply box, a channel as a conversation,
+// the inbox, search; a reaction put or taken back, and the list an emoji is picked from. What
 // Slack says comes through the plugin's backend (the only thing a view can reach); the token never comes here.
 // lib.js (window.SL) turns Slack's text into HTML and names a message when the user points at it.
 /* global SL */
@@ -16,6 +17,10 @@ const IC = {
   agent: svg('<path d="M12 3l2.2 5.3L20 10l-5.8 1.7L12 17l-2.2-5.3L4 10l5.8-1.7zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z"/>'),
   clip: svg('<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.5a1.7 1.7 0 0 1-2.4-2.4l7.9-7.8"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
+  chat: svg('<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-7l-4.5 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>'),
+  smile: svg('<circle cx="11" cy="13" r="7.5"/><path d="M8 14.5a3.5 3.5 0 0 0 6 0M8.6 10.8v.4M13.4 10.8v.4M19 2.5v5M16.5 5h5"/>'),
+  down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+  x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
 };
 
 /* ---------- small things every view uses ---------- */
@@ -27,8 +32,26 @@ function toast(text, bad) {
 }
 const initial = (name) => esc((String(name || '?').replace(/^[@#]/, '').trim()[0] || '?').toUpperCase());
 const avatar = (m) => (m.avatar ? `<img class="av" src="${esc(m.avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-initial="${initial(m.name)}">` : `<span class="av none">${initial(m.name)}</span>`);
-// A picture that did not come leaves the person's initial.
-document.addEventListener('error', (e) => { const i = e.target; if (i && i.tagName === 'IMG' && i.classList.contains('av')) { const s = document.createElement('span'); s.className = 'av none'; s.textContent = i.dataset.initial || '?'; i.replaceWith(s); } }, true);
+// A picture that did not come leaves the person's initial; an emoji that did not, its name.
+document.addEventListener('error', (e) => {
+  const i = e.target;
+  if (!i || i.tagName !== 'IMG') return;
+  if (i.classList.contains('av')) { const s = document.createElement('span'); s.className = 'av none'; s.textContent = i.dataset.initial || '?'; i.replaceWith(s); }
+  else if (i.classList.contains('emo')) i.replaceWith(document.createTextNode(i.alt || ''));
+}, true);
+// "1700000000.123456" → "p1700000000123456": how a pane's target names a message.
+const pOf = (ts) => `p${String(ts).replace('.', '')}`;
+// A conversation's name, wherever it is written ([data-chan]: a #channel in a message, a row's, a thread's
+// title), opens that channel as a pane of its own. Cmd or Ctrl+click is left alone.
+function openChan(e) {
+  const c = e.target.closest && e.target.closest('[data-chan]');
+  if (!c || (e.type === 'click' ? e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey : e.key !== 'Enter')) return;
+  e.preventDefault(); e.stopPropagation();
+  if (A.view === 'channel' && c.dataset.chan === C.channel) return;
+  A.openPane('channel', { channel: c.dataset.chan }).catch((err) => toast(err.message, true));
+}
+document.addEventListener('click', openChan, true);
+document.addEventListener('keydown', openChan, true);
 const ref = (r) => ` data-aimeros-ref="${esc(JSON.stringify(r))}"`;
 const failed = (e) => `<div class="empty"><b>${esc(e.status === 404 ? 'Not found' : e.status === 429 ? 'Slack asked to slow down' : 'Could not load this')}</b><p>${esc(e.message || 'failed')}</p><button type="button" data-a="retry">Try again</button></div>`;
 const waitHtml = '<div class="empty wait"><span class="spinner"></span>Loading…</div>';
@@ -42,11 +65,11 @@ function drawSetup(s) {
 /* ---------- a row of a list (the inbox, search): who, where, when, the words ---------- */
 const WHY = { mentions: 'Mention', dms: 'Unread', saved: 'Bookmarked' };
 function rowHtml(r, mark) {
-  const text = SL.plain(r.text, r.names, 400);
+  const text = SL.snippet(r.text, r.names, 400);
   const why = (r.why || []).map((w) => `<span class="pill ${w === 'dms' ? 'acc' : ''}" data-why="${w}">${w === 'dms' && r.unread ? `${r.unread} unread` : w === 'saved' && mark ? `${SL.emoji(mark) || `:${esc(mark)}:`} ${WHY[w]}` : WHY[w]}</span>`).join('');
   return `<a class="rowm" href="${esc(r.permalink || '#')}" target="_blank" rel="noopener" data-open data-channel="${esc(r.channel.id)}" data-at="${esc(r.at)}" data-ts="${esc(r.ts)}"${ref(SL.refOf({ ...r }, r.channel.label))}>
-    ${avatar(r)}<span class="rb"><span class="rh"><b>${esc(r.name)}</b><span class="in">${esc(r.channel.label)}</span><time title="${esc(SL.stamp(r.ts))}">${esc(SL.when(r.ts))}</time></span>
-    <span class="sn">${esc(text) || '<i>no text</i>'}</span>${why ? `<span class="why">${why}</span>` : ''}</span></a>`;
+    ${avatar(r)}<span class="rb"><span class="rh"><b>${esc(r.name)}</b><span class="in" data-chan="${esc(r.channel.id)}" role="link" tabindex="0" title="Open ${esc(r.channel.label)}">${esc(r.channel.label)}</span><time title="${esc(SL.stamp(r.ts))}">${esc(SL.when(r.ts))}</time></span>
+    <span class="sn">${text || '<i>no text</i>'}</span>${why ? `<span class="why">${why}</span>` : ''}</span></a>`;
 }
 // A row opens its thread as a pane of its own, on the message the row is about. Cmd or Ctrl+click goes to Slack.
 function openRow(e) {
@@ -59,7 +82,19 @@ function openRow(e) {
 }
 
 /* ====================================================================== a thread ====================================================================== */
-const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm: false, sending: false, sendErr: '', seen: 0, kept: '', by: '', offer: null, saveTimer: 0, following: false, focus: null };
+const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm: false, sending: false, sendErr: '', seen: 0, kept: '', by: '', offer: null, saveTimer: 0, following: false, focus: null, io: null };
+// What the box under the messages writes: a reply in the thread here, a message to the channel in a channel's
+// pane (CHANNEL_IO). The words it shows, where its draft is kept, and what posts it.
+const THREAD_IO = {
+  place: 'Reply in thread…', aria: 'Reply in thread', go: 'Post reply', offer: 'The agent left a new draft for this thread.',
+  ask: (d) => `Post this reply in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the conversation sees it, and it cannot be unsent from here.`,
+  draft: (text) => A.post('/draft', { channel: T.channel, ts: T.data.root, text }),
+  send: (text) => A.post('/send', { channel: T.channel, ts: T.data.root, text, confirm: true }),
+  after: async () => { await loadThread(true); const last = document.querySelector('.msg:last-of-type'); if (last) last.scrollIntoView({ block: 'end' }); },
+};
+// What the view on screen shows, for what works the same in a thread and in a channel (a reaction): its
+// messages, the names their words need, how it is drawn again.
+const V = { msgs: () => [], names: () => ({}), draw: () => {} };
 
 function fileHtml(f) {
   const full = `${API}/file?id=${encodeURIComponent(f.id)}&v=full`;
@@ -67,22 +102,26 @@ function fileHtml(f) {
   if (f.image) return `<a class="pic" href="${full}" target="_blank" rel="noopener" data-outside title="${esc(f.name)}"><img src="${API}/file?id=${encodeURIComponent(f.id)}&v=thumb" alt="${esc(f.name)}" loading="lazy"${f.w && f.h ? ` width="${f.w}" height="${f.h}"` : ''}></a>`;
   return `<a class="file" href="${full}" download="${esc(f.name)}" data-outside>${IC.clip}<span>${esc(f.name)}</span><small>${esc(SL.fileSize(f.size))}</small></a>`;
 }
-function msgHtml(m, d, i) {
-  const names = d.names, label = d.channel.label;
+// A message's reactions: each a button that puts the user's own on it or takes it back, and one that adds another.
+function rxHtml(m, names) {
+  if (!m.reactions.length) return '';
+  return `<div class="rxs">${m.reactions.map((r) => `<button type="button" class="rx${r.mine ? ' mine' : ''}" data-a="rx" data-ts="${esc(m.ts)}" data-name="${esc(r.name)}" aria-pressed="${!!r.mine}" title=":${esc(r.name)}:${r.mine ? ' · yours: press to take it back' : ''}">${SL.emojiHtml(r.name, names)} <b>${r.count}</b></button>`).join('')}<button type="button" class="rxa" data-a="rx-add" data-ts="${esc(m.ts)}" aria-label="Add a reaction" title="Add a reaction">${IC.smile}</button></div>`;
+}
+// One message. `o.cls`: more classes; `o.after`: what follows its words inside it (a channel's "3 replies").
+function msgHtml(m, names, label, o = {}) {
   const atts = m.attachments.map((a) => `<div class="att">${a.by ? `<small>${esc(a.by)}</small>` : ''}${a.title ? (a.link ? `<a class="at-t" href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : `<b class="at-t">${esc(a.title)}</b>`) : ''}${a.text ? `<div class="tx">${SL.mrkdwn(a.text, names)}</div>` : ''}</div>`).join('');
-  const rx = m.reactions.map((r) => `<span class="rx${r.mine ? ' mine' : ''}" title=":${esc(r.name)}:">${SL.emoji(r.name) || `:${esc(r.name)}:`} <b>${r.count}</b></span>`).join('');
-  return `<article class="msg${i === 0 ? ' root' : ''}${T.focus === m.ts ? ' focus' : ''}" data-ts="${esc(m.ts)}"${ref(SL.refOf({ ...m, names }, label))}>
+  return `<article class="msg${o.cls || ''}" data-ts="${esc(m.ts)}"${ref(SL.refOf({ ...m, names }, label))}>
     ${avatar(m)}<div class="mb">
       <div class="mh"><b class="who">${esc(m.name)}</b>${m.app ? '<span class="tag">APP</span>' : ''}<time title="${esc(SL.stamp(m.ts))}">${esc(SL.when(m.ts))}</time>${m.edited ? '<span class="dim">(edited)</span>' : ''}
-        <button type="button" class="ib" data-a="investigate" data-ts="${esc(m.ts)}" title="Investigate: hand this message to the agent" aria-label="Investigate: hand this message to the agent">${IC.agent}<span>Investigate</span></button></div>
+        <button type="button" class="ib" data-a="rx-add" data-ts="${esc(m.ts)}" title="Add a reaction" aria-label="Add a reaction">${IC.smile}</button><button type="button" class="ib" data-a="investigate" data-ts="${esc(m.ts)}" title="Investigate: hand this message to the agent" aria-label="Investigate: hand this message to the agent">${IC.agent}<span>Investigate</span></button></div>
       ${m.text ? `<div class="tx">${SL.mrkdwn(m.text, names)}</div>` : ''}${atts}
-      ${m.files.length ? `<div class="files">${m.files.map(fileHtml).join('')}</div>` : ''}${rx ? `<div class="rxs">${rx}</div>` : ''}
-    </div></article>${i === 0 && d.messages.length > 1 ? `<div class="sep"><span>${d.messages.length - 1} ${d.messages.length === 2 ? 'reply' : 'replies'}</span></div>` : ''}`;
+      ${m.files.length ? `<div class="files">${m.files.map(fileHtml).join('')}</div>` : ''}${rxHtml(m, names)}${o.after || ''}
+    </div></article>`;
 }
 function drawThread() {
   const d = T.data;
   if (!d) { app.innerHTML = T.err ? failed(T.err) : waitHtml; return; }
-  const top = `<header class="top"><div class="where"><b>${esc(d.channel.label)}</b><span class="dim">${esc(d.team.name)}</span></div>
+  const top = `<header class="top"><div class="where"><b data-chan="${esc(d.channel.id)}" role="link" tabindex="0" title="Open ${esc(d.channel.label)}">${esc(d.channel.label)}</b><span class="dim">${esc(d.team.name)}</span></div>
     <button type="button" class="tgl${T.following ? ' on' : ''}" data-a="follow" aria-pressed="${T.following}" title="${T.following ? 'You are told of new replies. Press to stop.' : 'Be told when someone replies'}">${IC.bell}<span>${T.following ? 'Following' : 'Follow'}</span></button>
     <button type="button" class="ic" data-a="refresh" aria-label="Refresh" title="Refresh">${IC.reload}</button>
     <a class="btn" data-a="ext" data-outside href="${esc(d.permalink || d.team.url)}" target="_blank" rel="noopener">${IC.ext}<span>Open in Slack</span></a></header>`;
@@ -91,7 +130,8 @@ function drawThread() {
   // The reply box is made once and kept: redrawing the messages must not take the words being typed.
   if (!$('.reply')) app.innerHTML = '<div class="head"></div><div class="scr"><div class="msgs"></div></div><footer class="reply"></footer>';
   $('.head').innerHTML = top;
-  $('.msgs').innerHTML = d.messages.map((m, i) => msgHtml(m, d, i)).join('') + more;
+  $('.msgs').innerHTML = d.messages.map((m, i) => msgHtml(m, d.names, d.channel.label, { cls: `${i === 0 ? ' root' : ''}${T.focus === m.ts ? ' focus' : ''}` })
+    + (i === 0 && d.messages.length > 1 ? `<div class="sep"><span>${d.messages.length - 1} ${d.messages.length === 2 ? 'reply' : 'replies'}</span></div>` : '')).join('') + more;
   if (had) $('.scr').scrollTop = at;
   drawReply();
 }
@@ -99,7 +139,7 @@ function drawReply() {
   const d = T.data, box = $('.reply');
   if (!d || !box) return;
   if (!$('textarea', box)) {
-    box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div><textarea rows="2" maxlength="12000" aria-label="Reply in thread" placeholder="Reply in thread…"></textarea>
+    box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div><textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea>
       <div class="bar"><span class="as dim"></span><button type="button" class="pri" data-a="send">Send…</button></div><div class="confirm" hidden></div>`;
     const ta = $('textarea', box);
     ta.addEventListener('input', () => { T.by = 'user'; T.confirm = false; T.sendErr = ''; grow(ta); clearTimeout(T.saveTimer); T.saveTimer = setTimeout(saveDraft, 700); drawReply(); });
@@ -112,12 +152,12 @@ function drawReply() {
   from.textContent = 'Draft from the agent. Read it, change it, then send it yourself.';
   const offer = $('.offer', box);
   offer.hidden = !T.offer;
-  offer.innerHTML = T.offer ? '<span>The agent left a new draft for this thread.</span><button type="button" data-a="use-offer">Use it</button><button type="button" data-a="drop-offer">Keep mine</button>' : '';
+  offer.innerHTML = T.offer ? `<span>${esc(T.io.offer)}</span><button type="button" data-a="use-offer">Use it</button><button type="button" data-a="drop-offer">Keep mine</button>` : '';
   $('[data-a=send]', box).disabled = !text || T.sending || T.confirm;
   const c = $('.confirm', box);
   c.hidden = !(T.confirm || T.sendErr);
   c.innerHTML = T.confirm
-    ? `<p>Post this reply in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the conversation sees it, and it cannot be unsent from here.</p><div class="acts"><button type="button" class="pri" data-a="post"${T.sending ? ' disabled' : ''}>${T.sending ? 'Posting…' : 'Post reply'}</button><button type="button" data-a="cancel"${T.sending ? ' disabled' : ''}>Cancel</button></div>`
+    ? `<p>${T.io.ask(d)}</p><div class="acts"><button type="button" class="pri" data-a="post"${T.sending ? ' disabled' : ''}>${T.sending ? 'Posting…' : T.io.go}</button><button type="button" data-a="cancel"${T.sending ? ' disabled' : ''}>Cancel</button></div>`
     : T.sendErr ? `<p class="bad">Not sent: ${esc(T.sendErr)}</p>` : '';
 }
 const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, Math.round(innerHeight * 0.4))}px`; };
@@ -131,14 +171,14 @@ async function saveDraft() {
   const ta = $('.reply textarea');
   if (!ta || !T.data || ta.value === T.kept) return;
   const text = ta.value;
-  try { const r = await A.post('/draft', { channel: T.channel, ts: T.data.root, text }); T.kept = text; T.seen = r.draft ? r.draft.at : 0; }
+  try { const r = await T.io.draft(text); T.kept = text; T.seen = r.draft ? r.draft.at : 0; }
   catch { /* kept in the box; the next change tries again */ }
 }
 // What the server holds for this thread now: a draft an agent just left, a reply the poller saw, the follow.
 function takeState(s) {
   const ta = $('.reply textarea');
   if (!ta) return;
-  if (s.following !== T.following) { T.following = s.following; drawThread(); }
+  if ('following' in s && s.following !== T.following) { T.following = s.following; drawThread(); }
   const d = s.draft;
   if (d && d.at !== T.seen) {
     if (d.text === ta.value) { T.seen = d.at; T.kept = d.text; T.by = d.by; drawReply(); }
@@ -150,8 +190,10 @@ function takeState(s) {
 async function loadThread(fresh) {
   if (T.loading) return;
   T.loading = true;
+  const began = Date.now();
   try {
     const d = await A.get('/thread', { channel: T.channel, ts: T.data ? T.data.root : T.ts, ...(fresh ? { fresh: 1 } : {}) });
+    if (R.at > began) return;   // a reaction was put meanwhile: this answer is older than it
     const first = !T.data;
     T.data = d; T.err = null; T.following = d.following;
     if (first && d.focus) T.focus = d.focus;
@@ -190,12 +232,43 @@ function linked(url) {
   const m = /\/archives\/[^/]+\/p(\d+)(\d{6})\/?$/.exec(u.pathname);
   if (m && T.data && T.data.messages.some((x) => x.ts === `${m[1]}.${m[2]}`)) { T.focus = `${m[1]}.${m[2]}`; showFocus(); }
 }
+// The presses of the box under the messages (a thread's and a channel's) → whether this was one of them.
+async function replyClick(a) {
+  const ta = $('.reply textarea');
+  if (!ta) return false;
+  if (a === 'send') { if (!ta.value.trim()) return true; T.confirm = true; T.sendErr = ''; drawReply(); const p = $('[data-a=post]'); if (p) p.focus(); return true; }
+  if (a === 'cancel') { T.confirm = false; drawReply(); ta.focus(); return true; }
+  if (a === 'use-offer') { setText(T.offer.text, T.offer.by, T.offer.at); return true; }
+  // The user's own words stay, and become what the server holds too.
+  if (a === 'drop-offer') { T.seen = T.offer.at; T.offer = null; T.kept = '\u0000'; T.by = 'user'; saveDraft(); drawReply(); return true; }
+  if (a !== 'post') return false;
+  const text = ta.value.trim();
+  if (!text || T.sending) return true;
+  T.sending = true; clearTimeout(T.saveTimer); drawReply();
+  try {
+    await T.io.send(text);
+  } catch (err) { T.sending = false; T.confirm = false; T.sendErr = err.message; drawReply(); return true; }
+  T.sending = false; setText('', '', 0);
+  toast('Posted');
+  try { await T.io.after(); } catch { /* it was posted; the next look at Slack shows it */ }
+  return true;
+}
+// "Investigate" on a message of a thread or of a channel: it goes to the agent beside the pane.
+async function investigate(b, root, view) {
+  b.disabled = true;
+  try {
+    const r = await A.post('/investigate', { channel: T.channel, ts: b.dataset.ts, root, view, terminal: A.conv ? A.conv.terminal : '', pane: A.pane.id, title: T.title || A.pane.title });
+    toast(`Sent to ${r.agent.title || r.agent.name}`);
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false;
+}
 async function threadClick(e) {
   const b = e.target.closest('[data-a]');
   if (!b || b.disabled) return;
-  const a = b.dataset.a, d = T.data, ta = $('.reply textarea');
+  const a = b.dataset.a, d = T.data;
   if (a === 'retry') { T.err = null; drawThread(); return loadThread(true); }
   if (!d) return;
+  if (reactClick(b) || await replyClick(a)) return;
   if (a === 'refresh') { await loadThread(true); return toast('Up to date'); }
   if (a === 'follow') {
     const on = !T.following;
@@ -203,38 +276,15 @@ async function threadClick(e) {
     catch (err) { toast(err.message, true); }
     return;
   }
-  if (a === 'investigate') {
-    b.disabled = true;
-    try {
-      const r = await A.post('/investigate', { channel: T.channel, ts: b.dataset.ts, root: d.root, terminal: A.conv ? A.conv.terminal : '', pane: A.pane.id, title: T.title || A.pane.title });
-      toast(`Sent to ${r.agent.title || r.agent.name}`);
-    } catch (err) { toast(err.message, true); }
-    b.disabled = false;
-    return;
-  }
-  if (a === 'send') { if (!ta.value.trim()) return; T.confirm = true; T.sendErr = ''; drawReply(); const p = $('[data-a=post]'); if (p) p.focus(); return; }
-  if (a === 'cancel') { T.confirm = false; drawReply(); return ta.focus(); }
-  if (a === 'use-offer') return setText(T.offer.text, T.offer.by, T.offer.at);
-  // The user's own words stay, and become what the server holds too.
-  if (a === 'drop-offer') { T.seen = T.offer.at; T.offer = null; T.kept = '\u0000'; T.by = 'user'; saveDraft(); return drawReply(); }
-  if (a === 'post') {
-    const text = ta.value.trim();
-    if (!text || T.sending) return;
-    T.sending = true; clearTimeout(T.saveTimer); drawReply();
-    try {
-      await A.post('/send', { channel: T.channel, ts: d.root, text, confirm: true });
-      T.sending = false; setText('', '', 0);
-      toast('Posted');
-      await loadThread(true);
-      const last = document.querySelector('.msg:last-of-type'); if (last) last.scrollIntoView({ block: 'end' });
-    } catch (err) { T.sending = false; T.confirm = false; T.sendErr = err.message; drawReply(); }
-  }
+  if (a === 'investigate') return investigate(b, d.root, 'thread');
 }
 function startThread() {
-  T.channel = A.params.channel || ''; T.ts = A.params.ts || '';
+  T.channel = A.params.channel || ''; T.ts = A.params.ts || ''; T.io = THREAD_IO;
+  V.msgs = () => (T.data ? T.data.messages : []); V.names = () => (T.data ? T.data.names : {}); V.draw = drawThread;
   app.addEventListener('click', threadClick);
   A.on('link', (l) => l && l.url && linked(l.url));
-  A.on('visible', (v) => { if (v) { wanted().then(showFocus); tickThread(); } });
+  // Back on screen: the message asked for, and what changed meanwhile (a reaction put from the channel's pane).
+  A.on('visible', (v) => { if (v) { wanted().then(showFocus); tickThread(); if (T.data) loadThread(); } });
   if (A.link) { const u = A.link; const m = /\/p(\d+)(\d{6})\/?(?:[?#]|$)/.exec(u); if (m) T.focus = `${m[1]}.${m[2]}`; }
   drawThread();
   loadThread();
@@ -250,6 +300,213 @@ function startThread() {
     } catch {}
   }
   setInterval(tickThread, 4000);
+}
+
+/* ====================================================================== reactions ====================================================================== */
+// A reaction is the user's own, put by a tap and taken back by the same tap: it shows at once, and goes back to
+// what it was when Slack refuses. `at` is when the last one was sent: an answer of Slack's asked for before
+// that does not know of it yet, and is let go.
+const R = { at: 0, ts: '', q: '', custom: null, recent: [], failed: '' };
+async function setReaction(ts, name, on) {
+  const m = V.msgs().find((x) => x.ts === ts);
+  if (!m || !name) return;
+  const before = m.reactions;
+  m.reactions = SL.react(before, name, on);
+  R.at = Date.now();
+  V.draw();
+  try { await A.post('/react', { channel: T.channel, ts, name, on }); R.at = Date.now(); }
+  catch (e) {
+    const now = V.msgs().find((x) => x.ts === ts);
+    if (now) { now.reactions = before; V.draw(); }
+    toast(`${on ? 'Not added' : 'Not taken back'}: ${e.message}`, true);
+  }
+}
+// The list an emoji is picked from: the last ones used, the common ones, the workspace's own; a search by name.
+const peHtml = (e) => `<button type="button" class="pe" data-a="pick" data-name="${esc(e.name)}"${e.own ? ' data-own="1"' : ''} title=":${esc(e.name)}:" aria-label="${esc(e.name)}">${e.own ? SL.emojiHtml(e.name, { emoji: { [e.name]: 1 } }) : e.char}</button>`;
+function drawPicker() {
+  const box = $('#pick .pk-b');
+  if (!box) return;
+  const custom = R.custom || [], own = new Set(custom);
+  const part = (title, list, note = '') => (list.length ? `<h3>${title}</h3><div class="pg">${list.map(peHtml).join('')}</div>${note}` : '');
+  if (R.q) {
+    const hits = SL.findEmoji(R.q, custom);
+    box.innerHTML = hits.length ? `<div class="pg">${hits.map(peHtml).join('')}</div>` : '<p class="dim pk-n">No emoji of that name.</p>';
+    return;
+  }
+  const recent = R.recent.map((name) => (own.has(name) ? { name, own: true } : SL.emoji(name) ? { name, char: SL.emoji(name) } : null)).filter(Boolean);
+  box.innerHTML = part('Recent', recent) + part('Common', SL.common().map(([name, char]) => ({ name, char })))
+    + (R.custom ? part('This workspace', custom.slice(0, 150).map((name) => ({ name, own: true })), custom.length > 150 ? `<p class="dim pk-n">${custom.length - 150} more: search by name.</p>` : '') : `<p class="dim pk-n">${esc(R.failed || 'Loading the workspace\'s emoji…')}</p>`);
+}
+async function openPicker(ts) {
+  closePicker();
+  R.ts = ts; R.q = '';
+  const el = document.createElement('div');
+  el.id = 'pick';
+  el.innerHTML = `<div class="pk-bg" data-a="pick-close"></div><div class="pk" role="dialog" aria-label="Add a reaction"><div class="pk-h"><input type="search" placeholder="Search emoji" aria-label="Search emoji" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="ic" data-a="pick-close" aria-label="Close" title="Close">${IC.x}</button></div><div class="pk-b"></div></div>`;
+  document.body.appendChild(el);
+  const input = $('input', el);
+  input.addEventListener('input', () => { R.q = input.value; drawPicker(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePicker(); else if (e.key === 'Enter' && e.target === input) { const one = $('.pe', el); if (one && R.q) one.click(); } });
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    if (b.dataset.a === 'pick-close') return closePicker();
+    const name = b.dataset.name, at = R.ts;
+    R.recent = [name, ...R.recent.filter((x) => x !== name)].slice(0, 16);
+    A.store.set('recent', R.recent).catch(() => {});
+    // The view learns the name is one of the workspace's own, so it is drawn as its picture.
+    if (b.dataset.own) { const n = V.names(); n.emoji = { ...(n.emoji || {}), [name]: 1 }; }
+    closePicker();
+    setReaction(at, name, true);
+  });
+  drawPicker();
+  if (!A.phone) input.focus();
+  try { const r = await A.store.get('recent'); if (Array.isArray(r)) R.recent = r.filter((x) => typeof x === 'string').slice(0, 16); } catch {}
+  if (!R.custom) { try { R.custom = (await A.get('/emojis')).custom || []; R.failed = ''; } catch (e) { R.failed = `The workspace's emoji did not load: ${e.message}`; } }
+  drawPicker();
+}
+function closePicker() { const el = $('#pick'); if (el) el.remove(); R.ts = ''; }
+// A press on a reaction, or on "add a reaction" → whether this was one.
+function reactClick(b) {
+  if (b.dataset.a === 'rx') { const m = V.msgs().find((x) => x.ts === b.dataset.ts), r = m && m.reactions.find((x) => x.name === b.dataset.name); if (r) setReaction(m.ts, r.name, !r.mine); return true; }
+  if (b.dataset.a === 'rx-add') { openPicker(b.dataset.ts); return true; }
+  return false;
+}
+
+/* ====================================================================== a channel ====================================================================== */
+// A conversation as Slack shows it: the newest message at the bottom, older ones as you go up. It asks Slack
+// for the newest page now and then while it is on screen (C.every, the backend's word), and never marks
+// anything as read.
+const C = { channel: '', data: null, msgs: [], names: { users: {}, channels: {} }, more: false, err: null, job: null, older: false, unseen: 0, stick: true };
+const CHANNEL_IO = {
+  place: 'Message…', aria: 'Message', go: 'Post message', offer: 'The agent left a new draft for this channel.',
+  ask: (d) => `Post this message in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the ${d.channel.kind === 'channel' || d.channel.kind === 'private' ? 'channel' : 'conversation'} sees it, and it cannot be unsent from here.`,
+  draft: (text) => A.post('/channel/draft', { channel: C.channel, text }),
+  send: (text) => A.post('/channel/send', { channel: C.channel, text, confirm: true }),
+  after: () => pollChannel(true, 'bottom'),
+};
+const SYS = /^(channel|group)_(join|leave|topic|purpose|name|archive|unarchive)$/;   // someone came, left, renamed: one line
+const atEnd = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+function chanMsgHtml(m, prev) {
+  const d = C.data;
+  const day = !prev || !SL.sameDay(prev.ts, m.ts) ? `<div class="sep day"><span>${esc(SL.day(m.ts))}</span></div>` : '';
+  if (SYS.test(m.subtype || '')) return `${day}<div class="sys" data-ts="${esc(m.ts)}"><span class="tx">${SL.mrkdwn(m.text, C.names)}</span><time title="${esc(SL.stamp(m.ts))}">${esc(SL.when(m.ts))}</time></div>`;
+  // Its thread, as a pane of its own: how many replies it has; or, for a reply also sent to the channel, the thread it is in.
+  const chip = m.replies ? `<button type="button" class="thr" data-a="thread" data-ts="${esc(m.ts)}">${IC.chat}<b>${m.replies} ${m.replies === 1 ? 'reply' : 'replies'}</b>${m.lastReply ? `<span class="dim">Last reply ${esc(SL.when(m.lastReply))}</span>` : ''}</button>`
+    : m.thread ? `<button type="button" class="thr" data-a="thread" data-ts="${esc(m.thread)}">${IC.chat}<b>Replied in a thread</b><span class="dim">View thread</span></button>` : '';
+  return day + msgHtml(m, C.names, d.channel.label, { after: chip });
+}
+// how: 'bottom' goes to the newest; 'older' keeps what was on screen where it was while a page is put above it;
+// else the place is kept, and a pane that was at the newest stays there.
+function drawChannel(how) {
+  const d = C.data;
+  if (!d) { app.innerHTML = C.err ? failed(C.err) : waitHtml; return; }
+  const topic = SL.plain(d.channel.topic, C.names, 300);
+  const top = `<header class="top"><div class="where"><b>${esc(d.channel.label)}</b><span class="dim topic" title="${esc(topic)}">${d.channel.archived ? 'Archived · ' : ''}${topic ? SL.snippet(d.channel.topic, C.names, 300) : esc(d.team.name)}</span></div>
+    <button type="button" class="ic" data-a="refresh" aria-label="Refresh" title="Refresh">${IC.reload}</button>
+    <a class="btn" data-a="ext" data-outside href="${esc(d.permalink || d.team.url)}" target="_blank" rel="noopener">${IC.ext}<span>Open in Slack</span></a></header>`;
+  const first = !$('.reply');
+  // The box is made once and kept: redrawing the messages must not take the words being typed.
+  if (first) {
+    app.innerHTML = `<div class="head"></div><div class="body"><div class="scr"><div class="msgs"></div></div><button type="button" class="newm" data-a="bottom" hidden>${IC.down}<span>New messages</span></button></div><footer class="reply"></footer>`;
+    $('.scr').addEventListener('scroll', () => {
+      const s = $('.scr');
+      C.stick = atEnd(s);
+      if (C.stick && C.unseen) { C.unseen = 0; $('.newm').hidden = true; }
+      if (s.scrollTop < 150 && C.more && !C.older) loadOlder();
+    }, { passive: true });
+    // A pane at the newest stays there when the room changes under it: a picture arrives, the box below grows,
+    // the pane is resized, a phone's keyboard comes up.
+    const ro = new ResizeObserver(() => { const s = $('.scr'); if (s && C.stick) s.scrollTop = s.scrollHeight; });
+    ro.observe($('.scr')); ro.observe($('.msgs'));
+  }
+  const scr = $('.scr'), was = { top: scr.scrollTop, h: scr.scrollHeight };
+  $('.head').innerHTML = top;
+  drawReply();   // before the place is set: the box takes room from the messages
+  const start = C.more ? `<div class="morel"><button type="button" data-a="older"${C.older ? ' disabled' : ''}>${C.older ? 'Loading…' : 'Load older messages'}</button></div>`
+    : C.msgs.length ? `<div class="sep"><span>The beginning of ${esc(d.channel.label)}</span></div>` : '<div class="empty"><b>Nothing here yet</b><p class="dim">No message in this conversation.</p></div>';
+  $('.msgs').innerHTML = start + C.msgs.map((m, i) => chanMsgHtml(m, C.msgs[i - 1])).join('');
+  if (first || how === 'bottom' || (C.stick && how !== 'older')) { C.stick = true; scr.scrollTop = scr.scrollHeight; }
+  else if (how === 'older') scr.scrollTop = was.top + (scr.scrollHeight - was.h);
+  else scr.scrollTop = was.top;
+  $('.newm').hidden = !C.unseen;
+}
+const addNames = (n) => { for (const k of ['users', 'channels', 'emoji']) if (n && n[k]) C.names[k] = { ...(C.names[k] || {}), ...n[k] }; };
+// The newest page, as Slack has it now: what it says replaces what the pane had of it, and what is new shows.
+function takeChannel(d, how) {
+  const was = JSON.stringify([C.msgs, C.data && C.data.channel, C.names]), end = C.stick;
+  const r = SL.mergeLatest(C.msgs, d, C.more);
+  C.data = d; T.data = d; C.msgs = r.messages; C.more = r.more; C.err = null;
+  addNames(d.names);
+  const theirs = r.fresh.filter((m) => !m.mine).length;
+  if (theirs && !end && how !== 'bottom') C.unseen += theirs;
+  if (how === 'bottom') C.unseen = 0;
+  if (how || was !== JSON.stringify([C.msgs, d.channel, C.names])) drawChannel(how);
+}
+// One ask at a time. `fresh`: Slack itself, not the page kept for a moment; it waits for an ask on its way and
+// then asks again, and says when it failed.
+function pollChannel(fresh, how) {
+  if (C.job) return fresh ? C.job.then(() => pollChannel(fresh, how), () => pollChannel(fresh, how)) : C.job.catch(() => {});
+  const began = Date.now();
+  C.job = (async () => {
+    try {
+      const d = await A.get('/channel', { channel: C.channel, ...(fresh ? { fresh: 1 } : {}) });
+      if (R.at > began) return;   // a reaction was put meanwhile: this answer is older than it
+      const first = !C.data;
+      takeChannel(d, first ? 'bottom' : how);
+      if (!first) return;
+      if (d.draft) setText(d.draft.text, d.draft.by, d.draft.at);
+      T.title = d.channel.label.slice(0, 80);
+      A.setPane({ title: T.title, link: d.permalink || undefined }).catch(() => {});
+      setInterval(() => { if (A.visible && !T.sending) pollChannel().catch(() => {}); }, d.every || 12000);
+    } catch (e) { if (!C.data) { C.err = e; drawChannel(); } else if (fresh) throw e; }
+  })().finally(() => { C.job = null; });
+  return C.job;
+}
+async function loadOlder() {
+  if (C.older || !C.more || !C.msgs.length) return;
+  C.older = true;
+  const b = $('[data-a=older]'); if (b) { b.disabled = true; b.textContent = 'Loading…'; }
+  try {
+    const d = await A.get('/channel', { channel: C.channel, before: C.msgs[0].ts });
+    const have = new Set(C.msgs.map((m) => m.ts));
+    C.msgs = [...d.messages.filter((m) => !have.has(m.ts)), ...C.msgs]; C.more = d.more;
+    addNames(d.names);
+    C.older = false; drawChannel('older');
+  } catch (e) { C.older = false; drawChannel(); toast(e.message, true); }
+}
+async function channelClick(e) {
+  const b = e.target.closest('[data-a]');
+  if (!b || b.disabled) return;
+  const a = b.dataset.a;
+  if (a === 'retry') { if (!/^[CDG][A-Z0-9]{2,24}$/.test(C.channel)) return location.reload(); C.err = null; drawChannel(); return pollChannel(true); }
+  if (!C.data) return;
+  if (reactClick(b) || await replyClick(a)) return;
+  if (a === 'refresh') { try { await pollChannel(true); toast('Up to date'); } catch (err) { toast(err.message, true); } return; }
+  if (a === 'older') return loadOlder();
+  if (a === 'bottom') { C.unseen = 0; C.stick = true; const s = $('.scr'); s.scrollTop = s.scrollHeight; $('.newm').hidden = true; return; }
+  if (a === 'thread') return A.openPane('thread', { channel: C.channel, ts: pOf(b.dataset.ts) }).catch((err) => toast(err.message, true));
+  if (a === 'investigate') { const m = C.msgs.find((x) => x.ts === b.dataset.ts); return investigate(b, (m && m.thread) || b.dataset.ts, 'channel'); }
+}
+async function startChannel() {
+  C.channel = A.params.channel || ''; T.channel = C.channel; T.io = CHANNEL_IO;
+  V.msgs = () => C.msgs; V.names = () => C.names; V.draw = () => drawChannel();
+  app.addEventListener('click', channelClick);
+  if (!C.channel) { app.innerHTML = '<div class="empty"><b>Which channel?</b><p class="dim">An agent opens one with <code>aimeros slack channel &lt;name&gt;</code>, and a click on a channel\'s name or on its link in Slack opens it here.</p></div>'; return; }
+  // Back on screen: what was said meanwhile.
+  A.on('visible', (v) => { if (v && C.data) pollChannel().catch(() => {}); });
+  drawChannel();
+  // Named, not by its id (an old address of Slack's): the id is asked first, and the pane is then that channel's.
+  if (!/^[CDG][A-Z0-9]{2,24}$/.test(C.channel)) {
+    try { C.channel = T.channel = (await A.get('/channel/id', { name: C.channel })).id; A.setPane({ params: { channel: C.channel } }).catch(() => {}); }
+    catch (e) { C.err = e; return drawChannel(); }
+  }
+  pollChannel();
+  // Often, and cheap: the server's own word on the draft (an agent may have left one). Slack is not asked.
+  setInterval(async () => {
+    if (!A.visible || !C.data || T.sending) return;
+    try { takeState(await A.get('/channel/state', { channel: C.channel })); } catch {}
+  }, 4000);
 }
 
 /* ====================================================================== the inbox ====================================================================== */
@@ -354,7 +611,8 @@ async function start() {
     app.addEventListener('click', (e) => { if (e.target.closest('[data-a=retry]')) location.reload(); }, { once: true });
     return;
   }
-  if (A.view === 'inbox') startInbox();
+  if (A.view === 'channel') startChannel();
+  else if (A.view === 'inbox') startInbox();
   else if (A.view === 'search') startSearch();
   else startThread();
 }

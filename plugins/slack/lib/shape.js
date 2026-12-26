@@ -37,7 +37,9 @@ const attachment = (a) => {
 function message(m, me) {
   const files = (Array.isArray(m.files) ? m.files : []).map(file).filter(Boolean);
   const atts = (Array.isArray(m.attachments) ? m.attachments : []).slice(0, 6).map(attachment).filter(Boolean);
-  const bot = m.bot_id || m.subtype === 'bot_message' ? String(m.username || (m.bot_profile && m.bot_profile.name) || 'app') : null;
+  // Whoever `user` names wrote it, even through an app (a message posted with a user's token carries the app's
+  // bot_id and bot_profile too, and Slack still shows the person). Only a message with no user is the app's own.
+  const bot = !m.user && (m.bot_id || m.subtype === 'bot_message') ? String(m.username || (m.bot_profile && m.bot_profile.name) || 'app') : null;
   const icon = m.bot_profile && m.bot_profile.icons ? (m.bot_profile.icons.image_72 || m.bot_profile.icons.image_48 || null) : (m.icons && (m.icons.image_72 || m.icons.image_48)) || null;
   return {
     view: {

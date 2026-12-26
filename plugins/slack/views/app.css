@@ -1,5 +1,6 @@
-/* The Slack views (app.js). Colours are the theme's tokens only (/assets/aimeros-plugin.css has the base). Laid
-   out for a narrow pane first: a phone shows it full screen, a desk beside the chat. */
+/* The Slack views (app.js): a thread, a channel, the inbox, search, and the list an emoji is picked from.
+   Colours are the theme's tokens only (/assets/aimeros-plugin.css has the base). Laid out for a narrow pane
+   first: a phone shows it full screen, a desk beside the chat. */
 html, body { height: 100%; }
 body { padding: 0; overflow: hidden; }
 .app { height: 100%; display: flex; flex-direction: column; min-width: 0; }
@@ -31,8 +32,15 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 .tag { font-size: calc(10px * var(--ts)); font-weight: 700; letter-spacing: .04em; padding: 1px 5px; border-radius: 4px; background: var(--surface-3); color: var(--fg-2); }
 .ib { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 9px; border-color: transparent; background: none; color: var(--fg-3); font-size: calc(12.5px * var(--ts)); font-weight: 600; }
 .ib:hover { color: var(--acc); background: var(--acc-soft); }
+.ib + .ib { margin-left: 0; }
+.ib:not(:has(span)) { width: 36px; padding: 0; justify-content: center; }
 .tx { font-size: calc(14.5px * var(--ts)); line-height: 1.5; overflow-wrap: anywhere; }
 .tx .at { color: var(--acc); background: var(--acc-soft); border-radius: 4px; padding: 0 3px; font-weight: 550; }
+/* a conversation's name opens it */
+[data-chan] { cursor: pointer; }
+[data-chan]:hover { text-decoration: underline; }
+/* an emoji of the workspace's own: a picture the size of a letter */
+.emo { width: 1.35em; height: 1.35em; vertical-align: -0.3em; object-fit: contain; }
 .tx blockquote { margin: 4px 0; padding: 1px 0 1px 10px; border-left: 3px solid var(--line-2); color: var(--fg-2); }
 .tx pre { margin: 6px 0; white-space: pre; }
 .tx code { overflow-wrap: anywhere; }
@@ -51,9 +59,43 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file small { flex: none; }
 .rxs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.rx { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--surface); font-size: calc(12.5px * var(--ts)); color: var(--fg-2); }
+.rx, .rxa { display: inline-flex; align-items: center; gap: 4px; height: 28px; min-height: 0; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--surface); font-size: calc(12.5px * var(--ts)); color: var(--fg-2); cursor: pointer; }
 .rx b { font-weight: 600; }
 .rx.mine { border-color: var(--acc-line); background: var(--acc-soft); color: var(--acc); }
+.rx:hover, .rxa:hover { border-color: var(--acc-line); }
+.rxa { color: var(--fg-3); padding: 0 8px; }
+.phone :is(.rx, .rxa) { height: 34px; padding: 0 11px; }
+
+/* a channel: the newest at the bottom; a message's thread; a line for who came and went; what is new below */
+.body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.where .topic .emo { width: 1.2em; height: 1.2em; }
+.thr { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; margin-top: 6px; padding: 0 11px 0 9px; border-color: transparent; border-radius: 9px; background: none; color: var(--acc); font-size: calc(13px * var(--ts)); max-width: 100%; }
+.thr:hover { background: var(--surface); border-color: var(--line-2); }
+.thr b { font-weight: 650; white-space: nowrap; }
+.thr .dim { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sep.day { padding-top: 10px; }
+.sep.day::before { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.sep.day span { font-weight: 600; color: var(--fg-2); }
+.sys { display: flex; align-items: baseline; gap: 8px; padding: 3px 12px 3px 58px; color: var(--fg-3); }
+.sys .tx { font-size: calc(13px * var(--ts)); }
+.sys time { font-size: calc(12px * var(--ts)); white-space: nowrap; }
+.msgs .morel { padding: 10px 12px 6px; }
+.newm { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 99px; border-color: var(--acc-line); background: var(--acc); color: var(--acc-ink); font-size: calc(13px * var(--ts)); font-weight: 650; box-shadow: 0 6px 18px color-mix(in srgb, #000 28%, transparent); z-index: 2; }
+
+/* the list an emoji is picked from: a sheet over the foot of the pane */
+#pick { position: fixed; inset: 0; z-index: 8; display: flex; flex-direction: column; justify-content: flex-end; }
+.pk-bg { position: absolute; inset: 0; background: color-mix(in srgb, #000 35%, transparent); }
+.pk { position: relative; display: flex; flex-direction: column; max-height: min(70%, 460px); margin: 0 auto; width: min(100%, 520px); border: 1px solid var(--line-2); border-bottom: 0; border-radius: 14px 14px 0 0; background: var(--bg); box-shadow: 0 -8px 28px color-mix(in srgb, #000 30%, transparent); padding-bottom: env(safe-area-inset-bottom); }
+.pk-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.pk-h input { flex: 1; min-width: 0; }
+.pk-h .ic { flex: none; width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.pk-b { overflow-y: auto; overscroll-behavior: contain; padding: 4px 10px 12px; }
+.pk-b h3 { margin: 10px 2px 4px; font-size: calc(11.5px * var(--ts)); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
+.pk-n { margin: 10px 2px; font-size: calc(13px * var(--ts)); }
+.pg { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 2px; }
+.pe { height: 40px; min-height: 0; padding: 0; border-color: transparent; background: none; font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.pe:hover, .pe:focus-visible { background: var(--surface-2); }
+.pe .emo { width: 24px; height: 24px; vertical-align: 0; }
 .sep { display: flex; align-items: center; gap: 10px; padding: 4px 12px; color: var(--fg-3); font-size: calc(12px * var(--ts)); }
 .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 
@@ -87,7 +129,8 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 .rb { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .rh { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; }
 .rh b { font-size: calc(14px * var(--ts)); font-weight: 650; color: var(--hi); }
-.rh .in { font-size: calc(12.5px * var(--ts)); color: var(--fg-2); }
+.rh .in { font-size: calc(12.5px * var(--ts)); color: var(--acc); padding: 6px 4px; margin: -6px -4px; }
+.sn .emo { width: 1.25em; height: 1.25em; }
 .rh time { margin-left: auto; font-size: calc(12px * var(--ts)); color: var(--fg-3); white-space: nowrap; }
 .sn { font-size: calc(13.5px * var(--ts)); line-height: 1.45; color: var(--fg-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .why { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
