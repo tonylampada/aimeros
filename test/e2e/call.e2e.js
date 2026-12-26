@@ -87,6 +87,8 @@ test('over a pane it is an island, and what is pointed at goes to the app', asyn
   await tap('aim');
   const at = await page.locator('#view .pane.on .doc p').first().boundingBox();
   await page.touchscreen.tap(at.x + 40, at.y + at.height / 2 + 56); // a finger aims above itself (pick-in.js)
+  const bar = await page.locator('.pickbar').boundingBox(), isl = await page.locator('#call').boundingBox();
+  assert(bar.y + bar.height < isl.y, 'the island does not cover Use');
   await page.locator('.pickbar button', { hasText: /use/i }).first().tap();
   const [ref] = await posted();
   assert.equal(ref.type, 'call.ref');

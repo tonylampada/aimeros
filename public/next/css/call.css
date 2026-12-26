@@ -3,6 +3,8 @@
 body.oncall:not(.call-typing) #dock,
 body.oncall :is(#island, #island-tab, #island-edge),
 body.oncall #composer #mic { display: none !important; }
+/* the island floats where the picker's Use button would be */
+body.oncall .pickbar { top: 10px; bottom: auto; }
 body.oncall #newpill { bottom: calc(var(--dockh, 0px) + var(--callh, 0px) + 10px); }
 body.oncall:not(.call-typing) #newpill { bottom: calc(var(--callh, 0px) + 10px); }
 
