@@ -25,9 +25,13 @@ const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // asked for nothing gets no `allow` at all. "motion" is the tilt of the device: the three sensors an
 // orientation event is made of. `*` because the frame's origin is opaque (the sandbox), and an allowlist of
 // origins never matches an opaque one.
-const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'] };
+// "geolocation" and "wake-lock" get the browser's own feature too, for a browser that gives it to a frame with
+// an opaque origin; the way that always works is the bridge (A.position, A.wakeLock), where this page asks the
+// device and hands the answer on. "speech" is the bridge alone (A.say): the app's own voice.
+const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [] };
 export const allowFor = (view) => ((view && view.permissions) || []).flatMap((x) => ALLOW[x] || []).map((f) => `${f} *`).join('; ');
-const PERMISSION_WORDS = { motion: "Reads the device's tilt" };
+const PERMISSION_WORDS = { motion: "Reads the device's tilt", geolocation: "Reads the device's location", 'wake-lock': 'Keeps the screen on', speech: "Speaks with AimerOS's voice" };
+const SAY_MAX = 400; // characters a view may have read aloud at a time (A.say)
 
 // JSON in, JSON out, and no toast: the view decides what a refusal means.
 async function send(method, path, body) {
@@ -207,6 +211,51 @@ export function mount(AM) {
   }
   addEventListener('pagehide', () => { for (const [frame, mine] of streams) for (const sid of [...mine.keys()]) dropStream(frame, sid); });
 
+  // ---------- the device, for a view that asked (docs/plugins.md, "Device permissions") ----------
+  // A frame with an opaque origin is not given the position or the screen lock by every browser, so this page
+  // asks the device and hands the answer to the view: only to a view whose manifest names the permission, and
+  // only while its pane is the one showing. Nothing is asked of the device while no such view is on screen.
+  const may = (hit, name) => { if (!((hit.v.permissions || []).includes(name))) throw new Error(`this view did not ask for "${name}" (views.${hit.t.view}.permissions in plugin.json)`); };
+  const geoWant = new Map(); // frame -> { high }: the views that asked to be told the position
+  let geoWatch = null, geoHigh = false;
+  const GEO_CODES = { 1: 'denied', 2: 'unavailable', 3: 'timeout' };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  function geoSync() {
+    for (const f of [...geoWant.keys()]) if (!f.isConnected) geoWant.delete(f);
+    const live = [...geoWant].filter(([f]) => shown(f)), high = live.some(([, w]) => w.high);
+    if (geoWatch != null && (!live.length || high !== geoHigh)) { navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
+    if (!live.length || geoWatch != null) return;
+    geoHigh = high;
+    geoWatch = navigator.geolocation.watchPosition((p) => {
+      const c = p.coords, fix = { lat: c.latitude, lon: c.longitude, accuracy: num(c.accuracy), heading: num(c.heading), speed: num(c.speed), altitude: num(c.altitude), at: p.timestamp || Date.now() };
+      for (const f of geoWant.keys()) if (shown(f)) post(f, { event: 'position', data: fix });
+    }, (e) => {
+      const err = { code: GEO_CODES[e.code] || 'unavailable', message: e.message || '' };
+      for (const f of geoWant.keys()) if (shown(f)) post(f, { event: 'positionError', data: err });
+    }, { enableHighAccuracy: high, maximumAge: 1000, timeout: 60000 });
+  }
+  // The screen stays on while a view that asked is showing. The browser lets go of the lock when the page is
+  // hidden; it is taken again when the page shows.
+  const wakeWant = new Set(); // the frames that asked
+  let wake = null, wakeAsking = false;
+  const wakeTold = new WeakMap();
+  const tellWake = () => { for (const f of wakeWant) { const held = !!wake && shown(f); if (wakeTold.get(f) !== held) { wakeTold.set(f, held); post(f, { event: 'wakeLock', data: held }); } } };
+  async function wakeSync() {
+    for (const f of [...wakeWant]) if (!f.isConnected) wakeWant.delete(f);
+    const need = [...wakeWant].some(shown);
+    if (!need && wake) { const w = wake; wake = null; w.release().catch(() => {}); }
+    if (need && !wake && !wakeAsking && navigator.wakeLock) {
+      wakeAsking = true;
+      try {
+        const w = await navigator.wakeLock.request('screen');
+        w.addEventListener('release', () => { if (wake === w) { wake = null; tellWake(); } });
+        if ([...wakeWant].some(shown)) wake = w; else w.release().catch(() => {});
+      } catch {} finally { wakeAsking = false; }
+    }
+    tellWake();
+  }
+  const deviceSync = () => { geoSync(); wakeSync(); };
+
   // ---------- the bridge ----------
   const storeOf = (id) => { try { const v = JSON.parse(localStorage.getItem(`aimeros.plugin.${id}`) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
   async function handle(m, { pane, space, hit, frame }) {
@@ -214,6 +263,7 @@ export function mount(AM) {
     switch (m.type) {
       case 'hello': {
         for (const sid of [...(streams.get(frame) || new Map()).keys()]) dropStream(frame, sid); // a page loaded again
+        if (geoWant.delete(frame) | wakeWant.delete(frame)) deviceSync();
         said.add(frame);
         told.set(frame, JSON.stringify(convFor(space)));
         const came = arriving.get(pane.url);
@@ -302,6 +352,28 @@ export function mount(AM) {
         await send('POST', '/api/send', { t: conv.address, text });
         return true;
       }
+      // The device's position, told as it changes (`position` events) while this pane is showing.
+      case 'position.start':
+        may(hit, 'geolocation');
+        if (!navigator.geolocation) throw Object.assign(new Error('this browser gives no location'), { status: 501 });
+        geoWant.set(frame, { high: m.high !== false });
+        geoSync();
+        return true;
+      case 'position.stop': geoWant.delete(frame); geoSync(); return true;
+      // The screen kept on while this pane is showing. → whether it is held now.
+      case 'wakeLock.request':
+        may(hit, 'wake-lock');
+        wakeWant.add(frame);
+        await wakeSync();
+        return !!wake && shown(frame);
+      case 'wakeLock.release': wakeWant.delete(frame); wakeTold.delete(frame); await wakeSync(); return true;
+      // A line read aloud in the app's own voice (the space's). → false when it will not be heard: during a
+      // native call the app's voices are off, and the agent is the one that speaks.
+      case 'say': {
+        may(hit, 'speech');
+        const text = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, SAY_MAX);
+        return !!text && !!AM.speech && AM.speech.say(`plugin:${id}`, text, space.id);
+      }
       default: throw new Error(`the bridge has no "${m.type}"`);
     }
   }
@@ -324,6 +396,7 @@ export function mount(AM) {
   const seen = new WeakMap(); // frame -> the last `visible` it was told
   function tellVisible() {
     for (const f of frames()) { const v = shown(f); if (seen.get(f) !== v) { seen.set(f, v); post(f, { event: 'visible', data: v }); } }
+    if (geoWant.size || wakeWant.size) deviceSync();
   }
   const soon = () => setTimeout(tellVisible, 0); // after panes.js drew
   const told = new WeakMap(); // frame -> the conversation it was last told, as text

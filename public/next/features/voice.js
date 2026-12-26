@@ -70,7 +70,9 @@ export function initVoice(AM) {
     const start = revision;
     request('/api/settings').then(data => { if (revision === start) update(data); }).catch(() => {});
   }
-  AM.speech = { hold: on => speech.hold(on) };
+  // `say`: a line read aloud for someone other than the chat (a plugin's view, through the bridge). → whether it
+  // will be heard: not during a native call, where the app is the one that speaks.
+  AM.speech = { hold: on => speech.hold(on), say: (key, text, space) => { if (held || !stripForSpeech(text)) return false; speech.enqueue(key, text, space); return true; } };
   AM.on('live', m => { if (m.type === 'settings') update(m.settings); });
   AM.on('conn', up => { if (up) load(); });
   load();

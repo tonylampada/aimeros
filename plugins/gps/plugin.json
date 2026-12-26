@@ -1,0 +1,45 @@
+{
+  "id": "gps",
+  "name": "GPS",
+  "version": "0.1.0",
+  "icon": "nav",
+  "description": "A map you drive by while talking to the agent: your position, a route with turn-by-turn, search, pins. The agent sees where you are and sets the route.",
+  "help": "SETUP.md",
+  "settings": {
+    "profile": { "type": "select", "label": "Travel by", "options": [{ "value": "car", "label": "Car" }, { "value": "bike", "label": "Bicycle" }, { "value": "foot", "label": "On foot" }], "default": "car", "description": "What the routing server plans for. A server that has only cars plans for a car whatever is chosen here." },
+    "headingUp": { "type": "boolean", "label": "Turn the map the way you go", "default": true, "description": "While the map follows you, the way ahead is up. Off: north is always up." },
+    "night": { "type": "select", "label": "Dark map", "options": [{ "value": "auto", "label": "With a dark theme" }, { "value": "on", "label": "Always" }, { "value": "off", "label": "Never" }], "default": "auto", "description": "The map's own pictures are light: a dark one is the same pictures turned dark in the pane." },
+    "mapScale": { "type": "select", "label": "Map labels", "options": [{ "value": "auto", "label": "Follow the text size" }, { "value": "normal", "label": "Normal" }, { "value": "large", "label": "Large" }], "default": "auto", "description": "Large draws the map at twice the size, so the names of streets read from a car mount; they are a little soft." },
+    "units": { "type": "select", "label": "Distances", "options": [{ "value": "metric", "label": "Metres and kilometres" }, { "value": "imperial", "label": "Feet and miles" }], "default": "metric" },
+    "lang": { "type": "select", "label": "Directions in", "options": [{ "value": "en", "label": "English" }, { "value": "pt", "label": "Português" }], "default": "en", "description": "The language of the turns: on the map, said aloud, and told to the agent." },
+    "keepAwake": { "type": "boolean", "label": "Keep the screen on", "default": true, "description": "While the pane is on screen and you follow a route or your position. The browser lets go of it when the page is hidden." },
+    "tell": { "type": "select", "label": "Tell the agent", "options": [{ "value": "turns", "label": "Turns ahead, a new route, the arrival" }, { "value": "events", "label": "A new route and the arrival only" }, { "value": "off", "label": "Nothing" }], "default": "turns", "description": "A short line typed into the conversation of the agent that opened the map or set the route, only while the map follows you. In a voice call the agent is the one that says the turns." },
+    "tellAhead": { "type": "select", "label": "Tell a turn", "options": [{ "value": "500", "label": "Up to 500 m ahead" }, { "value": "1000", "label": "Up to 1 km ahead" }, { "value": "2000", "label": "Up to 2 km ahead" }], "default": "1000", "description": "About a minute before the turn at your speed, never further ahead than this." },
+    "speak": { "type": "boolean", "label": "Spoken turn cues", "default": false, "description": "The pane says the turns in AimerOS's own voice. Silent during a voice call of the native app, where the agent speaks; while the pane speaks, the turns are not told to the agent." },
+    "tileServer": { "type": "string", "label": "Tile server", "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "description": "Where the map's pictures come from: an address with {z}, {x} and {y}. Asked by this machine, kept for a week. It learns which parts of the map you look at." },
+    "attribution": { "type": "string", "label": "Map credit", "default": "© OpenStreetMap contributors", "description": "Shown in a corner of the map, as the tile server's terms ask." },
+    "geocoder": { "type": "select", "label": "Geocoder", "options": [{ "value": "nominatim", "label": "Nominatim" }, { "value": "photon", "label": "Photon" }], "default": "nominatim", "description": "The kind of server that turns words into places and a point into an address." },
+    "geocodeServer": { "type": "string", "label": "Geocoding server", "default": "https://nominatim.openstreetmap.org", "description": "It learns what you search for, and your position when an agent asks where you are or you hold a finger on the map." },
+    "routeServer": { "type": "string", "label": "Routing server", "default": "https://routing.openstreetmap.de/routed-{profile}", "description": "A server that speaks OSRM's API. {profile} becomes car, bike or foot. It learns your position and your destination each time a route is worked out." },
+    "poiServer": { "type": "string", "label": "Places server", "default": "https://overpass-api.de/api/interpreter", "description": "An Overpass server, for \"fuel near me\". It learns your position, or the line of your route. Empty: the geocoder is asked instead." },
+    "contact": { "type": "string", "label": "Contact", "placeholder": "you@example.com, or a web address", "description": "Added to the name this plugin gives the servers above (\"AimerOS-GPS\"), so whoever runs them can reach you instead of blocking you. Their rules ask for it when you use them a lot. Empty: nothing of yours is sent." },
+    "tileCacheMB": { "type": "number", "label": "Tile cache (MB)", "default": 200, "description": "How much of the map is kept on this machine. The oldest pictures go first." }
+  },
+  "contributes": {
+    "views": {
+      "map": { "title": "GPS", "icon": "nav", "launcher": true, "description": "The map: where you are, the route, the next turn", "permissions": ["geolocation", "wake-lock", "speech"] }
+    },
+    "backend": "backend.js",
+    "cli": {
+      "verbs": {
+        "open": { "usage": "aimeros gps open", "description": "Open the map beside the conversation" },
+        "where": { "usage": "aimeros gps where", "description": "Where the user is: position, address, speed, heading, the route, the next turn, the ETA" },
+        "route": { "usage": "aimeros gps route <destination | lat,lon>", "description": "Set the destination: the route is drawn in the pane" },
+        "near": { "usage": "aimeros gps near \"<what>\"", "description": "Places near the position, or along the route when there is one, as numbered pins" },
+        "pin": { "usage": "aimeros gps pin <lat,lon> \"<label>\"", "description": "Put a pin on the map" },
+        "clear": { "usage": "aimeros gps clear [route | pins]", "description": "Take the route and the pins away" }
+      }
+    },
+    "skill": "SKILL.md"
+  }
+}

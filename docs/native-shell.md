@@ -40,3 +40,11 @@ One message, sent whole after every change:
 ## What the user sees
 
 The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
+
+## What the page cannot do in the app
+
+Known limits of the page inside the app's web view, as the app is today. They matter to a plugin's view that uses the device (`docs/plugins.md`, "Device permissions"); Safari has none of them.
+
+- **No position.** The app does not declare the use of the location to iOS (`NSLocationWhenInUseUsageDescription`), so `navigator.geolocation` in its web view gives none, and `A.position` in a view reports an error. The GPS plugin's map opens and shows the route and what another device posted, but not where this phone is.
+- **The screen may go dark.** The app does not hold the screen on (`isIdleTimerDisabled`), and whether its web view grants `navigator.wakeLock` is not known; a view that asks through `A.wakeLock` is told whether it is held.
+- **During a call the page is mute and deaf**: the app suspends the page's audio and video and refuses it the microphone and the camera, since the call has them. `A.say` in a view answers `false` then; what must be said is said by the agent.

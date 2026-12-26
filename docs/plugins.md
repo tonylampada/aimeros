@@ -25,7 +25,7 @@ Read this before enabling a plugin you did not write.
 - **A backend is code that runs inside the AimerOS server, as you.** It can read your files and run programs. An enabled plugin with a backend is as trusted as any program you start. Settings → Plugins asks before it enables one of your own plugins that has a backend.
 - **A view is boxed in.** It runs in a sandboxed iframe with an origin of its own: it cannot read the app's page, its storage or cookies, and it cannot call the app's API. It reaches AimerOS only through the bridge below, and the app answers each call for the plugin the pane belongs to: a view cannot call another plugin's routes or name another plugin's files.
 - **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
-- **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today there is one: `motion`. Settings → Plugins says what each view asked for.
+- **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today: `motion`, `geolocation`, `wake-lock` and `speech` (see "Device permissions"). Settings → Plugins says what each view asked for.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
 - **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
 - **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
@@ -145,6 +145,9 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
 | `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
+| `await A.position.start({ highAccuracy })`, `A.position.stop()` | The device's position, read by the app's page and handed to the view as `position` events (`{ lat, lon, accuracy, heading, speed, altitude, at }`; what the device does not say is `null`) while this pane is the one showing; `positionError` says `{ code: 'denied' \| 'unavailable' \| 'timeout' }`. Needs `geolocation`. See "Device permissions". |
+| `await A.wakeLock.request()`, `A.wakeLock.release()` | The screen stays on while this pane is showing → `true` when it is held now. A `wakeLock` event says when that changes. Needs `wake-lock`. |
+| `await A.say(text)` | Reads a short line aloud in the app's own voice (the space's) → `false` when it will not be heard, as during a call. Needs `speech`. |
 | `A.refFor = (el) => …` | Yours to set: what a thing in the view is, when the user points at it. See "What the user points at". |
 | `A.sendToConversation(text)` | Puts text in the composer of the open conversation. The user sends it. |
 | `await A.notifyAgent(text)` | Sends text to the agent after the user confirmed in a dialog → `true` or `false`. |
@@ -169,12 +172,35 @@ A view's frame gets nothing of the device by default. A view that needs somethin
 | Name | What the view may do | What the frame gets |
 |---|---|---|
 | `motion` | Read the tilt of the device: `deviceorientation` and `devicemotion` events. | `allow="accelerometer *; gyroscope *; magnetometer *"` |
+| `geolocation` | Know where the device is: `A.position.start()` and the `position` events. | `allow="geolocation *"`, and the bridge's `A.position` |
+| `wake-lock` | Keep the screen on while its pane shows: `A.wakeLock.request()`. | `allow="screen-wake-lock *"`, and the bridge's `A.wakeLock` |
+| `speech` | Say a line aloud in the app's voice: `A.say(text)`. | Nothing on the frame; the bridge's `A.say` |
 
 - A name AimerOS does not know is an error in Settings → Plugins, and the view is not offered. There is no way to ask for "everything".
 - The page in Settings → Plugins shows it beside the view ("Reads the device's tilt"), before the plugin is turned on.
 - The browser still has the last word. On an iPhone the view must call `DeviceOrientationEvent.requestPermission()` from a tap, and the person answers once; do it on the button that starts the thing (a "Begin"), never on load. Where the call does not exist (Android, a desktop) the events just arrive, or never do: treat silence as "no sensor" and keep another way to steer.
 - The allowance is `*` because a view's origin is opaque (the sandbox) and no list of origins matches an opaque one. It follows the frame, so a view that sends its own frame to another site hands that site the same sensors: do not navigate the frame away.
 - A reading is in the device's axes, not the screen's: turn it by `screen.orientation.angle` (`plugins/fly/views/tilt.js` does, and measures a lean from a neutral hold).
+
+### The position, the screen and the voice come through the app
+
+A view's frame has an opaque origin, and no browser promises a permission prompt, a remembered answer or a screen lock to one. So for these three the frame's `allow` is given too, but **the way that works everywhere is the bridge**: the app's own page asks the browser, once, under the app's address, and passes the result to the views that asked for it.
+
+```js
+await A.position.start();                       // the browser's prompt, if it was never answered, is for the AimerOS site
+A.on('position', (fix) => draw(fix));           // { lat, lon, accuracy, heading, speed, altitude, at }
+A.on('positionError', ({ code }) => say(code)); // 'denied' | 'unavailable' | 'timeout'
+const held = await A.wakeLock.request();        // the screen stays on while this pane shows
+const heard = await A.say('In 300 metres, turn left.');
+```
+
+- **Only for a view that asked.** A call from a view without the name in its `permissions` throws: `this view did not ask for "geolocation" (views.<name>.permissions in plugin.json)`.
+- **Only while its pane is the one showing.** The app keeps one `watchPosition` for all the views that asked and drops it the moment none of them is on screen (another pane in front, another space, the phone on the chat, the tab in the background); it starts again when one shows. Nothing is read for a pane nobody sees, and there is no reading in the background: a locked phone sends no position.
+- **A fix is the device's own words.** `heading` and `speed` are `null` on most desktops and while standing still; a view that needs them works them out from two fixes (`plugins/gps/views/map.js` does).
+- **The position needs HTTPS** (or `localhost`): a browser gives none to a page served over plain HTTP, and `A.position.start()` throws with status 501 when the browser has no geolocation at all.
+- **The screen lock is the page's, not the view's.** It is taken when a view that asked is showing, let go when none is, and taken again when the page comes back from the background (a browser drops it then). `A.wakeLock.request()` answers `false` where the browser has none or refuses it (low battery, a power-saving mode); the `wakeLock` event says when it changes.
+- **`A.say` is the app's voice, with the app's rules**: the voice and speed of the pane's space, in the app's queue, at most 400 characters. It answers `false` when nothing will be heard: during a call held by the iPhone app the page is mute, so the view should fall back to something else (the GPS plugin tells the agent, which is the one speaking then). It is for a line now and then, not for reading a page.
+- **In the iPhone app** the position is not given yet: the app does not declare the use of the location to iOS, so its page gets none (see `docs/native-shell.md`, "What the page cannot do in the app"). Use Safari for a view that needs it.
 
 ## What the user points at
 
@@ -620,3 +646,35 @@ aimeros browser status          # running or not, the profile, the tabs
 - **Safety.** The port is bound to 127.0.0.1. `/watch`, `/input`, `/pick`, `/nav`, `/tab`, `/tabs/*`, `/follow`, `/size`, `/dialog` and `/start` refuse a request without a browser's `Origin`: an agent has the debugging port and gets nothing more through the pane's routes. Nothing a page shows and nothing typed is logged. The profile keeps the logins made in it.
 
 **Its tests** (`test/plugin-browser.test.js`, `test/e2e/plugin-browser.e2e.js`) start a real headless Chrome on a port of their own (`AIMEROS_BROWSER_PORT`, `AIMEROS_BROWSER_BIN`), drive it with Playwright over CDP as an agent would, and open only pages the test serves. `AIMEROS_BROWSER_PROFILES` names stand-in profile folders ("chrome=/a/dir:brave=/b/dir"); under a test with none named, no profile of the user's is looked for at all.
+
+## The GPS plugin
+
+Built in, off by default. A map that knows where the device is, for a phone in a car mount with a conversation going: the user drives and talks, the agent sees where they are (`aimeros gps where`), sets the route and the pins, and is told the turn ahead in one short line so that it can say it. It is the pattern for a view that needs the device (the three permissions above), and for a backend that stands between a view and other people's servers.
+
+```sh
+aimeros gps open                       # the map, beside the conversation
+aimeros gps where                      # position, address, speed, heading, age of the fix; the route, the next turn, the ETA; the pins
+aimeros gps route <destination | lat,lon>   # words are searched near the user; the route is drawn and followed
+aimeros gps near "<what>"              # fuel, pharmacy, café…: along the route ahead, or around the position; numbered pins
+aimeros gps pin <lat,lon> "<label>"    # a pin of the agent's own
+aimeros gps clear [route|pins]         # ends the route, takes the pins off, or both
+```
+
+- **The map** (`views/map.js`) is [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause, copied into `views/vendor/leaflet/` with its licence) over raster tiles. While it follows, the way ahead is up: the map is a square big enough to cover the pane at any angle, turned by CSS around the device's mark, which sits low on the pane so that the road ahead shows. Leaflet knows nothing of the turn, so its own drag and zoom are off and the view has its own: drag (which lets go of the following), pinch, wheel, double tap, the two zoom buttons, and a finger held on a place. One angle (`--rot`, a registered CSS property) turns the map one way and the pins' labels the other, so they stay upright.
+- **Follow or look around.** The arrow button follows the device; a drag lets go and north goes up. On a route, while the device moves and the user has not touched the map for 20 seconds, it takes the following back.
+- **Heading and speed** are the device's when it gives them, else read from the last two fixes more than a few metres apart. A reading that would mean more than 90 m/s is a jump, not a move.
+- **A destination**: the search (the "Where to?" button), a finger held on the map (the place gets its address and a card: Go here, Pin), a pin's card, or the agent's `route`. The route is a line, a banner with the next turn and its distance in large type, the arrival time with the time and distance left, and the list of turns (a press on the banner or on the time). A press on a turn shows where it is.
+- **Off the route**: three fixes in a row farther from the line than the reading's own doubt allows, over at least 5 seconds, and a new route is asked for from where the device is; not more than one every 15 seconds.
+- **The backend holds the latest fix in memory** (`POST /fix` from the pane, one a second at most, only from a browser) and the trip in `trip.json` in the plugin's data folder: the destination and the pins, never the route (it starts where the user was) and never a position. Nothing of either is logged. After a restart the route is worked out again from the next fix. A pane on another device shows the fix the moving one posted, marked as another device's.
+- **Every call to another server is the backend's** (`lib/osm.js`), never the view's: a view's frame sends no `Referer`, which OpenStreetMap's tile servers require, and a view that fetched tiles itself would show the user's address to whoever serves them on every pan. Tiles come from `GET /api/plugins/gps/tile/<z>/<x>/<y>.png`: kept on disk for a week (`tiles/` in the data folder, up to the "Tile cache" setting), at most four asked for at once. Searches, addresses, routes and places are one call at a time to each host with 1.1 seconds between, and an answer is kept for an hour. Every call names itself `AimerOS-GPS/<version>`, with the "Contact" setting when the user filled it in, and nothing else of the user.
+- **The servers are settings**, with public ones as defaults that ask for no key: tiles from OpenStreetMap, search and addresses from Nominatim (or Photon), routes from the OSRM that FOSSGIS runs (`{profile}` in the address is `car`, `bike` or `foot`), places from Overpass. `SETUP.md` says what each one receives, their usage rules, and how to point the plugin at servers of the user's own. Only OSRM's route format is read today.
+- **What the agent is told** (`ctx.tell`, lines that start with `🧭 GPS:`), and only while the map is following: the turn about a minute ahead (never less than 300 m, never more than the "Tell a turn" setting, with the turn after it when that one follows at once), a new route after leaving the old one, and the arrival. Each once. They go to the agent that opened the pane, else to the one whose verb set the route; a route the user set alone tells nobody. "Tell the agent" chooses turns and events, events only, or nothing.
+- **Spoken turn cues** (off by default) are the pane's own, through `A.say`: the turn ahead and again at the turn. While they are heard the agent is not told the turns too; during a call held by the iPhone app the page is mute, `A.say` answers `false`, and the turns go to the agent, which is the voice then.
+- **The screen stays on** (`A.wakeLock`) while the map follows or a route is under way: the "Keep the screen on" setting.
+- **Pointing** (◎): a place of the map ("GPS · -0.00120, 0.00340", with how far and which way from the position, and where on the route), a pin, the destination, the device's own mark, a turn of the list or the banner ("GPS · turn 2 of 4 · Turn left onto …"), a place found by the search. The map is many pictures, so while the target is on the view lays a small mark where the pointer aims and tells the target to look again, as the Browser plugin does.
+- **No link leaves the pane.** A tap that opened a browser would take the map away from a driver; the attribution is text.
+- **Night and size.** "Dark map" follows the app's theme, or is always on or off (the same tiles under a filter, not fetched again). "Map labels" draws the tiles larger when the user's text size is 125% or more, so street names grow with the rest.
+
+Its settings: "Travel by", "Turn the map the way you go", "Dark map", "Map labels", "Distances", "Directions in" (English or Portuguese), "Keep the screen on", "Tell the agent", "Tell a turn", "Spoken turn cues", the four servers and the geocoder's kind, "Map credit", "Contact" and "Tile cache (MB)".
+
+**Its tests** (`test/plugin-gps.test.js`, `test/e2e/plugin-gps.e2e.js`) use a made-up town on an empty sea and a stand-in for all four servers (`test/fixtures/gps/fake-osm.js`); the device's position in the browser is Playwright's. No test calls a public server, and no place in them is anybody's. `AIMEROS_GPS_PACE_MS` is the pause between two calls to a host, and `AIMEROS_GPS_OFF_MS`, `AIMEROS_GPS_REROUTE_MS` and `AIMEROS_GPS_TELL_MS` shorten the waits before a new route and between two turns told. `window.__gps` in the view says what it holds and where a place is on the screen.

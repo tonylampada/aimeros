@@ -5,7 +5,7 @@
 //   const A = window.aimeros;
 //   await A.ready;                         // → { plugin, view, params, settings, theme, textScale, space, pane, phone, visible }
 //   A.params, A.settings, A.theme, A.textScale, A.space, A.pane, A.plugin, A.phone, A.visible   // the same, kept current
-//   A.on('theme' | 'textScale' | 'settings' | 'visible' | 'file' | 'link' | 'conv', fn)
+//   A.on('theme' | 'textScale' | 'settings' | 'visible' | 'file' | 'link' | 'conv' | 'position' | 'positionError' | 'wakeLock', fn)
 //   A.conv                                 // { terminal, title }: the conversation on screen in this space, or null
 //   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
@@ -21,6 +21,11 @@
 //   await A.file.write(text, version)      // → { version }; throws with .status 409 when the file changed meanwhile
 //   A.sendToConversation('text')           // puts the text in the composer of the open conversation, unsent
 //   await A.notifyAgent('text')            // sends it to the agent, after the user confirmed → true or false
+//   await A.position.start({ highAccuracy })   // needs "geolocation" in the view's permissions: then
+//   A.on('position', (fix) => …)           // { lat, lon, accuracy, heading, speed, altitude, at } as the device moves,
+//   A.on('positionError', ({ code }) => …) // or 'denied' | 'unavailable' | 'timeout'; A.position.stop() ends it
+//   await A.wakeLock.request()             // needs "wake-lock": the screen stays on while this pane shows → held or not
+//   await A.say('In 300 metres, turn left')      // needs "speech": read aloud in the app's voice → false when it is not
 //   A.refFor = (el) => ({ el, kind, label, text, url })           // yours to set: what a thing is when the user
 //                                          // points at it with the pane's target (pick-in.js reads it; an element
 //                                          // can also carry data-aimeros-ref='{"kind":…,"label":…}')
@@ -124,6 +129,11 @@
     file: { read: () => call('file.read', {}), write: (text, version, force) => call('file.write', { text, version, force: !!force }) },
     sendToConversation: (text) => call('sendToConversation', { text: String(text) }),
     notifyAgent: (text) => call('notifyAgent', { text: String(text) }),
+    // The device, through the app's page (docs/plugins.md, "Device permissions"): each needs its name in the
+    // view's `permissions`. The position comes as `position` events, only while this pane is the one showing.
+    position: { start: (o) => call('position.start', { high: !o || o.highAccuracy !== false }), stop: () => call('position.stop', {}) },
+    wakeLock: { request: () => call('wakeLock.request', {}), release: () => call('wakeLock.release', {}) },
+    say: (text) => call('say', { text: String(text) }),
   });
   // A link in the view to an address a plugin takes opens as that plugin's view. Cmd or Ctrl+click, a link
   // inside [data-outside] and a click the view already dealt with are left alone.
