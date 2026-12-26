@@ -403,7 +403,7 @@ exports.cli = async (verb, { args }, ctx) => {
       try { const r = await send('Page.navigate', { url: href }, sessionId); if (r.errorText && !/ERR_ABORTED/.test(r.errorText)) throw ctx.fail(502, `could not open ${href}: ${r.errorText}`); }
       finally { quiet(send('Target.detachFromTarget', { sessionId })); }
     }
-    return { open: { view: 'live', params: {}, title: 'Browser' }, out: href ? [`${href} is open in the shared browser (${chrome.endpoint})`] : [`the shared browser is at ${chrome.endpoint}`] };
+    return { open: { view: 'live', params: {}, title: 'Agent browser' }, out: href ? [`${href} is open in the shared browser (${chrome.endpoint})`] : [`the shared browser is at ${chrome.endpoint}`] };
   }
 };
 

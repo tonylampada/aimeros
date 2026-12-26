@@ -20,7 +20,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 test('the manifest holds: one view in the launcher that asks for motion, a verb, six settings', () => {
   const { manifest: m, errors } = plugins.validate(JSON.parse(fs.readFileSync(path.join(DIR, 'plugin.json'), 'utf8')), DIR);
   assert.deepStrictEqual(errors, []);
-  assert.deepStrictEqual(m.views.fly, { title: 'Fly', entry: 'fly.html', icon: 'globe', description: 'Fly With Me: a bird over an endless world, with music', file: false, launcher: true, permissions: ['motion'] });
+  assert.deepStrictEqual(m.views.fly, { title: 'Fly', entry: 'fly.html', icon: 'bird', description: 'Fly With Me: a bird over an endless world, with music', file: false, launcher: true, permissions: ['motion'] });
   assert.deepStrictEqual(Object.keys(m.settings), ['tilt', 'tiltInvert', 'music', 'musicStyle', 'musicIntensity', 'renderer']);
   assert.strictEqual(m.settings.tilt.default, true);
   assert.deepStrictEqual([m.settings.music.default, m.settings.musicStyle.default, m.settings.musicIntensity.default], [true, 'cold-sleep', 'calm'], 'the music as Infinitary starts it, with nobody working');

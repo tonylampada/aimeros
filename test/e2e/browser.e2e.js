@@ -1,4 +1,4 @@
-// The browser pane in a real browser: the Browser tile's start page, going to an address, the editable address line.
+// The browser pane in a real browser: the Web page tile's start page, going to an address, the editable address line.
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
@@ -21,7 +21,7 @@ test.after(async () => { if (t) await t.stop(); site.close(); });
 
 const frameText = () => page.frameLocator('#view .pane.on iframe').locator('h1').textContent();
 
-test('the Browser tile opens a start page; an address turns it into the page', async () => {
+test('the Web page tile opens a start page; an address turns it into the page', async () => {
   await page.click('.pempty [data-kind="browser"]');
   await page.waitForSelector('#view .pane.on .bstart .bgo input');
   assert.equal(await page.locator('#addr .src').textContent(), 'New page');
@@ -50,7 +50,7 @@ test('the address line goes elsewhere in the same pane; a refusing site gets the
   assert.equal(await page.inputValue('#addr input[data-nav]'), `${siteUrl}/deny`);
 });
 
-test('the next Browser opens a fresh start page that lists recent addresses; one click goes there', async () => {
+test('the next Web page opens a fresh start page that lists recent addresses; one click goes there', async () => {
   await page.click('#panestrip [data-add]');
   await page.click('#adder [data-kind="browser"]');
   await page.waitForSelector('#view .pane.on .brecent .brow');

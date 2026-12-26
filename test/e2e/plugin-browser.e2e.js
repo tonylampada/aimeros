@@ -252,7 +252,7 @@ test('the target: pointing at the picture names the element under the point', as
   await shot('05-pick');
   await page.mouse.click(at.x, at.y);
   const ref = await until(() => page.evaluate(() => window.__refs[0]), 'a reference');
-  assert.strictEqual(ref.label, 'Browser · Alpha page · button "Go now"');
+  assert.strictEqual(ref.label, 'Agent browser · Alpha page · button "Go now"');
   assert.strictEqual(ref.kind, 'element');
   assert.match(ref.text, /selector: #go/);
   assert.strictEqual(ref.url, base + '/a');
@@ -331,11 +331,11 @@ test('a phone: a tap is a click, a drag scrolls, two fingers zoom the picture, t
   await touch('touchStart', [[bt.x, bt.y + AIM + 80]]);
   for (let i = 1; i <= 4; i++) { await touch('touchMove', [[bt.x, bt.y + AIM + 80 - 20 * i]]); await sleep(30); }
   await until(async () => (await frame(p).locator('.pickel').getAttribute('data-what')) === 'button "Go now"', 'the button under the dot');
-  await until(async () => /^Browser · Alpha page · button "Go now"/.test(await frame(p).locator('[data-picktag]').textContent()), 'the tag names it');
+  await until(async () => /^Agent browser · Alpha page · button "Go now"/.test(await frame(p).locator('[data-picktag]').textContent()), 'the tag names it');
   await shot('10-phone-pick', p);
   await touch('touchEnd', []);
   await p.waitForSelector('.pickbar');
-  assert.strictEqual(await p.locator('.pickbar small').textContent(), 'Browser · Alpha page · button "Go now"');
+  assert.strictEqual(await p.locator('.pickbar small').textContent(), 'Agent browser · Alpha page · button "Go now"');
   await p.tap('.pickbar [data-use]');
   const ref = await until(() => p.evaluate(() => window.__refs[0]), 'the reference from the phone');
   assert.match(ref.text, /selector: #go/);

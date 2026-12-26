@@ -1,8 +1,8 @@
 {
   "id": "browser",
-  "name": "Browser",
+  "name": "Agent browser",
   "version": "1.0.0",
-  "icon": "globe",
+  "icon": "screen",
   "description": "A real Chrome that agents drive and you watch, and take over, in a pane",
   "help": "SETUP.md",
   "settings": {
@@ -104,8 +104,8 @@
   "contributes": {
     "views": {
       "live": {
-        "title": "Browser",
-        "icon": "globe",
+        "title": "Agent browser",
+        "icon": "screen",
         "launcher": true,
         "description": "The shared Chrome, live: watch the agent, or drive it yourself"
       }

@@ -315,7 +315,7 @@
     if (document.activeElement !== url) url.value = t ? shownUrl(t.url) : '';
     if (!$('tabs').hidden) drawList();
     // The pane's handle says the page, and its "open in the browser" leads to it.
-    const title = t && t.title ? L.squash(t.title, 60) : 'Browser', link = t && /^https?:/.test(t.url) ? t.url : null, sig = `${title}\n${link}`;
+    const title = t && t.title ? L.squash(t.title, 60) : 'Agent browser', link = t && /^https?:/.test(t.url) ? t.url : null, sig = `${title}\n${link}`;
     if (sig !== named) { named = sig; A.setPane({ title, link }).catch(() => {}); }
   }
   function drawList() {

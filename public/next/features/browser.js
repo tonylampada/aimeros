@@ -36,7 +36,7 @@ export function mount(AM) {
     if (!isPhone()) requestAnimationFrame(() => { if (n.classList.contains('on')) input.focus(); });
   }
   AM.paneKind('browser', {
-    title: 'Browser', icon: 'globe', blurb: 'Open a web page beside the chat', order: 3,
+    title: 'Web page', icon: 'globe', blurb: 'Open a web page beside the chat', order: 3,
     draw,
     reload(n, pane, sp) { if (sp && n.querySelector('.brecent')) recentList(n, sp); },
     addr: () => `<div class="src">${icon('globe')}<span>New page</span></div>`,

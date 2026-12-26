@@ -37,7 +37,7 @@ test.before(async () => {
 });
 test.after(async () => { site.close(); await t.stop(); });
 
-test('the start page goes to an address: the same pane becomes a url pane, and the next Browser opens a new start page', async () => {
+test('the start page goes to an address: the same pane becomes a url pane, and the next Web page opens a new start page', async () => {
   const start = await t.api('/api/pane/open', { space: A.id, target: 'browser' });
   const r = await t.api('/api/pane/navigate', { space: A.id, pane: start.id, url: `${siteUrl}/deny/a` });
   assert.deepEqual(r, { id: start.id, url: `${siteUrl}/deny/a` });

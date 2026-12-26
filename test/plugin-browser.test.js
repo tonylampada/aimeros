@@ -77,14 +77,14 @@ test('the wheel counts in pixels, whatever the mouse counts in', () => {
 test('a thing pointed at: the page, the element as a screen reader names it, its words and a selector', () => {
   const page = { title: 'Checkout · Acme', url: 'https://shop.example/cart' };
   assert.deepStrictEqual(L.refOf({ page, el: { tag: 'button', role: 'button', name: 'Pay now', text: 'Pay now', selector: '#pay', href: '' } }), {
-    kind: 'element', label: 'Browser · Checkout · Acme · button "Pay now"', text: 'Pay now · selector: #pay', url: 'https://shop.example/cart', what: 'button "Pay now"',
+    kind: 'element', label: 'Agent browser · Checkout · Acme · button "Pay now"', text: 'Pay now · selector: #pay', url: 'https://shop.example/cart', what: 'button "Pay now"',
   });
   // No role: the tag. No name: its words. A link says where it leads.
   const a = L.refOf({ page, el: { tag: 'a', role: '', name: '', text: 'Terms of sale', selector: 'footer > a:nth-of-type(2)', href: 'https://shop.example/terms' } });
-  assert.strictEqual(a.label, 'Browser · Checkout · Acme · a "Terms of sale"');
+  assert.strictEqual(a.label, 'Agent browser · Checkout · Acme · a "Terms of sale"');
   assert.strictEqual(a.text, 'Terms of sale · selector: footer > a:nth-of-type(2) · href: https://shop.example/terms');
   // A page with no title is named by its host; nothing under the point is the point itself.
-  assert.deepStrictEqual(L.refOf({ page: { title: '', url: 'https://shop.example/cart' }, el: null }, { x: 10, y: 20 }), { kind: 'point', label: 'Browser · shop.example · point 10, 20', text: '', url: 'https://shop.example/cart' });
+  assert.deepStrictEqual(L.refOf({ page: { title: '', url: 'https://shop.example/cart' }, el: null }, { x: 10, y: 20 }), { kind: 'point', label: 'Agent browser · shop.example · point 10, 20', text: '', url: 'https://shop.example/cart' });
   assert.strictEqual(L.refOf({ page: { title: '', url: '' }, el: null }, null).url, undefined);
   assert.ok(L.refOf({ page: { title: 'x'.repeat(300), url: '' }, el: { tag: 'p', text: 'y'.repeat(900), selector: 'p' } }).label.length <= 200);
 });

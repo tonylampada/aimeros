@@ -54,17 +54,17 @@
   const wheel = (e, page) => { const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? (page.h || 800) : 1; return { dx: e.deltaX * k, dy: e.deltaY * k }; };
 
   // A thing of the page the user pointed at → the reference (docs/plugins.md, "What the user points at").
-  //   label "Browser · <page> · <element>", the element's own words and a selector an agent can use, the page's address
+  //   label "Agent browser · <page> · <element>", the element's own words and a selector an agent can use, the page's address
   function refOf(hit, at) {
     const page = (hit && hit.page) || {}, el = hit && hit.el;
     let host = '';
     try { host = page.url ? new URL(page.url).host : ''; } catch {}
     const title = squash(page.title, 70) || host || 'page';
-    if (!el) return { kind: 'point', label: squash(`Browser · ${title} · point ${at ? `${at.x}, ${at.y}` : ''}`, 200), text: '', url: page.url || undefined };
+    if (!el) return { kind: 'point', label: squash(`Agent browser · ${title} · point ${at ? `${at.x}, ${at.y}` : ''}`, 200), text: '', url: page.url || undefined };
     const name = el.name || squash(el.text, 50);
     const what = `${el.role || el.tag}${name ? ` "${squash(name, 60)}"` : ''}`;
     const text = [el.text ? squash(el.text, 300) : '', `selector: ${el.selector}`, el.href ? `href: ${squash(el.href, 200)}` : ''].filter(Boolean).join(' · ');
-    return { kind: 'element', label: squash(`Browser · ${title} · ${what}`, 200), text: squash(text, 600), url: page.url || undefined, what };
+    return { kind: 'element', label: squash(`Agent browser · ${title} · ${what}`, 200), text: squash(text, 600), url: page.url || undefined, what };
   }
 
   const api = { squash, clamp, fit, toPage, toView, mods, keyText, keyEvent, named, typed, wheel, refOf, VK };
