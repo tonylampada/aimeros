@@ -203,9 +203,11 @@ test('--skill prints the manual, and the manual covers every verb', async () => 
 test('skill install --dir writes <dir>/aimeros/SKILL.md', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-skill-'));
   try {
-    const r = await run(['skill', 'install', '--dir', dir], { env: {} });
+    // No server answers (a closed port, never the user's own AimerOS): only the core skill is written.
+    const r = await run(['skill', 'install', '--dir', dir], { env: { AIMEROS_URL: 'http://127.0.0.1:9' } });
     const to = path.join(dir, 'aimeros', 'SKILL.md');
     assert.deepStrictEqual([r.code, r.out], [0, to]);
+    assert.deepStrictEqual(fs.readdirSync(dir), ['aimeros']);
     const text = fs.readFileSync(to, 'utf8');
     assert.match(text, /^---\nname: aimeros\ndescription: .+\n---\n/);
     assert.match(text, /aimeros --skill/);
