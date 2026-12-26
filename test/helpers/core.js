@@ -9,6 +9,8 @@ const { Hc } = require('../../lib/hc');
 
 const ROOT = path.join(__dirname, '..', '..');
 const hex = () => crypto.randomBytes(16).toString('hex');
+// What a seeded tab runs when the test names no program: bash, reading no startup file (see core()).
+const SHELL = ['bash', '--norc', '--noprofile'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // lib/hc.js restarts its `hc connect` when it exits; a test has to end it for good.
@@ -35,9 +37,14 @@ async function core() {
   const dir = fs.mkdtempSync('/tmp/am-');
   for (const d of ['state', 'config', 'run']) fs.mkdirSync(path.join(dir, d));
   const session = 'am' + crypto.randomBytes(4).toString('hex');
+  // The shell of this core, for a tab that names no program: bash with nobody's startup files. The user's
+  // .bashrc can take a minute (pyenv waits that long for a lock a killed shell left), and a test's shell
+  // has to have its prompt in the time bash takes to start, whatever this machine's owner keeps in theirs.
+  const shell = path.join(dir, 'shell');
+  fs.writeFileSync(shell, `#!/bin/sh\nexec ${SHELL.join(' ')} "$@"\n`, { mode: 0o755 });
   for (const k of Object.keys(process.env)) if (k.startsWith('HC_')) delete process.env[k];
   Object.assign(process.env, {
-    HC_SESSION: session,
+    HC_SESSION: session, SHELL: shell,
     XDG_STATE_HOME: path.join(dir, 'state'), XDG_CONFIG_HOME: path.join(dir, 'config'), XDG_RUNTIME_DIR: path.join(dir, 'run'),
   });
   const env = { ...process.env };
@@ -80,8 +87,9 @@ function freePort() {
   });
 }
 
-// boot({spaces: [{name, tabs, argv}]}): `argv` is what each tab of that space runs, bash when not given. A test
-// that needs a program on the screen gives it here: bash is the user's, and starts when their .bashrc is done.
+// boot({spaces: [{name, tabs, argv}]}): `argv` is what each tab of that space runs, bash when not given: a bash
+// that reads no startup file, so its prompt is there as soon as bash is. A test that needs a program on the
+// screen still gives it here: a command typed while a program runs is read by that program.
 async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) {
   const c = await core();
   const { hc } = c;
@@ -109,7 +117,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       for (let n = 1; n <= (w.tabs == null ? 1 : w.tabs); n++) {
         const id = `tb${hex()}`;
         const t = await hc.call('terminal.run', {
-          argv: w.argv || ['bash'], cwd: folder, keep: true, no_parent: true,
+          argv: w.argv || SHELL, cwd: folder, keep: true, no_parent: true,
           labels: { 'herdr.space': sp.id, 'herdr.tab': id, where: `${w.name} / ${n}` },
         });
         sp.tabs.push({ id, name: '', root: { id, type: 'row', children: [{ id: `p${hex()}`, type: 'block', content: { terminal: t.address } }] } });

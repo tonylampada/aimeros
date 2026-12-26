@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { open, PHONE } = require('./harness');
+const { open, pointerIn, PHONE } = require('./harness');
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
 const HEARD = path.join(os.tmpdir(), `am-tell-e2e-${process.pid}.txt`);
@@ -73,6 +73,7 @@ test('the agent opens the view; a press in it is typed into that agent\'s conver
   const id = await cli('nudge', 'card', 'start');
   await page.waitForSelector(`${PANE}[data-pane="${id}"] iframe`);
   await until(async () => (await frame().locator('#who').textContent()) === 'with Claude Code', 'the view knows which agent it is with');
+  await pointerIn(page, frame().locator('#go')); // the view has only just loaded
   await frame().locator('#go').click();
   await until(async () => (await frame().locator('#out').textContent()) === 'told Claude Code', 'the route answered');
   await until(() => heard().includes('The user pressed start. Your turn: aimeros nudge card done'), 'the agent read the line');
@@ -83,6 +84,7 @@ test('the agent opens the view; a press in it is typed into that agent\'s conver
 test('a pane the user opened has no agent behind it: the view is told so, and nothing is typed', async () => {
   await t.api('/api/pane/open', { space: t.spaces[0].id, target: 'plugin:nudge/card?topic=alone' });
   await until(async () => (await frame().locator('#who').textContent().catch(() => '')) === 'with nobody', 'no agent behind this pane');
+  await pointerIn(page, frame().locator('#go'));
   await frame().locator('#go').click();
   await until(async () => /^refused 409: no agent opened this pane/.test(await frame().locator('#out').textContent()), 'the refusal reaches the view');
   assert.deepStrictEqual(heard(), ['The user pressed start. Your turn: aimeros nudge card done']);
@@ -94,6 +96,7 @@ test('on a phone: the same press, by touch', async () => {
   await cli('nudge', 'card', 'phone');
   await p.waitForSelector(`${PANE} iframe`);
   await until(async () => (await frame(p).locator('#who').textContent().catch(() => '')) === 'with Claude Code', 'the view on the phone');
+  await pointerIn(p, frame(p).locator('#go'));
   await frame(p).locator('#go').click();
   await until(() => heard().includes('The user pressed phone. Your turn: aimeros nudge card done'), 'told from the phone');
   await p.close();

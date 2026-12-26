@@ -33,4 +33,20 @@ async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch,
   }
 }
 
-module.exports = { open, PHONE };
+// pointerIn(page, locator): resolves once the frame `locator` is in takes the pointer. A plugin's view is a
+// sandboxed frame, so it runs in a process of its own, and until that process has drawn its first picture
+// Chrome gives a press to the page around it: the click "works" and nothing in the view is pressed. A person
+// is never that fast (some 50 ms after the view loads); a test is. The pointer is moved over the element
+// until the frame's own document sees it move.
+async function pointerIn(page, locator, ms = 8000) {
+  await locator.evaluate(() => { window.__pointerIn = false; window.addEventListener('pointermove', () => { window.__pointerIn = true; }, { once: true, capture: true }); });
+  for (let i = 0, end = Date.now() + ms; Date.now() < end; i++) {
+    const b = await locator.boundingBox();
+    if (b) await page.mouse.move(b.x + b.width / 2 + (i % 2), b.y + b.height / 2);
+    if (await locator.evaluate(() => window.__pointerIn)) return;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error('never: the frame takes the pointer');
+}
+
+module.exports = { open, pointerIn, PHONE };

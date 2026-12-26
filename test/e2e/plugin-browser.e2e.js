@@ -25,7 +25,7 @@ for (const [folder, mark] of [['Default', 'first'], ['Profile 1', 'second']]) {
 fs.writeFileSync(path.join(FAKE, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Ana', user_name: 'ana@example.com' }, 'Profile 1': { name: 'Work', user_name: '' } } } }));
 const freePort = () => new Promise((ok, no) => { const s = net.createServer(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
-const { open, PHONE } = require('./harness');
+const { open, pointerIn, PHONE } = require('./harness');
 const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
 const SHOTS = process.env.BROWSER_SHOTS;
 const W = 1280, H = 800;
@@ -130,6 +130,7 @@ test('the pane shows that page, live', async () => {
 
 test('a click in the pane reaches the page, and the pane shows what it did', async () => {
   const at = await on(400, 80);
+  await pointerIn(page, frame().locator('#bar')); // the first press in a view that has only just loaded
   const t0 = Date.now();
   await page.mouse.click(at.x, at.y);
   await until(async () => near(await colour(100, 60), [0, 150, 0]), 'the block turned green in the pane', 5000);
@@ -299,6 +300,7 @@ test('a phone: a tap is a click, a drag scrolls, two fingers zoom the picture, t
   await p.evaluate(() => window.AM.phone('panes'));
   await p.waitForSelector(FRAME);
   await until(() => inner(p) && live(() => window.__live && window.__live.stats.frames > 0, null, p), 'a picture on the phone');
+  await pointerIn(p, frame(p).locator('#bar')); // a view that has only just loaded: a touch now would land on the app around it
   // The whole page fits the width of the phone.
   const b = await frame(p).locator('#screen').boundingBox();
   assert.ok(b.width <= PHONE.width && b.width > PHONE.width - 4, `the picture is ${b.width} wide`);
@@ -343,6 +345,7 @@ test('a phone: a tap is a click, a drag scrolls, two fingers zoom the picture, t
   // (Use leads to the chat, on a phone: back to the pane.)
   await p.evaluate(() => window.AM.phone('panes'));
   await until(() => live(() => window.__live.watching && window.__live.stats.frames > 0, null, p), 'watching again on the phone');
+  await pointerIn(p, frame(p).locator('#bar')); // shown again, as when it loaded
   // Two fingers apart: the picture is larger, here only; Fit puts it back.
   // (Last of the touches on the app itself: after two emulated fingers this Chrome sends every later touch into the frame.)
   const m = { x: b.x + b.width / 2, y: b.y + b.height / 2 };

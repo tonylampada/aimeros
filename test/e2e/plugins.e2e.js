@@ -192,7 +192,7 @@ test('more than eight plugins: a field on top finds one, and keeps what was type
   await again();
   await page.waitForSelector(line('fathom'));
   assert.equal(await page.locator('#plugins [data-plugin-search]').count(), 1, 'twelve plugins: the field is there');
-  assert.deepEqual((await lines()).map((l) => l[0]), ['hello', 'atlas', 'beacon', 'browser', 'compass', 'dial', 'ember', 'fathom', 'fly', 'github', 'slack', 'spy']);
+  assert.deepEqual((await lines()).map((l) => l[0]), ['hello', 'browser', 'atlas', 'beacon', 'compass', 'dial', 'ember', 'fathom', 'fly', 'github', 'slack', 'spy']);
   await page.fill('#plugins [data-plugin-search]', 'bea');
   assert.deepEqual(await page.locator('#plugins .prow:visible').evaluateAll((els) => els.map((e) => e.dataset.plugin)), ['beacon']);
   // The list is drawn again under the user's hands (a switch thrown elsewhere): the field and its narrowing stay.

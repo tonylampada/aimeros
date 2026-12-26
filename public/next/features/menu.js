@@ -55,7 +55,10 @@ export function mountFoot(AM, foot, done = () => {}) {
     detail.hidden = $('.msep').hidden = !rows.length;
   }
   const take = (r) => { if (r && r.usage) { usage = r.usage; render(); } };
-  const load = (fresh) => AM.get('/api/usage' + (fresh ? '?fresh=1' : '')).then(take).catch(() => {});
+  // The server pushes every change, in order. An answer that was asked for before a push and lands after it
+  // has nothing newer than the push, and may be older: it is dropped, or the figures would go back.
+  let pushes = 0;
+  const load = (fresh) => { const was = pushes; return AM.get('/api/usage' + (fresh ? '?fresh=1' : '')).then((r) => { if (was === pushes) take(r); }).catch(() => {}); };
 
   // Failed runs nobody has looked at yet (lib/runner.js).
   function badge() {
@@ -88,7 +91,7 @@ export function mountFoot(AM, foot, done = () => {}) {
   document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !foot.contains(e.target)) open(false); }, true);
 
   AM.on('state', badge);
-  AM.on('live', (m) => { if (m.type === 'usage') take(m); });
+  AM.on('live', (m) => { if (m.type === 'usage') { pushes++; take(m); } });
   AM.on('conn', (up) => { if (up) load(); });
   // The bars carry no clock, but a window that reset has to go.
   setInterval(() => { if (menu.hidden) render(); }, 60000);
