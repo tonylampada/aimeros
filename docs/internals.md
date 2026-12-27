@@ -694,7 +694,7 @@ The iPhone app's voice call with a conversation (`docs/native-shell.md` has the 
   - `send(terminal, text)` is `sendText`, what `POST /api/send` runs. It throws with `reason: "finished" | "blocked"`.
   - `transcribe(terminal, wav, signal)` and `speech(terminal, text, run, signal)` are `ctx.voice` (`lib/routes/voice.js`), with the settings of that terminal's space. `speech` answers `{ body, rate, speed, runs }` for one run; the call plays each run at its speed through the page's own stretch, `public/next/features/stretch.js`, loaded once from the file.
 - **Revoke.** `auth`'s `revoke` calls `calls.revoked(id)`: the device's calls end at once and their sockets close with 4401. The next attempt gets 401.
-- **Words** the call says by itself (the note that goes with the first message, "Falando com…", what stands for a code block) are in `lib/call/text.js`, in Portuguese. `spoken(markdown)` is a reply as it should be heard.
+- **Words** the call says by itself (the note that goes with the first message, "Talking to…", what stands for a code block) are in `lib/call/text.js`, in English. The note names no language, so the agent answers in the conversation's own. `spoken(markdown)` is a reply as it should be heard.
 - **`lib/call/detector.js`** finds speech in an open microphone for hands-free: the bar is the quietest moment of the last four seconds, times 2.8.
 - **Tests**: `test/call.test.js`. A stand-in `host` for what each press does; `boot()` for the socket, the key, a revoke, and a whole call with engines of the test's own.
 

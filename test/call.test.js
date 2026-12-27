@@ -96,7 +96,7 @@ test('talk, hear the answer, and repeat it', async (t) => {
   await p.talk();
   await until(() => a.sent.length === 1, 'message sent');
   assert.equal(a.sent[0].t, 't1');
-  assert.match(a.sent[0].text, /^📞 \(Ligação de voz[\s\S]*\n\noi$/);
+  assert.match(a.sent[0].text, /^📞 \(Voice call[\s\S]*\n\noi$/);
   a.answer('**Olá** mundo');
   await p.see({ type: 'state', state: 'speaking' });
   await until(() => p.bytes === 4800, 'audio');
@@ -200,7 +200,7 @@ test('a question on the screen is announced, and stops the message', async (t) =
   const a = await setup(t), p = await a.phone();
   a.push({ type: 'blocked', t: 't1', card: { title: 'Permission to run a command' } });
   await until(() => a.read.length === 1, 'announced');
-  assert.match(a.read[0], /pergunta esperando/);
+  assert.match(a.read[0], /question is waiting/);
   a.block();
   await p.talk();
   await p.see({ type: 'sound', name: 'error' });
@@ -225,7 +225,7 @@ test('moves to another conversation', async (t) => {
   await p.talk();
   await until(() => a.sent.length === 1, 'sent');
   assert.equal(a.sent[0].t, 't2');
-  assert.deepEqual(a.read, ['Falando com Nebula']);
+  assert.deepEqual(a.read, ['Talking to Nebula']);
 });
 
 test('a voice set to play faster arrives shorter, in whole samples', async (t) => {
@@ -324,8 +324,8 @@ test('a call is its device\'s: another device with the same call starts one of i
 
 test('spoken text', () => {
   assert.equal(spoken('## Título\n\n- um\n- **dois**\n\n```js\nx()\n```\nVeja [isto](http://a.b) 🎉'),
-    'Título.\n\num.\ndois.\n\ncódigo na tela.\n\nVeja isto');
-  assert.equal(spoken('| a | b |\n|---|---|\n| 1 | 2 |\nfim'), 'tabela na tela.\nfim');
+    'Título.\n\num.\ndois.\n\ncode on screen.\n\nVeja isto');
+  assert.equal(spoken('| a | b |\n|---|---|\n| 1 | 2 |\nfim'), 'table on screen.\nfim');
 });
 
 // ---- the real server ----
@@ -390,7 +390,7 @@ test('/call: a paired device\'s key opens it, on AimerOS\'s own port; no key, a 
     for (const end = Date.now() + 5000; Date.now() < end && !want.test(screen); await sleep(50)) screen = (await s.hc.call('terminal.read', { terminal })).text.replace(/\s+/g, '');
     assert.match(screen, want);
   };
-  await typedInto(A, /📞\(Ligaçãodevoz.*meouve\?/);
+  await typedInto(A, /📞\(Voicecall.*meouve\?/);
   fs.appendFileSync(log, said('Ouço **bem**.'));
   await until(() => p.bytes === 4800, 'the reply, as audio');
   assert.deepEqual(read, ['Ouço bem.'], 'the reply from before the call is not read');
@@ -406,9 +406,9 @@ test('/call: a paired device\'s key opens it, on AimerOS\'s own port; no key, a 
   ws.send(JSON.stringify({ type: 'switch', terminal: B, title: 'Nebula' }));
   await p.see({ type: 'talking', terminal: B });
   await until(() => read.length === 2, 'says who');
-  assert.equal(read[1], 'Falando com Nebula');
+  assert.equal(read[1], 'Talking to Nebula');
   await p.talk();
-  await typedInto(B, /📞\(Ligaçãodevoz.*meouve\?/);
+  await typedInto(B, /📞\(Voicecall.*meouve\?/);
 
   ws.send(JSON.stringify({ type: 'hangup' }));
   await until(() => ws.readyState === 3, 'hung up');
