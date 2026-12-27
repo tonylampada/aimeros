@@ -77,7 +77,9 @@ The phone button in the conversation's header, on an agent's conversation. Durin
 
 ## Pairing
 
-The app's web view is a browser like any other to AimerOS: the first time, it shows the pairing page, and the key is kept as a cookie in the web view's default data store, which lasts between launches. The app needs no code of its own for it.
+The app's web view is a browser like any other to AimerOS: a device with no key gets the pairing page, and the key is kept as a cookie in the web view's default data store, which lasts between launches.
+
+The app ships with no address. On its first screen the camera reads a pairing code's QR (`aimeros pair`, or Settings → Devices → Pair new), which holds the link `<address>/pair#<code>`. The app keeps the link's origin as AimerOS's address and opens the link in the web view, so the pairing page pairs it with no typing. The address and the six digits can be typed instead; with no code the address itself opens.
 
 The call needs the same key. The app reads the `aimeros_key` cookie from that data store (`WKWebsiteDataStore.default().httpCookieStore`; native code sees an `HttpOnly` cookie) each time it connects, and sends it as `Authorization: Bearer <key>`. A device that is not paired, or no longer is, gets 401.
 
