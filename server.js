@@ -190,6 +190,36 @@ function sendBlocked(addr, json) {
   }
 }
 
+// Types a message into a conversation, as the composer does. A terminal that cannot take one refuses with a `reason`.
+async function sendText(t, text) {
+  const term = await hc.call('terminal.get', { terminal: t });
+  const st = term.status && term.status.state;
+  if (term.state !== 'live') throw Object.assign(new Error('This terminal has finished.'), { reason: 'finished' });
+  if (st === 'blocked') throw Object.assign(new Error('It is showing a dialog or menu. Answer it in terminal mode.'), { reason: 'blocked' });
+  // Mid-turn sends are fine: the agent queues typed input until its turn ends.
+  const r = await hc.call('terminal.send', { terminal: t, text });
+  return { ...r, queued: st === 'working' };
+}
+
+// ---- calls (lib/call): the iPhone app's voice call with a conversation, over the /call socket ----
+// A call follows its conversation the way a page does: it is one more client of the live feed, in memory,
+// and takes from it only what a call listens to.
+const CALL_HEARS = /^\{"type":"(terminals|chat|items|say|blocked)"/;
+const calls = require('./lib/call').create({
+  log: (...args) => console.log(...args),
+  host: {
+    follow(receive) {
+      const c = { readyState: 1, send: (s) => { if (CALL_HEARS.test(s)) receive(JSON.parse(s)); } };
+      clients.add(c);
+      c.send(JSON.stringify({ type: 'terminals', terminals: terminals.map(view) }));
+      return { watch: (t) => watchChat(c, { t }), close: () => clients.delete(c) };
+    },
+    send: sendText,
+    transcribe: (...args) => routes.ctx.voice.transcribe(...args),
+    speech: (...args) => routes.ctx.voice.speech(...args),
+  },
+});
+
 // ---- http ----
 // The whole icon set (favicon, apple-touch-icon, manifest icons, header mark) follows this: full-draw (the identity), 1 bullseye, 2 drawn bow, 3 archer A.
 const LOGO = 'full-draw';
@@ -248,6 +278,7 @@ auth.on('change', () => broadcast({ type: 'devices' })); // Settings → Devices
 auth.on('revoke', (id) => {
   for (const res of held.get(id) || []) res.destroy();
   for (const ws of wss.clients) if (ws.device === id) ws.close(4401, 'revoked');
+  calls.revoked(id);
 });
 
 const server = http.createServer(async (req, res) => {
@@ -295,13 +326,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/send' && req.method === 'POST') {
       const { t, text } = JSON.parse(await body(req));
-      const term = await hc.call('terminal.get', { terminal: t });
-      const st = term.status && term.status.state;
-      if (term.state !== 'live') return json(res, 409, { reason: 'finished', message: 'This terminal has finished.' });
-      if (st === 'blocked') return json(res, 409, { reason: 'blocked', message: 'It is showing a dialog or menu. Answer it in terminal mode.' });
-      // Mid-turn sends are fine: the agent queues typed input until its turn ends.
-      const r = await hc.call('terminal.send', { terminal: t, text });
-      return json(res, 200, { ...r, queued: st === 'working' });
+      try { return json(res, 200, await sendText(t, text)); } catch (e) {
+        if (e.reason) return json(res, 409, { reason: e.reason, message: e.message });
+        throw e;
+      }
     }
     if (url.pathname === '/api/models') {
       const t = terminals.find((x) => x.address === url.searchParams.get('t'));
@@ -409,6 +437,7 @@ const server = http.createServer(async (req, res) => {
 
 // Big messages (a whole chat is often 0.5 MB of JSON) go compressed: much faster over a remote link.
 const wss = new WebSocketServer({ noServer: true, perMessageDeflate: { threshold: 16384 } });
+const callWss = new WebSocketServer({ noServer: true, maxPayload: require('./lib/call').MAX_PAYLOAD });
 server.on('upgrade', (req, sock, head) => {
   const url = new URL(req.url, 'http://x');
   // A websocket is not held back by CORS: a foreign site could otherwise attach to /pty and type.
@@ -416,11 +445,20 @@ server.on('upgrade', (req, sock, head) => {
   // And it needs a device's key, as every request does (lib/gate.js). A view's signature opens no socket.
   const pass = gate.enter(auth, req, url);
   if (pass.deny || !pass.device || pass.view) { sock.end(`HTTP/1.1 ${pass.deny === 'insecure' ? '403 Forbidden' : '401 Unauthorized'}\r\n\r\n`); return; }
+  // A call's messages are small and its audio does not compress: a socket server of its own.
+  if (url.pathname === '/call') return callWss.handleUpgrade(req, sock, head, (ws) => calls.connection(ws, pass.device.id));
   wss.handleUpgrade(req, sock, head, (ws) => {
     ws.device = pass.device.id; // a device that is revoked loses its sockets (above)
     return url.pathname === '/pty' ? ptySocket(ws, url) : liveSocket(ws);
   });
 });
+
+// A client of the live feed starts watching a conversation: its chat comes at once.
+function watchChat(c, msg) {
+  c.watch = msg.t || null; c.mapPath = undefined; c.blockedJson = undefined;
+  c.held = msg.boot ? { boot: msg.boot, path: msg.path || null, rev: msg.rev } : null;
+  if (c.watch) { markSeen(c.watch); pushChat(c.watch, [c]); }
+}
 
 function liveSocket(ws) {
   clients.add(ws);
@@ -430,11 +468,7 @@ function liveSocket(ws) {
   ws.on('message', (m) => {
     try {
       const msg = JSON.parse(m);
-      if (msg.type === 'watch') {
-        ws.watch = msg.t || null; ws.mapPath = undefined; ws.blockedJson = undefined;
-        ws.held = msg.boot ? { boot: msg.boot, path: msg.path || null, rev: msg.rev } : null;
-        if (ws.watch) { markSeen(ws.watch); pushChat(ws.watch, [ws]); }
-      }
+      if (msg.type === 'watch') watchChat(ws, msg);
       else if (msg.type === 'presence') {
         presence.update(ws, msg);
         // A visible page with the conversation open has seen it, whichever mode it shows.

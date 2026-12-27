@@ -1,0 +1,431 @@
+// A voice call with a conversation (lib/call; docs/internals.md, "Calls"): what each press does and what the
+// phone hears, against a stand-in for the server; then the /call socket of a real one, and who may open it.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const WebSocket = require('ws');
+const { create } = require('../lib/call');
+const { Detector } = require('../lib/call/detector');
+const { spoken } = require('../lib/call/text');
+const { boot } = require('./helpers/core');
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(test, what) {
+  for (const end = Date.now() + 5000; !test();) {
+    if (Date.now() > end) throw Error('Never happened: ' + what);
+    await sleep(10);
+  }
+}
+
+// The phone's end of a call, on a socket that is already open.
+async function phoneOn(ws, call, hello = {}) {
+  const events = [];
+  let bytes = 0;
+  ws.on('message', (data, binary) => { if (binary) bytes += data.length; else events.push(JSON.parse(data)); });
+  ws.send(JSON.stringify({ type: 'hello', call, terminal: 't1', title: 'Selma', version: 'test', ...hello }));
+  const p = {
+    ws, call, events, get bytes() { return bytes; },
+    has: (want) => events.some((e) => Object.entries(want).every(([k, v]) => e[k] === v)),
+    async see(want) { await until(() => p.has(want), JSON.stringify(want)); },
+    async press(count, sound) {
+      events.length = 0;
+      ws.send(JSON.stringify({ type: 'press', count, source: 'test' }));
+      await p.see({ type: 'sound', name: sound });
+    },
+    async talk() {
+      await p.press(1, 'open');
+      ws.send(Buffer.alloc(40000));
+      await p.press(1, 'sent');
+    },
+  };
+  await p.see({ type: 'state', state: hello.hands ? 'listening' : 'ready' });
+  return p;
+}
+
+// The server as a call sees it: the live feed, the send box, transcription and speech.
+async function setup(t, { speech, ...options } = {}) {
+  const sent = [], read = [], feeds = new Set();
+  let blocked = false, n = 0;
+  const idle = [{ address: 't1', state: 'live', status: 'idle' }, { address: 't2', state: 'live', status: 'idle' }];
+  const push = (msg) => { for (const receive of feeds) receive(msg); };
+  const calls = create({
+    ...options,
+    host: {
+      follow(receive) {
+        feeds.add(receive);
+        receive({ type: 'terminals', terminals: idle });
+        return {
+          watch: (terminal) => receive({ type: 'chat', t: terminal, items: [{ id: 'old', role: 'assistant', text: 'antiga', ts: '2020-01-01T00:00:00Z' }] }),
+          close: () => feeds.delete(receive),
+        };
+      },
+      async send(terminal, text) {
+        if (blocked) throw Object.assign(new Error('dialog'), { reason: 'blocked' });
+        sent.push({ t: terminal, text });
+      },
+      transcribe: async () => ({ text: 'oi' }),
+      async speech(terminal, text) {
+        read.push(text);
+        return { body: [Buffer.alloc(4800)], rate: 24000, speed: 1, runs: 1, ...speech };
+      },
+    },
+  });
+  const server = http.createServer();
+  new WebSocket.Server({ server, path: '/call' }).on('connection', (ws) => calls.connection(ws, 'phone'));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `ws://127.0.0.1:${server.address().port}/call`;
+  t.after(() => { calls.stop(); server.close(); server.closeAllConnections(); });
+
+  async function phone(call = randomUUID(), hello = {}) {
+    const ws = new WebSocket(url);
+    await once(ws, 'open');
+    return phoneOn(ws, call, hello);
+  }
+  const answer = (text) => push({ type: 'items', t: 't1', items: [{ id: 'a' + ++n, role: 'assistant', text, ts: new Date().toISOString() }] });
+  const status = (status) => push({ type: 'terminals', terminals: [{ ...idle[0], status }, idle[1]] });
+  return { url, sent, read, push, answer, status, phone, calls, feeds, block: () => { blocked = true; } };
+}
+
+test('talk, hear the answer, and repeat it', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  await p.talk();
+  await until(() => a.sent.length === 1, 'message sent');
+  assert.equal(a.sent[0].t, 't1');
+  assert.match(a.sent[0].text, /^📞 \(Ligação de voz[\s\S]*\n\noi$/);
+  a.answer('**Olá** mundo');
+  await p.see({ type: 'state', state: 'speaking' });
+  await until(() => p.bytes === 4800, 'audio');
+  assert.deepEqual(a.read, ['Olá mundo'], 'old replies are not read');
+  await p.press(2, 'repeat');
+  await until(() => a.read.length === 2, 'read again');
+  // Two presses in a row, with almost nothing recorded, also repeat.
+  await p.press(1, 'open');
+  await p.press(1, 'repeat');
+  await until(() => a.read.length === 3, 'read a third time');
+  await p.talk();
+  await until(() => a.sent.length === 2, 'second message');
+  assert.equal(a.sent[1].text, '📞 oi', 'the introduction goes once');
+});
+
+test('a press silences the answer, and "repeat" brings back what was waiting', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  a.answer('um'); a.answer('dois');
+  await until(() => a.read.length === 1, 'first');
+  await p.press(1, 'open');
+  assert(p.has({ type: 'flush' }));
+  await p.press(1, 'repeat');
+  await until(() => a.read.length === 3, 'both again');
+  assert.deepEqual(a.read, ['um', 'um', 'dois']);
+});
+
+test('skip goes on to the next answer, and drops a recording', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  a.answer('um'); a.answer('dois');
+  await until(() => a.read.length === 1, 'first');
+  await p.press(3, 'nothing');
+  await until(() => a.read.length === 2, 'second');
+  await p.press(1, 'open');
+  p.ws.send(Buffer.alloc(40000));
+  await p.press(3, 'nothing');
+  await p.see({ type: 'state', state: 'ready' });
+  assert.deepEqual(a.read, ['um', 'dois']);
+  assert.equal(a.sent.length, 0);
+});
+
+test('an answer that arrives while talking waits', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  await p.press(1, 'open');
+  a.answer('espera');
+  await p.see({ type: 'reply' });
+  await sleep(300);
+  assert.deepEqual(a.read, []);
+  p.ws.send(Buffer.alloc(40000));
+  await p.press(1, 'sent');
+  await until(() => a.read.length === 1, 'read after sending');
+});
+
+test('a dropped phone comes back to the same call and hears what it missed', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  p.ws.terminate();
+  await sleep(100);
+  a.answer('enquanto isso');
+  await sleep(300);
+  assert.deepEqual(a.read, []);
+  const back = await a.phone(p.call);
+  await until(() => back.bytes === 4800, 'the missed answer');
+});
+
+test('the agent hangs up after its goodbye is heard, unless the person presses', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  a.answer('Uso 📴 para desligar.');
+  await until(() => a.read.length === 1, 'a mark in the middle');
+  await sleep(1300);
+  assert(!p.has({ type: 'bye' }));
+  a.answer('Tchau! 📴');
+  await until(() => a.read.length === 2, 'goodbye read');
+  assert.equal(a.read[1], 'Tchau!');
+  await p.press(1, 'open');
+  await sleep(1300);
+  assert(!p.has({ type: 'bye' }), 'a press keeps the call');
+  await p.press(3, 'nothing');
+  a.answer('Tchau! 📴');
+  await until(() => a.read.length === 3, 'goodbye read again');
+  assert(!p.has({ type: 'bye' }), 'not before it is heard');
+  await p.see({ type: 'bye' });
+  p.events.length = 0;
+  a.answer('📴');
+  await p.see({ type: 'bye' });
+  assert.equal(a.read.length, 3, 'nothing to read');
+});
+
+test('hanging up, or not coming back, ends the call, and it stops following the conversation', async (t) => {
+  const a = await setup(t, { keep: 50 }), p = await a.phone();
+  a.answer('um');
+  await until(() => p.bytes > 0, 'spoken');
+  p.ws.terminate();
+  await until(() => a.feeds.size === 0, 'the call that was not come back to is over');
+  const again = await a.phone(p.call);
+  await again.press(2, 'nothing');
+  again.ws.send(JSON.stringify({ type: 'hangup' }));
+  await until(() => again.ws.readyState === 3, 'closed');
+  assert.equal(a.feeds.size, 0);
+});
+
+test('a question on the screen is announced, and stops the message', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  a.push({ type: 'blocked', t: 't1', card: { title: 'Permission to run a command' } });
+  await until(() => a.read.length === 1, 'announced');
+  assert.match(a.read[0], /pergunta esperando/);
+  a.block();
+  await p.talk();
+  await p.see({ type: 'sound', name: 'error' });
+  await until(() => a.read.length === 2, 'explained');
+});
+
+test('working, then done', async (t) => {
+  const a = await setup(t, { hum: 300 }), p = await a.phone();
+  a.status('working');
+  await p.see({ type: 'state', state: 'working' });
+  await p.see({ type: 'sound', name: 'working' });
+  a.status('idle');
+  await p.see({ type: 'state', state: 'ready' });
+});
+
+test('moves to another conversation', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  p.ws.send(JSON.stringify({ type: 'switch', terminal: 't2', title: 'Nebula' }));
+  await p.see({ type: 'talking', terminal: 't2' });
+  await until(() => a.read.length === 1, 'says who');
+  a.answer('de t1');
+  await p.talk();
+  await until(() => a.sent.length === 1, 'sent');
+  assert.equal(a.sent[0].t, 't2');
+  assert.deepEqual(a.read, ['Falando com Nebula']);
+});
+
+test('a voice set to play faster arrives shorter, in whole samples', async (t) => {
+  // One second in pieces of odd sizes, at 1.5x (the page's own stretch, public/next/features/stretch.js).
+  const second = Buffer.alloc(48000);
+  for (let i = 0; i < 24000; i++) second.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 220 * i / 24000)), i * 2);
+  const body = [second.subarray(0, 1001), second.subarray(1001, 30000), second.subarray(30000)];
+  const a = await setup(t, { speech: { body, speed: 1.5 } }), p = await a.phone();
+  a.answer('rápido');
+  await until(() => p.bytes > 28000, 'audio');
+  await sleep(100);
+  assert.ok(p.bytes < 36000 && p.bytes % 2 === 0, `about two thirds of a second, got ${p.bytes} bytes`);
+});
+
+// Noise of a given strength, as 20 ms frames.
+function noise(level, ms) {
+  const pcm = Buffer.alloc(ms * 32);
+  for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(Math.round((Math.random() * 2 - 1) * level * 1.732), i);
+  return pcm;
+}
+
+test('finds speech over the noise of the place', () => {
+  for (const place of [20, 900]) {
+    const d = new Detector();
+    const words = () => Buffer.concat(Array.from({ length: 6 }, () => Buffer.concat([noise(place * 3 + 2500, 250), noise(place, 120)])));
+    assert.equal(d.push(noise(place, 5000)), undefined);
+    assert(!d.active, 'noise alone is not speech');
+    assert.equal(d.push(words()), undefined);
+    assert(d.active);
+    assert.equal(d.push(noise(place, 1000)), undefined, 'a short pause does not end it');
+    assert.equal(d.push(words()), undefined);
+    const take = d.push(noise(place, 1700));
+    assert(take.length > 32 * 5000 && take.length < 32 * 8000, 'both parts, in one take');
+    assert.equal(d.push(noise(place, 60)) || d.push(noise(4000 + place, 160)) || d.push(noise(place, 2000)), undefined, 'a knock is not sent');
+  }
+  // Driving off: the noise goes up for good, and is speech only until the bar follows it.
+  const d = new Detector();
+  d.push(noise(50, 5000));
+  d.push(noise(900, 7000));
+  assert(!d.active);
+});
+
+test('hands-free: talk, hear the answer, cut it, repeat it', async (t) => {
+  const a = await setup(t), p = await a.phone(undefined, { hands: true });
+  assert(p.has({ type: 'mic', open: true }));
+  await sleep(700); // the sounds before it are over
+  for (const pcm of [noise(20, 1000), noise(3000, 800), noise(20, 1700)]) {
+    for (let i = 0; i < pcm.length; i += 640) p.ws.send(pcm.subarray(i, i + 640));
+  }
+  await until(() => a.sent.length === 1, 'sent without a press');
+  a.answer('resposta');
+  await p.see({ type: 'state', state: 'speaking' });
+  p.events.length = 0;
+  p.ws.send(noise(3000, 1000));
+  await sleep(100);
+  assert(!p.has({ type: 'state', state: 'recording' }), 'deaf to its own voice');
+  await p.press(1, 'open');
+  assert(p.has({ type: 'mic', open: true }));
+  await p.press(1, 'repeat');
+  await until(() => a.read.length === 2, 'repeated');
+  p.ws.send(JSON.stringify({ type: 'hands', on: false }));
+  await p.see({ type: 'mic', open: false });
+});
+
+test('what was pointed at goes with the next words, once', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  p.ws.send(JSON.stringify({ type: 'ref', line: '<pane-ref pane="x">y</pane-ref>', label: 'y' }));
+  await until(() => p.events.some((e) => e.type === 'refs' && e.labels[0] === 'y'), 'shown');
+  await p.talk();
+  await until(() => a.sent.length === 1, 'sent');
+  assert.match(a.sent[0].text, /oi\n\n<pane-ref pane="x">y<\/pane-ref>$/);
+  await until(() => p.events.some((e) => e.type === 'refs' && !e.labels.length), 'cleared');
+  await p.talk();
+  await until(() => a.sent.length === 2, 'sent again');
+  assert.equal(a.sent[1].text, '📞 oi');
+});
+
+test('a call is its device\'s: another device with the same call starts one of its own', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  a.answer('um');
+  await until(() => p.bytes === 4800, 'heard');
+  const server = http.createServer();
+  new WebSocket.Server({ server }).on('connection', (ws) => a.calls.connection(ws, 'another phone'));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}`);
+  await once(ws, 'open');
+  const q = await phoneOn(ws, p.call);
+  await q.press(2, 'nothing'); // nothing to repeat: it never heard the first phone's answer
+  assert.equal(p.ws.readyState, 1, 'and the first phone keeps its call');
+  a.calls.revoked('phone');
+  await until(() => p.ws.readyState === 3, 'a device that is no longer paired loses its call');
+  assert.equal(q.ws.readyState, 1);
+});
+
+test('spoken text', () => {
+  assert.equal(spoken('## Título\n\n- um\n- **dois**\n\n```js\nx()\n```\nVeja [isto](http://a.b) 🎉'),
+    'Título.\n\num.\ndois.\n\ncódigo na tela.\n\nVeja isto');
+  assert.equal(spoken('| a | b |\n|---|---|\n| 1 | 2 |\nfim'), 'tabela na tela.\nfim');
+});
+
+// ---- the real server ----
+
+// What opening a socket answers: 'open', or the status it was refused with.
+function opens(url, headers = {}, options = {}) {
+  return new Promise((done) => {
+    const ws = new WebSocket(url, { headers, ...options });
+    ws.on('open', () => done(ws));
+    ws.on('unexpected-response', (req, res) => { res.resume(); done(res.statusCode); });
+    ws.on('error', () => {});
+  });
+}
+
+test('/call: a paired device\'s key opens it, on AimerOS\'s own port; no key, a wrong one or another site\'s page does not', async (t) => {
+  const s = await boot({ spaces: [{ name: '📦 Export', tabs: 2, argv: ['cat'] }] });
+  t.after(s.stop);
+  const [A, B] = s.spaces[0].tabs.map((x) => x.terminal);
+  const url = s.url.replace('http', 'ws') + '/call';
+  assert.equal(await opens(url), 401);
+  assert.equal(await opens(url, { authorization: 'Bearer wrong' }), 401);
+  assert.equal(await opens(url, { cookie: 'aimeros_key=wrong' }), 401);
+  assert.equal(await opens(url, s.auth, { origin: 'https://example.com' }), 403);
+
+  // The engines the server is set to: transcription and speech.
+  const read = [];
+  const engine = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.url === '/transcribe') return res.end('{"text":" me ouve? "}');
+    if (req.url !== '/v1/audio/speech') return res.writeHead(404).end();
+    read.push(JSON.parse(Buffer.concat(chunks)).input);
+    res.writeHead(200, { 'content-type': 'audio/pcm', 'x-sample-rate': '24000' }).end(Buffer.alloc(4800));
+  });
+  engine.listen(0, '127.0.0.1');
+  await once(engine, 'listening');
+  t.after(() => engine.close());
+  const voice = 'http://127.0.0.1:' + engine.address().port;
+  const set = await fetch(s.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voice: { stt: { url: voice }, tts: { url: voice } } }) });
+  assert.equal(set.status, 200);
+
+  // The conversation: a transcript the test writes, with a reply from before the call.
+  let n = 0;
+  const said = (text) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'assistant', uuid: 'a' + ++n, message: { content: [{ type: 'text', text }] } }) + '\n';
+  const log = path.join(s.folder, 'a.jsonl');
+  fs.writeFileSync(log, said('From before the call.'));
+  fs.writeFileSync(path.join(s.stateDir, 'test-transcripts.json'), JSON.stringify({ [A]: { path: log, kind: 'claude-code' } }));
+  await sleep(20);
+
+  // The app's web view holds the key as a cookie, and the app sends it as it is.
+  const ws = await opens(url, { cookie: 'aimeros_key=' + s.key() });
+  assert.ok(ws instanceof WebSocket, 'the key as a cookie opens it');
+  const p = await phoneOn(ws, randomUUID(), { terminal: A });
+  assert.ok(p.has({ type: 'talking', terminal: A }));
+
+  // Spoken words are typed into the conversation, and its reply is read to the phone.
+  await p.talk();
+  await p.see({ type: 'transcript', text: 'me ouve?' });
+  // What a terminal shows, without the line breaks of its width.
+  const typedInto = async (terminal, want) => {
+    let screen = '';
+    for (const end = Date.now() + 5000; Date.now() < end && !want.test(screen); await sleep(50)) screen = (await s.hc.call('terminal.read', { terminal })).text.replace(/\s+/g, '');
+    assert.match(screen, want);
+  };
+  await typedInto(A, /📞\(Ligaçãodevoz.*meouve\?/);
+  fs.appendFileSync(log, said('Ouço **bem**.'));
+  await until(() => p.bytes === 4800, 'the reply, as audio');
+  assert.deepEqual(read, ['Ouço bem.'], 'the reply from before the call is not read');
+  assert.ok(p.has({ type: 'reply', text: 'Ouço **bem**.' }));
+
+  // Its status is the conversation's.
+  await s.api('/api/test/status', { terminal: A, status: 'working' });
+  await p.see({ type: 'state', state: 'working' });
+  await s.api('/api/test/status', { terminal: A, status: 'idle' });
+  await p.see({ type: 'state', state: 'ready' });
+
+  // The call goes on with another conversation.
+  ws.send(JSON.stringify({ type: 'switch', terminal: B, title: 'Nebula' }));
+  await p.see({ type: 'talking', terminal: B });
+  await until(() => read.length === 2, 'says who');
+  assert.equal(read[1], 'Falando com Nebula');
+  await p.talk();
+  await typedInto(B, /📞\(Ligaçãodevoz.*meouve\?/);
+
+  ws.send(JSON.stringify({ type: 'hangup' }));
+  await until(() => ws.readyState === 3, 'hung up');
+});
+
+test('/call: a device that is revoked loses its call, and cannot call again', async (t) => {
+  const s = await boot();
+  t.after(s.stop);
+  const url = s.url.replace('http', 'ws') + '/call';
+  const { code } = await s.api('/api/auth/pair', {});
+  const { key, device } = await s.api('/api/auth/claim', { code, as: 'key', name: 'iPhone · App' });
+  const ws = await opens(url, { authorization: 'Bearer ' + key });
+  const p = await phoneOn(ws, randomUUID(), { terminal: s.spaces[0].tabs[0].terminal });
+  assert.ok(p.has({ type: 'sound', name: 'ready' }));
+  const closed = once(ws, 'close');
+  await s.api('/api/auth/revoke', { id: device.id });
+  assert.equal((await closed)[0], 4401);
+  assert.equal(await opens(url, { authorization: 'Bearer ' + key }), 401);
+  assert.match(s.log(), /call \w{4} ended/);
+});

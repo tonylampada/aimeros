@@ -37,13 +37,49 @@ One message, sent whole after every change:
 
 `phase` is `connecting`, `ready`, `listening` (hands-free), `recording`, `sending`, `working`, `speaking`, `blocked` or `reconnecting`. `message` is a problem to show, also after the call ended.
 
+## The call socket
+
+The call itself does not go through the page, because iOS freezes the page when the screen locks. The app opens a WebSocket of its own to `/call` at AimerOS's address (`wss://` where the page is `https://`), with the device's key (below). The server side is `lib/call/` (`docs/internals.md`, "Calls").
+
+Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM, 16 kHz from the phone's microphone, and from the server at the rate its last `audio` message gave.
+
+| Phone to server | Fields | |
+|---|---|---|
+| `hello` | `call`, `terminal`, `title`, `version`, `hands` | first, on every connection. `call` is an id the phone made up: the same one comes back to the same call within 90 seconds |
+| `press` | `count`, `source` | 1: talk, send or interrupt. 2: repeat. 3: skip what is being said |
+| `switch` | `terminal`, `title` | the call goes on with this conversation |
+| `hands` | `on` | hands-free |
+| `ref`, `unref` | `line`, `label` | something pointed at, to go with the next words; forget them |
+| `mic` | `open`, `error?` | the microphone is as the server asked, or could not be |
+| `interrupted` | | something else took the audio, or gave it back |
+| `log` | `text` | a line for the server's log |
+| `hangup` | | |
+
+| Server to phone | Fields | |
+|---|---|---|
+| `state` | `state` | the `phase` the page shows |
+| `talking` | `terminal`, `title` | the conversation the call is with |
+| `mic` | `open` | open or close the microphone |
+| `sound` | `name`, `notes`, `volume` | play these notes: `[Hz, ms]`, 0 Hz is a pause |
+| `audio` | `rate` | the sample rate of the binary messages that follow |
+| `flush` | | drop what is playing and what has not played yet |
+| `refs` | `labels` | what is waiting to go with the next words |
+| `transcript` | `text` | what was heard and sent |
+| `reply` | `text` | the agent's reply, as written |
+| `notice` | `message` | a problem to show |
+| `bye` | | the agent hung up: end the call |
+
+The server pings every 10 seconds and drops a phone that does not answer.
+
 ## What the user sees
 
 The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
 
 ## Pairing
 
-The app's web view is a browser like any other to AimerOS: the first time, it shows the pairing page, and the key is kept as a cookie in the web view's default data store, which lasts between launches. The app needs no code of its own for it. The app's call server is a program on AimerOS's machine and sends that machine's key (`docs/internals.md`, "Pairing").
+The app's web view is a browser like any other to AimerOS: the first time, it shows the pairing page, and the key is kept as a cookie in the web view's default data store, which lasts between launches. The app needs no code of its own for it.
+
+The call needs the same key. The app reads the `aimeros_key` cookie from that data store (`WKWebsiteDataStore.default().httpCookieStore`; native code sees an `HttpOnly` cookie) each time it connects, and sends it as `Authorization: Bearer <key>`. A device that is not paired, or no longer is, gets 401.
 
 ## What the page cannot do in the app
 
