@@ -84,6 +84,10 @@ Achadas ao fazer o plugin GPS:
 - [ ] **Mapa só com internet**: os tiles ficam em cache por uma semana, mas não há como baixar uma região antes de sair; sem sinal, o que não foi visto fica em branco e a rota não recalcula.
 - [ ] **Posição é dado sensível e o sistema não tem um lugar para isso**: o plugin decidiu sozinho não gravar nem logar. Falta o manifesto poder declarar "este plugin lida com dado sensível" para o AimerOS garantir (nada no log do servidor, nada no estado, aviso em Settings).
 
+## Agentes que conhecem o AimerOS
+
+- [ ] **Card "seus agentes ainda não conhecem o AimerOS"**: o app checa se as skills estão instaladas e atualizadas (core + uma por plugin ligado); se faltar, mostra um card com botão Instalar (o mesmo que `aimeros skill install`). Ligar um plugin oferece instalar a skill dele. Opt-in, um clique, sem mexer no system prompt. Hoje o agente só sabe do AimerOS se alguém rodou o comando.
+
 ## Pendente
 
 - [ ] **node-pty no Mac**: `spawn-helper` sem permissão de execução derruba o servidor ao abrir um terminal; tratar o erro e corrigir a permissão na instalação.
