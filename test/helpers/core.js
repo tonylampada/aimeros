@@ -79,6 +79,22 @@ async function core() {
   return { hc, env, dir, stop };
 }
 
+// Every scratch server wants a device's key (lib/gate.js). A test's own fetch() to one of them carries that
+// server's local key, the one its CLI uses, so a test asks as a paired program without saying so. `t.raw` is
+// the fetch that adds nothing, for a test about who gets in.
+const servers = new Map(); // origin -> () => its local key
+const plainFetch = globalThis.fetch;
+globalThis.fetch = (input, init = {}) => {
+  const href = typeof input === 'string' ? input : input instanceof URL ? input.href : (input && input.url) || '';
+  for (const [origin, key] of servers) {
+    if (href !== origin && !href.startsWith(origin + '/')) continue;
+    const headers = new Headers(init.headers || (typeof input === 'object' && input.headers) || {});
+    if (!headers.has('authorization') && key()) headers.set('authorization', `Bearer ${key()}`);
+    return plainFetch(input, { ...init, headers });
+  }
+  return plainFetch(input, init);
+};
+
 function freePort() {
   return new Promise((ok, no) => {
     const s = net.createServer();
@@ -90,7 +106,7 @@ function freePort() {
 // boot({spaces: [{name, tabs, argv}]}): `argv` is what each tab of that space runs, bash when not given: a bash
 // that reads no startup file, so its prompt is there as soon as bash is. A test that needs a program on the
 // screen still gives it here: a command typed while a program runs is read by that program.
-async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) {
+async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }], env: extra = {} } = {}) {
   const c = await core();
   const { hc } = c;
   const folder = path.join(c.dir, 'work');
@@ -98,9 +114,10 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
   fs.mkdirSync(folder);
   const pluginsDir = path.join(c.dir, 'plugins');
   fs.mkdirSync(pluginsDir);
-  let server;
+  let server, url = null;
   let log = '';
   async function stop() {
+    servers.delete(url);
     if (server && server.exitCode == null) {
       const gone = new Promise((r) => server.once('exit', r));
       server.kill();
@@ -129,7 +146,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
     await hc.call('doc.set', { name: 'herdr-app', value: doc, version: 0 });
 
     const port = await freePort();
-    const url = `http://127.0.0.1:${port}`;
+    url = `http://127.0.0.1:${port}`;
     const env = {
       ...c.env, AIMEROS_PORT: String(port), AIMEROS_HOST: '127.0.0.1', AIMEROS_STATE: stateDir,
       AIMEROS_HC_STATE: path.join(c.dir, 'state', 'herdr-core'), AIMEROS_URL: url,
@@ -141,7 +158,11 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       // Plugins (lib/plugins.js): a folder of the test's own in place of ~/.aimeros/plugins, and no real `gh`
       // unless the test names a stand-in (plugins/github).
       AIMEROS_PLUGINS: pluginsDir, AIMEROS_GH: process.env.AIMEROS_GH || path.join(c.dir, 'no-gh'),
+      ...extra, // a test's own, e.g. AIMEROS_AUTH=off
     };
+    // This server's own key (lib/auth.js), written when it first starts.
+    const key = () => { try { return fs.readFileSync(path.join(stateDir, 'local.key'), 'utf8').trim(); } catch { return ''; } };
+    servers.set(url, key);
     const start = () => {
       server = guard(spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] }));
       server.stdout.on('data', (d) => { log += d; });
@@ -181,7 +202,8 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }] } = {}) 
       start();
       await up();
     };
-    return { url, spaces, hc, api, get, env, stateDir, folder, pluginsDir, stop, restart, log: () => log };
+    // `auth`: the header a websocket or a bare request needs; `raw`: fetch with nothing added.
+    return { url, spaces, hc, api, get, env, stateDir, folder, pluginsDir, stop, restart, log: () => log, key, raw: plainFetch, get auth() { return { authorization: `Bearer ${key()}` }; } };
   } catch (e) {
     await stop();
     throw e;

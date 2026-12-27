@@ -81,7 +81,10 @@ const unseen = require('./lib/unseen').open(path.join(STATE, 'unseen.json'), {
   watched: (addr) => presence.list().some((p) => p.visible && p.conv === addr),
 });
 const model = require('./lib/model').create({ herdr, store, terminals: () => terminals, says: () => says, unseen: unseen.marks });
-const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, presence, STATE, ROOT: __dirname });
+// Who may come in (lib/auth.js): the paired devices, this machine's own key, and the pairing codes.
+const auth = require('./lib/auth').open(STATE);
+const gate = require('./lib/gate');
+const routes = require('./lib/routes').create({ hc, store, herdr, model, terminals: () => terminals, broadcast, refresh, presence, STATE, ROOT: __dirname, auth, PORT });
 var reap = routes.ctx.tabs.reap;
 // The blocked card (lib/routes/blocked.js) reads transcripts the way the chat does, and the tests' statuses.
 routes.ctx.mapOf = (t) => (fakeStatus && fakeMap(t.address)) || resolve(t);
@@ -192,6 +195,7 @@ function sendBlocked(addr, json) {
 const LOGO = 'full-draw';
 const STATIC = {
   '/': ['public/next/index.html', 'text/html'],
+  '/pair': ['public/next/pair.html', 'text/html; charset=utf-8'],
   '/manifest.json': ['public/manifest.json', 'application/json'],
   '/xterm.js': ['node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript'],
   '/xterm.css': ['node_modules/@xterm/xterm/css/xterm.css', 'text/css'],
@@ -223,16 +227,64 @@ const bodyCapped = (req, max) => new Promise((ok, no) => {
 const IMG_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.heic': 'image/heic', '.avif': 'image/avif' };
 const body = (req) => new Promise((ok, no) => { const b = []; req.on('data', (d) => b.push(d)); req.on('end', () => ok(Buffer.concat(b))); req.on('error', no); });
 
+// ---- the door (lib/gate.js): what a request that may not go on gets ----
+const page = (res, code, file) => { res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(fs.readFileSync(path.join(__dirname, 'public/next', file))); };
+function refuse(res, pass) {
+  if (pass.deny === 'insecure') return pass.document ? page(res, 403, 'insecure.html') : json(res, 403, { error: 'plain http from this address is refused: use the https address' });
+  if (pass.deny === 'view') return json(res, 403, { error: 'this address opens nothing: the view it was made for is another, or its device is no longer paired' });
+  // A page the browser asked for becomes the pairing page; anything else is told why.
+  return pass.document ? page(res, 401, 'pair.html') : json(res, 401, { error: 'this device is not paired', pair: '/pair' });
+}
+// What a device has under way, so a device that is revoked loses it at once: its answers still being written
+// (a stream, a download) and its sockets.
+const held = new Map(); // device id -> Set of responses
+function hold(id, res) {
+  let set = held.get(id);
+  if (!set) held.set(id, (set = new Set()));
+  set.add(res);
+  res.once('close', () => { set.delete(res); if (!set.size && held.get(id) === set) held.delete(id); });
+}
+auth.on('change', () => broadcast({ type: 'devices' })); // Settings → Devices reads the list again
+auth.on('revoke', (id) => {
+  for (const res of held.get(id) || []) res.destroy();
+  for (const ws of wss.clients) if (ws.device === id) ws.close(4401, 'revoked');
+});
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://x');
+  let url = new URL(req.url, 'http://x');
+  const pass = gate.enter(auth, req, url);
+  if (pass.view) {
+    // A plugin's view or a pane's page, opened by the signature in its address: from here on the request is
+    // the one that follows the signature, and it can only be that plugin's or that pane's.
+    req.view = pass.view;
+    req.url = pass.path;
+    url = new URL(req.url, 'http://x');
+    res.setHeader('referrer-policy', 'no-referrer'); // the signature goes to no other site
+  }
   // Every write, the routes below included (/api/send types into a terminal), refuses a foreign site.
   if (!originAllowed(req)) return json(res, 403, { error: 'foreign origin' });
+  if (pass.deny) return refuse(res, pass);
+  req.device = pass.device;
+  if (pass.device) hold(pass.device.id, res);
+  if (pass.view && req.headers.origin === 'null') {
+    // The frame's origin is opaque, so what it fetches itself is cross-origin to it: it may read the answer.
+    res.setHeader('access-control-allow-origin', 'null');
+    res.setHeader('vary', 'Origin');
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE', 'access-control-allow-headers': 'content-type, accept', 'access-control-max-age': '600' }); return res.end(); }
+  }
+  // The address a paired browser uses is the one a pairing link is made with.
+  if (pass.how === 'cookie' && gate.scheme(req) === 'https') auth.noteOrigin(gate.originOf(req));
   try {
     if (STATIC[url.pathname] && req.method === 'GET') {
       const [f, type] = STATIC[url.pathname];
       // A plugin's view is a sandboxed page (lib/routes/plugins.js): the fonts and modules it takes from here are
       // cross-origin to it, and these files are the app's own public ones.
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', ...(req.headers.origin === 'null' ? { 'access-control-allow-origin': 'null', vary: 'Origin' } : {}) });
+      res.writeHead(200, {
+        'content-type': type, 'cache-control': 'no-cache',
+        ...(req.headers.origin === 'null' ? { 'access-control-allow-origin': 'null', vary: 'Origin' } : {}),
+        // The app's page keeps the device's cookie from running out.
+        ...(url.pathname === '/' && pass.how === 'cookie' ? { 'set-cookie': gate.cookie(req, gate.keyOf(req).key) } : {}),
+      });
       return fs.createReadStream(path.join(__dirname, f)).pipe(res);
     }
     if (url.pathname === '/api/terminals') return json(res, 200, terminals.map(view));
@@ -361,7 +413,13 @@ server.on('upgrade', (req, sock, head) => {
   const url = new URL(req.url, 'http://x');
   // A websocket is not held back by CORS: a foreign site could otherwise attach to /pty and type.
   if (!originAllowed({ method: 'UPGRADE', headers: req.headers })) { sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
-  wss.handleUpgrade(req, sock, head, (ws) => (url.pathname === '/pty' ? ptySocket(ws, url) : liveSocket(ws)));
+  // And it needs a device's key, as every request does (lib/gate.js). A view's signature opens no socket.
+  const pass = gate.enter(auth, req, url);
+  if (pass.deny || !pass.device || pass.view) { sock.end(`HTTP/1.1 ${pass.deny === 'insecure' ? '403 Forbidden' : '401 Unauthorized'}\r\n\r\n`); return; }
+  wss.handleUpgrade(req, sock, head, (ws) => {
+    ws.device = pass.device.id; // a device that is revoked loses its sockets (above)
+    return url.pathname === '/pty' ? ptySocket(ws, url) : liveSocket(ws);
+  });
 });
 
 function liveSocket(ws) {

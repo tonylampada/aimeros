@@ -26,13 +26,15 @@
   // A :name: → what stands for it: a common emoji's character; one of the workspace's own as a picture, which the
   // plugin's backend serves by name (`names.emoji` says which names are: { lenny: 1 }, or { yep: 'thumbsup' }
   // for another name of a common one); or null, and the name stays as it was written. `plainly`: no HTML.
-  const EMOJI_AT = '/api/plugins/slack/emoji?name=';
+  // In the view the address goes through the bridge (A.url): the frame sends no cookie, so what it asks for by
+  // itself carries the signature of its own address. The backend and the tests have no bridge, and no need of one.
+  const emojiAt = () => (root.aimeros && root.aimeros.url ? root.aimeros.url('/emoji?name=') : '/api/plugins/slack/emoji?name=');
   function emojiTag(name, names, plainly) {
     const n = bare(name), std = EMOJI[n];
     if (std) return std;
     const own = names && names.emoji && Object.prototype.hasOwnProperty.call(names.emoji, n) ? names.emoji[n] : null;
     if (typeof own === 'string') return EMOJI[own] || null;
-    return own && !plainly ? `<img class="emo" src="${EMOJI_AT}${encodeURIComponent(n)}" alt=":${esc(n)}:" title=":${esc(n)}:" loading="lazy">` : null;
+    return own && !plainly ? `<img class="emo" src="${emojiAt()}${encodeURIComponent(n)}" alt=":${esc(n)}:" title=":${esc(n)}:" loading="lazy">` : null;
   }
   const emojiHtml = (name, names) => emojiTag(name, names, false) || `:${esc(name)}:`;
 

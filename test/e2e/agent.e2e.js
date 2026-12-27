@@ -16,7 +16,7 @@ test('a bash tab drives the panes of its own space through the CLI', async () =>
   const space = t.spaces[1];
   const terminal = space.tabs[1].terminal;
   const cli = path.resolve(__dirname, '../../bin/aimeros');
-  const send = (args) => execFileSync('hc', ['send', terminal, `AIMEROS_URL=${url} node "${cli}" ${args}`], { env });
+  const send = (args) => execFileSync('hc', ['send', terminal, `AIMEROS_URL=${url} AIMEROS_STATE="${env.AIMEROS_STATE}" node "${cli}" ${args}`], { env });
   page.setDefaultTimeout(5000);
   await page.click(`[data-space="${space.id}"]`);
   for (const name of ['notes', 'plan']) fs.writeFileSync(path.join(folder, name + '.md'), '# ' + name);

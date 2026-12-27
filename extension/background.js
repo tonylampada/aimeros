@@ -97,7 +97,9 @@ async function speak(text, tabId) {
   if (!base) return chrome.runtime.openOptionsPage();
   await ensureOffscreen();
   await speaking(true, tabId);
-  chrome.runtime.sendMessage({ target: 'offscreen', type: 'speak', text, base }).catch(() => speaking(false));
+  // The offscreen page has no storage of its own to read the key from.
+  const auth = S.authHeaders((await local('keys')).keys, base);
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'speak', text, base, auth }).catch(() => speaking(false));
 }
 async function stopSpeech() {
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
@@ -138,8 +140,10 @@ function watchSettings() {
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'sync') sync(); });
 
 async function server(base, path, body) {
-  const r = await fetch(base + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const auth = S.authHeaders((await local('keys')).keys, base); // this extension's key for that AimerOS (options.js pairs it)
+  const r = await fetch(base + path, body === undefined ? { cache: 'no-store', headers: auth } : { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error('not paired: open the extension\'s options and type a pairing code');
   if (!r.ok) throw new Error(data.error || `AimerOS answered ${r.status}`);
   return data;
 }

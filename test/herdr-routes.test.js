@@ -266,7 +266,7 @@ test('a tab whose terminal was removed closes too; a tab with no terminal (a vie
 });
 
 test('a write is followed by an act and a state push on /live', async () => {
-  const ws = new WebSocket(`${t.url.replace('http', 'ws')}/live`);
+  const ws = new WebSocket(`${t.url.replace('http', 'ws')}/live`, { headers: t.auth });
   const seen = [];
   ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'act' || m.type === 'state') seen.push(m); });
   await new Promise((ok, no) => { ws.once('open', ok); ws.once('error', no); });

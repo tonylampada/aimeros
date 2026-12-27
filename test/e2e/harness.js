@@ -8,25 +8,35 @@ const PHONE = { width: 390, height: 844 };
 // open({spaces, viewport, hasTouch, path}) → everything boot() returns, plus `page`, `browser`, `context`,
 // `newPage(opts)` for a second window on the same server (a phone beside the desk), and `errors`: what the
 // pages logged as errors, so a test can assert the console stayed clean.
-async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/' } = {}) {
-  const t = await boot({ spaces });
+async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/', env } = {}) {
+  const t = await boot({ spaces, env });
+  // pair(context): the browser becomes a paired device, the way a person's does (a code, then a key in a cookie
+  // no script reads). Every page of open() and newPage() is; a test that makes a context of its own calls it.
+  const pair = async (context, name = 'Test browser') => {
+    const { code } = await t.api('/api/auth/pair', { local: true });
+    const { key, device } = await t.api('/api/auth/claim', { code, as: 'key', name });
+    await context.addCookies([{ name: 'aimeros_key', value: key, url: t.url, httpOnly: true, sameSite: 'Strict' }]);
+    return device;
+  };
   let browser;
   const errors = [];
   const stop = async () => { try { if (browser) await browser.close(); } finally { await t.stop(); } };
   try {
     browser = await chromium.launch({ channel: 'chrome', headless: true });
-    const newPage = async ({ viewport: vp = viewport, hasTouch: touch, path: at = path } = {}) => {
+    // `paired: false`: a browser nobody paired, which gets the pairing page (and is not waited for as the app).
+    const newPage = async ({ viewport: vp = viewport, hasTouch: touch, path: at = path, paired = true } = {}) => {
       const phone = vp.width < 900;
       const context = await browser.newContext({ viewport: vp, hasTouch: touch == null ? phone : touch, isMobile: phone });
+      if (paired) await pair(context);
       const page = await context.newPage();
       page.on('pageerror', (e) => errors.push(String(e)));
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
       await page.goto(t.url + at);
-      await page.waitForSelector('body[data-ready="1"]', { timeout: 15000 });
+      if (paired) await page.waitForSelector('body[data-ready="1"]', { timeout: 15000 });
       return page;
     };
     const page = await newPage({ hasTouch });
-    return { ...t, browser, context: page.context(), page, newPage, errors, stop };
+    return { ...t, browser, context: page.context(), page, newPage, pair, errors, stop };
   } catch (e) {
     await stop();
     throw e;

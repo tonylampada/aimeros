@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111216">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>AimerOS · Use the https address</title>
+<link rel="stylesheet" href="/assets/css/pair.css">
+</head>
+<!-- What plain http gets from an address that is neither this machine nor a Tailscale one (lib/gate.js). -->
+<body>
+<main class="pair">
+  <header><img src="/mark.svg" alt="" width="34" height="34"><span>AimerOS</span></header>
+  <h1>Use the https address</h1>
+  <p class="lead">This address is plain http over a network AimerOS does not know to be private. What goes over it can be read on the way, this device's key included, so AimerOS answers nothing here.</p>
+  <h2>What works</h2>
+  <ol class="how">
+    <li><b>The https address of this AimerOS.</b> With Tailscale it is the one <code>tailscale serve</code> gives for it: run <code>tailscale serve status</code> on the computer where AimerOS runs.</li>
+    <li><b>A Tailscale address</b> (100.x.y.z): its link is encrypted already, so plain http is accepted there.</li>
+    <li><b>On the computer itself</b>: <code>http://localhost:7330</code>.</li>
+  </ol>
+</main>
+</body>
+</html>

@@ -83,7 +83,9 @@ test.before(async () => {
   });
   sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker'));
   extId = new URL(sw.url()).host;
-  await sw.evaluate((base) => chrome.storage.local.set({ base }), t.url);
+  // The browser's pages are paired like any browser; the extension holds a key of its own for this address.
+  await pairBrowser();
+  await sw.evaluate(({ base, key }) => chrome.storage.local.set({ base, keys: { [base]: key } }), { base: t.url, key: t.key() });
 });
 test.after(async () => {
   if (!exe) return;
@@ -93,14 +95,38 @@ test.after(async () => {
   for (const d of [fake, tmp]) if (d) fs.rmSync(d, { recursive: true, force: true });
 });
 
+// The browser's own pages become a paired device (a code, then the key in a cookie no script reads).
+async function pairBrowser() {
+  const claimed = await t.api('/api/auth/claim', { code: (await t.api('/api/auth/pair', {})).code, as: 'key', name: 'Test browser' });
+  await ctx.addCookies([{ name: 'aimeros_key', value: claimed.key, url: t.url, httpOnly: true, sameSite: 'Strict' }]);
+}
+
 const skip = !exe && 'no Playwright Chromium installed';
 
 test('options: the address is saved and the connection checked', { skip }, async () => {
   const page = await ctx.newPage();
+  // An extension nobody paired, in a browser nobody paired (a paired browser's cookie goes with the extension's
+  // requests): AimerOS answers that it wants a paired device, and the page asks for a code.
+  await ctx.clearCookies();
+  await sw.evaluate(() => chrome.storage.local.remove('keys'));
   await page.goto(`chrome-extension://${extId}/options.html`);
   await page.fill('#base', t.url.replace('http://', '') + '/next/'); // typed loosely: it keeps the origin
   await page.click('#baseForm button');
+  await until(async () => /Not paired: type a pairing code below/.test(await page.textContent('#status')));
+  await page.waitForSelector('#keyBox:not([hidden])');
+  assert.match(await page.textContent('#keyBox'), /aimeros pair.*Settings → Devices → Pair new/s);
+  await page.fill('#code', '000000');
+  await page.click('#keyForm button');
+  await until(async () => /That code is wrong or has expired/.test(await page.textContent('#status')));
+  const { code } = await t.api('/api/auth/pair', {});
+  await page.fill('#code', `${code.slice(0, 3)} ${code.slice(3)}`);
+  await page.click('#keyForm button');
   await until(async () => /Connected: 1 spaces/.test(await page.textContent('#status')));
+  assert.ok(await page.locator('#keyBox').isHidden());
+  const mine = (await sw.evaluate(() => chrome.storage.local.get('keys'))).keys[t.url];
+  assert.match(mine, /^[\w-]{43}$/);
+  assert.ok((await t.get('/api/auth/devices')).devices.some((d) => d.name === 'Browser extension'), 'it is a device in Settings → Devices');
+  await pairBrowser(); // the app's own pages, opened below
   assert.equal(await page.inputValue('#base'), t.url);
   assert.equal((await sw.evaluate(() => chrome.storage.local.get('base'))).base, t.url);
   assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+$/);

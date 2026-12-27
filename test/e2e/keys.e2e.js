@@ -514,6 +514,7 @@ test('Settings → Keyboard: change, the conflict warnings, disable, reset; kept
 test('a Mac: ⌘K, ⌘⌥], and push-to-talk on Right ⌥ held a quarter of a second', async () => {
   const mac = await t.browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
+    await t.pair(mac);
     await mac.addInitScript(() => {
       Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
       if (navigator.userAgentData) Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) });

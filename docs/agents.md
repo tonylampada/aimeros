@@ -26,6 +26,6 @@ Use `aimeros notify "Export finished: 50k images in 28 s"` to push to the user's
 
 ## Running the CLI
 
-`AIMEROS_URL` defaults to http://127.0.0.1:7330. Add `--json` to pane and space commands for structured output. Empty lists produce a note on stderr. Exit 1 indicates a failed request or test, exit 2 a usage error.
+`AIMEROS_URL` defaults to http://127.0.0.1:7330. AimerOS opens only for paired devices; on its own machine the CLI reads that machine's key from AimerOS's state folder, so there is nothing to set up (elsewhere, set `AIMEROS_KEY`). When the user asks for a pairing code for a phone or another computer, run `aimeros pair` and give them the code and the link; `aimeros open` opens AimerOS in this computer's browser, already paired; `aimeros devices` lists the paired devices. Add `--json` to pane and space commands for structured output. Empty lists produce a note on stderr. Exit 1 indicates a failed request or test, exit 2 a usage error.
 
 `aimeros skill install` copies the complete skill into `~/.claude/skills/aimeros/`, and the notes of each enabled plugin into `~/.claude/skills/aimeros-<id>/`, so a plugin is found by what the user asks for; run it again after a plugin is turned on. Pass `--dir <skills directory>` for another agent. For plain terminal access, run `aimeros --skill voice-setup`, `aimeros --skill settings`, `aimeros --skill panes`, `aimeros --skill schedules` or `aimeros --skill plugins`.

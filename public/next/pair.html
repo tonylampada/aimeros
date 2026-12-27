@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111216">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>AimerOS · Pair this device</title>
+<link rel="stylesheet" href="/assets/css/pair.css">
+</head>
+<!-- What a device with no key gets in place of any page (lib/gate.js, docs/internals.md "Pairing"): it types
+     a pairing code, or arrives with one after the # of the address. pair.js does the rest. -->
+<body>
+<main class="pair" id="pair" hidden>
+  <header><img src="/mark.svg" alt="" width="34" height="34"><span>AimerOS</span></header>
+  <h1>Pair this device</h1>
+  <p class="lead">This AimerOS opens only for devices paired with it. A six-digit code pairs this one.</p>
+
+  <form id="form" autocomplete="off">
+    <label for="code">Pairing code</label>
+    <div class="entry">
+      <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" maxlength="7" placeholder="000000" aria-describedby="said" autofocus>
+      <button type="submit" id="go">Pair</button>
+    </div>
+    <p class="said" id="said" role="status" aria-live="polite"></p>
+  </form>
+
+  <h2>Where the code comes from</h2>
+  <ol class="how">
+    <li>
+      <b>On the computer where AimerOS runs</b>, run this in a terminal and type the code it prints here:
+      <span class="cmd"><code id="cmd">aimeros pair</code><button type="button" id="copy" aria-label="Copy the command">Copy</button></span>
+      An agent working on that computer can run it for you: ask it for a pairing code.
+    </li>
+    <li>
+      <b>Or on a device that is already paired</b>: Settings → Devices → Pair new. It shows the code and a QR code.
+      Scanning the QR code with this device opens this page with the code filled in.
+    </li>
+  </ol>
+  <details class="stuck">
+    <summary>No paired device at hand?</summary>
+    <p>Then AimerOS cannot give you a terminal on that computer yet. Reach it another way and run <code>aimeros pair</code> there:</p>
+    <ul>
+      <li>over <b>ssh</b>, from this device or any other;</li>
+      <li>at the computer itself, with its own screen and keyboard;</li>
+      <li>through an agent you can talk to outside AimerOS (a chat bot, a remote session).</li>
+    </ul>
+  </details>
+  <p class="foot">A code is good for five minutes and for one device. This device keeps its key until it is signed out or revoked in Settings → Devices.</p>
+</main>
+<script src="/assets/pair.js"></script>
+</body>
+</html>

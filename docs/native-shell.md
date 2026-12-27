@@ -41,6 +41,10 @@ One message, sent whole after every change:
 
 The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
 
+## Pairing
+
+The app's web view is a browser like any other to AimerOS: the first time, it shows the pairing page, and the key is kept as a cookie in the web view's default data store, which lasts between launches. The app needs no code of its own for it. The app's call server is a program on AimerOS's machine and sends that machine's key (`docs/internals.md`, "Pairing").
+
 ## What the page cannot do in the app
 
 Known limits of the page inside the app's web view, as the app is today. They matter to a plugin's view that uses the device (`docs/plugins.md`, "Device permissions"); Safari has none of them.

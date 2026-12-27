@@ -11,7 +11,7 @@ test.after(async () => { await t.stop(); });
 // fetch() tidies a path before it sends it; this one does not.
 const raw = (path) => new Promise((ok, no) => {
   const u = new URL(t.url);
-  http.get({ host: u.hostname, port: u.port, path }, (res) => {
+  http.get({ host: u.hostname, port: u.port, path, headers: t.auth }, (res) => {
     let body = '';
     res.on('data', (d) => { body += d; });
     res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body }));
@@ -87,7 +87,7 @@ test('/ is the new UI, and the first UI\'s routes are where they were', async ()
 });
 
 test('the /live socket sends the state on connect, and again after a space theme change', async () => {
-  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live');
+  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live', { headers: t.auth });
   const seen = [];
   const waiters = [];
   ws.on('message', (m) => {

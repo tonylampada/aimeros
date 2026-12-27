@@ -18,6 +18,15 @@ test('normalizeBase and originPattern: an address as typed → an origin, and th
   assert.equal(S.originPattern('https://box.example.net'), 'https://box.example.net/*');
 });
 
+test('authHeaders: the key kept for an address goes to that address and to no other', () => {
+  const keys = { 'http://127.0.0.1:7330': 'k1', 'https://aimeros.example.test': 'k2' };
+  assert.deepEqual(S.authHeaders(keys, 'http://127.0.0.1:7330'), { authorization: 'Bearer k1' });
+  assert.deepEqual(S.authHeaders(keys, 'https://aimeros.example.test'), { authorization: 'Bearer k2' });
+  for (const [k, base] of [[keys, 'https://other.example.test'], [keys, null], [undefined, 'http://127.0.0.1:7330'], [{ 'http://127.0.0.1:7330': '' }, 'http://127.0.0.1:7330'], [{ 'http://127.0.0.1:7330': 7 }, 'http://127.0.0.1:7330']]) {
+    assert.deepEqual(S.authHeaders(k, base), {});
+  }
+});
+
 test('domains: www dropped, a domain covers its subdomains, junk refused', () => {
   assert.equal(S.domainOf('https://www.Example.com/a'), 'example.com');
   assert.equal(S.domainOf('about:blank'), null);
@@ -207,6 +216,8 @@ test('themes: fetched with the state, kept, and the fallbacks when something is 
   assert.equal(S.themeFor(bare).key, 'aimeros'); // "nord" is not in the table
   // The state does not answer: it throws, and the page keeps what it has.
   await assert.rejects(S.fetchThemes('http://h:1', fakeFetch({ '/api/state': { ok: false, status: 500 } })), /500/);
+  // An AimerOS that wants a paired device says so, and the options page then asks for a code.
+  await assert.rejects(S.fetchThemes('http://h:1', fakeFetch({ '/api/state': { ok: false, status: 401 } })), (e) => e.status === 401 && /pairing code/.test(e.message));
   // Before the first connection: the default dark theme.
   assert.deepEqual(S.themeFor(null), { key: 'aimeros', ...S.AIMEROS });
   assert.equal(S.themeVars(null)['--bg'], '#111216');
@@ -258,7 +269,7 @@ test('a foreign site cannot write through any route, server.js\'s own included; 
 
 test('a foreign site cannot open the live socket or a terminal socket', async () => {
   const opens = (p, origin) => new Promise((ok) => {
-    const ws = new WebSocket(t.url.replace('http', 'ws') + p, origin ? { origin } : {});
+    const ws = new WebSocket(t.url.replace('http', 'ws') + p, { headers: t.auth, ...(origin ? { origin } : {}) });
     ws.on('open', () => { ws.close(); ok(true); });
     ws.on('error', () => ok(false));
   });

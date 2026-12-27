@@ -1,3 +1,4 @@
+import { AM } from '../../core.js';
 import { pdf } from './pdf.js';
 import { makeEditor } from './editor.js';
 
@@ -340,7 +341,9 @@ export async function showFile(host, p) {
     } else if (p.kind === 'html') {
       content = element('iframe');
       content.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups');
-      content.src = '/pane/' + p.id + '/f/' + encodeURIComponent(p.path.split('/').pop());
+      // A sandboxed frame sends no cookie: its address carries this device's signature for the pane, and the
+      // files beside the page inherit it (core.js signed, lib/gate.js).
+      content.src = (await AM.signed('pane:' + p.id)) + '/pane/' + p.id + '/f/' + encodeURIComponent(p.path.split('/').pop());
       content.title = p.title;
     } else {
       // An editor kept from the source view: follow the disk, and show its text, saved or not.

@@ -23,14 +23,37 @@ async function check(base) {
     T.font(base);
     const st = await T.refresh(base);
     const convs = st.spaces.reduce((n, s) => n + s.convs.filter((c) => c.agent && c.state === 'live').length, 0);
+    $('keyBox').hidden = true;
     status(`Connected: ${st.spaces.length} spaces, ${convs} live conversations.`, 'ok');
     chrome.runtime.sendMessage({ type: 'sync' }).catch(() => {}); // its sites and unlocked domains, now
     return true;
   } catch (e) {
+    // It answers, and wants a paired device: the code is typed below.
+    $('keyBox').hidden = e.status !== 401;
+    if (e.status === 401) { status('Not paired: type a pairing code below.', 'bad'); $('code').focus(); return false; }
     status(`Not reachable (${e.message}).`, 'bad');
     return false;
   }
 }
+
+// ---------- pairing: a code from AimerOS becomes this extension's key for that address ----------
+$('keyForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const { base } = await chrome.storage.local.get('base');
+  const code = $('code').value.replace(/\D/g, '');
+  if (!base || code.length !== 6) return status('The code has six digits.', 'bad');
+  status('Pairing…');
+  try {
+    const r = await fetch(base + '/api/auth/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, as: 'key', name: 'Browser extension' }) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data.key) return status(data.error || `AimerOS answered ${r.status}.`, 'bad');
+    const { keys = {} } = await chrome.storage.local.get('keys');
+    await chrome.storage.local.set({ keys: { ...keys, [base]: data.key } });
+    $('code').value = '';
+    $('keyBox').hidden = true;
+    await check(base);
+  } catch (err) { status(`Not reachable (${err.message}).`, 'bad'); }
+};
 
 // From a click: the browser shows its access prompt only during a user gesture.
 async function connect(base) {

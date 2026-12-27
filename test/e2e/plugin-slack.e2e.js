@@ -136,7 +136,7 @@ test('a thread: a Slack link in the chat opens it in a pane, with who said what,
   assert.deepStrictEqual(await first.locator('.rx').evaluateAll((els) => els.map((e) => [e.textContent.replace(/\s+/g, ' ').trim(), e.classList.contains('mine')])), [['👀 2', true], ['👍 1', false]]);
   const img = first.locator('a.pic img');
   await until(() => img.evaluate((i) => i.complete && i.naturalWidth > 0), 'the picture came through the backend');
-  assert.match(await img.getAttribute('src'), /^\/api\/plugins\/slack\/file\?id=F0SHOT&v=thumb$/);
+  assert.match(await img.getAttribute('src'), /^\/v\/[0-9a-f]{16}\.[\w-]{43}\/api\/plugins\/slack\/file\?id=F0SHOT&v=thumb$/);
   // A quote and a block of code; a bot's attachment; a channel, a link, a file to download and one kept elsewhere.
   const second = frame().locator('.msg').nth(1);
   assert.strictEqual(await second.locator('blockquote').textContent(), 'retries exhausted after 5 attempts');
@@ -144,7 +144,8 @@ test('a thread: a Slack link in the chat opens it in a pane, with who said what,
   assert.match(await frame().locator('.msg').nth(2).innerText(), /deploy-bot[\s\S]*APP[\s\S]*Rollback started[\s\S]*courier → v2\.4\.0/i);
   const fourth = frame().locator('.msg').nth(3);
   assert.strictEqual(await fourth.locator('.tx .at.ch').textContent(), '#general');
-  assert.strictEqual(await fourth.locator('a.file[download]').getAttribute('href'), '/api/plugins/slack/file?id=F0NOTES&v=full');
+  // What the view asks for by itself goes by the signature in its address (docs/plugins.md, "Addresses").
+  assert.match(await fourth.locator('a.file[download]').getAttribute('href'), /^\/v\/[0-9a-f]{16}\.[\w-]{43}\/api\/plugins\/slack\/file\?id=F0NOTES&v=full$/);
   assert.strictEqual(await fourth.locator('a.file:not([download])').getAttribute('href'), 'https://acme.slack.com/files/U0ROBIN/F0DRIVE/postmortem');
   assert.match(await frame().locator('.msg').nth(4).innerText(), /Robin Vale[\s\S]*\(edited\)|edited/);
   // The pane's name, and nothing of Slack's own addresses or the token in the view.
@@ -365,7 +366,7 @@ test('a channel: its link in the chat opens it as a conversation, the newest at 
   assert.deepStrictEqual([await mine.locator('.tag').count(), await bot.locator('.tag').textContent()], [0, 'APP']);
   // The workspace's own emoji are pictures, through the backend; another name of a common one is that one.
   const emo = mine.locator('.tx img.emo');
-  assert.deepStrictEqual(await emo.evaluateAll((els) => els.map((e) => [e.getAttribute('src'), e.alt])), [['/api/plugins/slack/emoji?name=acme-ship', ':acme-ship:'], ['/api/plugins/slack/emoji?name=shipped', ':shipped:']]);
+  assert.deepStrictEqual(await emo.evaluateAll((els) => els.map((e) => [e.getAttribute('src').replace(/^\/v\/[0-9a-f]{16}\.[\w-]{43}\//, '/v/…/'), e.alt])), [['/v/…/api/plugins/slack/emoji?name=acme-ship', ':acme-ship:'], ['/v/…/api/plugins/slack/emoji?name=shipped', ':shipped:']]);
   await until(() => emo.evaluateAll((els) => els.every((i) => i.complete && i.naturalWidth > 0)), 'the pictures came');
   assert.match(await mine.locator('.tx').textContent(), /^v2\.4\.2 is out {3}👍 :not-ours:$/);
   assert.deepStrictEqual(await rx(mine), [['acme-ship', '2', false], ['tada', '🎉 1', true]]);

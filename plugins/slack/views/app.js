@@ -7,7 +7,9 @@ const A = window.aimeros;
 const { esc } = SL;
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
-const API = '/api/plugins/slack';
+// What the view asks for by itself (a picture, a file's link): the plugin's routes, with the signature of the
+// frame's own address (A.url, docs/plugins.md "Addresses").
+const API = A.url('/api/plugins/slack');
 
 const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const IC = {

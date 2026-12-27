@@ -15,6 +15,9 @@
 //   await A.openPane('https://example.com')                       // or a web page
 //   A.setPane({ title, link, params })     // this pane's handle; `link` is the "open in browser" address; `params`
 //                                          // is what the pane shows now: a page loaded again starts the view with them
+//   A.url('/file?id=7')                    // the address of one of this plugin's routes, for what the view asks
+//                                          // by itself: an <img src>, a link, a download, its own fetch. Also
+//                                          // A.url('/plugins/<this plugin>/…') for one of its view files
 //   A.toast('Saved')
 //   await A.store.get('key'), A.store.set('key', value)           // small values kept in this browser, per plugin
 //   await A.file.read()                    // a view bound to a file (`file: true`): → { text, version, editable }
@@ -97,6 +100,18 @@
     emit(m.event, m.data);
   });
 
+  // The frame's own address starts with a signature, /v/<signature>/plugins/<id>/…, that the server gave this
+  // device for this plugin (docs/plugins.md, "Addresses"). A sandboxed frame sends no cookie, so anything the
+  // view asks for by itself must carry it: a file beside the page does (a relative address inherits it), and a
+  // route of the plugin does through A.url(). A.get, A.post, A.fetch and A.stream go through the app instead.
+  const at = /^(\/v\/[^/]+)?\/plugins\/([^/]+)\//.exec(location.pathname) || [];
+  const signature = at[1] || '', own = at[2] || '';
+  function url(path) {
+    const p = String(path == null ? '' : path);
+    if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(p)) return p; // another site's: left as it is
+    for (const base of [`/api/plugins/${own}`, `/plugins/${own}`]) if (p === base || p.startsWith(base + '/') || p.startsWith(base + '?')) return signature + p;
+    return `${signature}/api/plugins/${own}/${p.replace(/^\/+/, '')}`;
+  }
   const asked = (r) => { if (r.ok) return r.data; throw Object.assign(new Error((r.data && r.data.error) || `${r.status}`), { status: r.status, body: r.data }); };
   const query = (q) => { const s = new URLSearchParams(Object.entries(q || {}).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])).toString(); return s ? '?' + s : ''; };
   Object.assign(A, {
@@ -124,6 +139,7 @@
     // An address, opened the way the app opens one: as a view in a pane when a plugin that is on takes it
     // (→ true). When none does (→ false) nothing happened, and the view opens it itself.
     openLink: (url) => call('openLink', { url: String(url) }),
+    url,
     toast: (text) => call('toast', { text: String(text) }),
     store: { get: (key) => call('store.get', { key }), set: (key, value) => call('store.set', { key, value }) },
     file: { read: () => call('file.read', {}), write: (text, version, force) => call('file.write', { text, version, force: !!force }) },

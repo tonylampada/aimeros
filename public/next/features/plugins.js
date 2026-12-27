@@ -134,9 +134,15 @@ export function mount(AM) {
         n.innerHTML = `<div class="ploff">${icon('plug')}<h3>${esc(p.title)}</h3><p>${why}</p><button type="button" class="plbtn" data-plugin-settings>Settings → Plugins</button></div>`;
         return;
       }
-      const src = `/plugins/${hit.t.id}/${hit.v.entry.split('/').map(encodeURIComponent).join('/')}${hit.t.query ? '?' + hit.t.query : ''}`;
+      const path = `/plugins/${hit.t.id}/${hit.v.entry.split('/').map(encodeURIComponent).join('/')}${hit.t.query ? '?' + hit.t.query : ''}`;
       const allow = allowFor(hit.v);
-      n.innerHTML = `<iframe class="plframe" sandbox="${SANDBOX}"${allow ? ` allow="${esc(allow)}"` : ''} src="${esc(src)}" title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
+      // The frame's address starts with this device's signature for the plugin (AM.signed, lib/gate.js): the
+      // frame sends no cookie, and everything it loads beside its page inherits the signature. The first view
+      // of a plugin waits a moment for it.
+      const scope = 'plugin:' + hit.t.id, prefix = AM.signedNow(scope);
+      n.innerHTML = `<iframe class="plframe" sandbox="${SANDBOX}"${allow ? ` allow="${esc(allow)}"` : ''}${prefix ? ` src="${esc(prefix + path)}"` : ''} title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
+      const frame = n.firstChild;
+      if (!prefix) AM.signed(scope).then((pre) => { if (frame.isConnected && !frame.getAttribute('src')) frame.src = pre + path; }, () => { if (frame.isConnected) n.innerHTML = `<div class="ploff">${icon('plug')}<h3>${esc(p.title)}</h3><p>AimerOS did not open this view for this device. Load the page again.</p></div>`; });
     },
     // The address line: the plugin, the target, reload, and the page the view says it stands for.
     addr(p) {

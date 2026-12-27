@@ -12,6 +12,7 @@ The user watches your terminal in a space with conversations and shared panes. R
 - **Show a file, page or live status** with `aimeros pane open <path-or-url>`, or a diagram the user can draw on (a `.excalidraw` file). Read [panes.md](panes.md) for placement, switching and closing.
 - **Run something on a schedule** (a script or a Claude prompt, daily, on weekdays, every 2 h): write a file in the space's `.aimeros/schedules/`. Read [schedules.md](schedules.md).
 - **Show a pull request or an issue**, or use anything else a plugin adds: `aimeros plugins` lists what is there. Read [plugins.md](plugins.md); it also says how to build a plugin when the user asks for one.
+- **Pair a device** when the user asks for a pairing code, or says a phone or another browser shows "Pair this device": run `aimeros pair` and give them the six-digit code and the link (good for five minutes, one device). `aimeros open` opens AimerOS in this computer's browser, already paired; `aimeros devices` lists the paired devices.
 - **Highlight a decision, result or blocker** with `aimeros say "…"`. Keep it to one or two sentences.
 - **Reach the user while they are away** (a long task done, a blocker, a failure) with `aimeros notify "…"`: a push to their phone. Blocked conversations, long turns ending and failed schedules already push on their own. Sparingly, and never for a reply to what they just asked. Read [notify.md](notify.md).
 

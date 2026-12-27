@@ -41,7 +41,13 @@ git clone https://github.com/tonylampada/aimeros && cd aimeros
 npm install && npm start
 ```
 
-Open http://127.0.0.1:7330.
+Then, in another terminal:
+
+```sh
+bin/aimeros open
+```
+
+It opens AimerOS in this computer's browser, already paired. AimerOS opens only for devices paired with it; any other browser that reaches it gets a page that asks for a pairing code (see [Devices and pairing](#devices-and-pairing)).
 
 On Linux `npm install` compiles node-pty, so it needs python3, make and g++.
 
@@ -54,7 +60,31 @@ AIMEROS_HOST=127.0.0.1
 AIMEROS_PORT=7330
 ```
 
-Set `AIMEROS_HOST` to your Tailscale IP to reach it from your phone. `.env.example` lists the other variables.
+Set `AIMEROS_HOST` to your Tailscale IP to reach it from your phone, or keep loopback and put `tailscale serve` in front of it for an `https://` address. `.env.example` lists the other variables.
+
+## Devices and pairing
+
+AimerOS gives whoever opens it your terminals and your agents, so it opens only for devices you paired. A paired device holds a long random key; the server keeps only its hash.
+
+- **This computer's browser**: `bin/aimeros open`.
+- **Another device** (a phone, another computer): open AimerOS there. It shows **Pair this device** and asks for a six-digit code. Get the code on the computer where AimerOS runs:
+
+  ```sh
+  bin/aimeros pair                             # prints the code, a link and (in a terminal) its QR code
+  bin/aimeros pair --url https://your-address  # the link and the QR code for that address
+  ```
+
+  Type the code on the device, or scan the QR code with it. An agent on that computer can run `aimeros pair` for you. A code is good for five minutes and for one device; wrong codes are held back with a growing wait.
+- **From a device that is already paired**: **Settings → Devices → Pair new** shows a code and its QR code.
+- **No paired device at hand** (a new phone, and AimerOS is how you reach that computer): get to the computer another way, over ssh or at its own keyboard, and run `aimeros pair` there.
+
+**Settings → Devices** lists the paired devices with when each was paired and last seen. Rename one, **Revoke** it (it is back on the pairing page at once, and what it had open stops), or **Sign out this device**. From a terminal: `aimeros devices`, `aimeros devices revoke <id>`.
+
+The CLI, agents and other programs on AimerOS's own computer use that computer's key, which the server writes on its first start to `~/.local/state/aimeros/local.key`, readable by you only. Nothing has to be set up: `aimeros pane open …` works as before. A program on another machine sets `AIMEROS_KEY`.
+
+Over the network, use `https://` or a Tailscale address. Plain `http://` from any other address is refused with a page that says so, because the key would travel in the clear. `http://localhost` works on the computer itself. Requests that `tailscale serve` passes on arrive from this machine, and still need a key: no address is trusted without one.
+
+To turn all of this off, start AimerOS with `AIMEROS_AUTH=off` (in `.env`, or in the service's environment). Then anyone who reaches it gets in, as before pairing existed. Use it to get back in if pairing locks you out, not as a way to run.
 
 The sidebar's menu shows how much of Claude's and Codex's limits you have used, and **Usage by space**: what each space's conversations would cost at API list prices over the last 7, 14 or 30 days, workers counted in their lead's space.
 

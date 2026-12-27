@@ -7,7 +7,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'stop') stop();
   if (msg.type === 'speak') {
     stop();
-    const run = play(msg.base, msg.text), mine = job; // play() sets job before its first await
+    const run = play(msg.base, msg.text, msg.auth || {}), mine = job; // play() sets job before its first await
     run.then(() => done(mine), (e) => done(mine, e.name === 'AbortError' ? null : e.message));
   }
 });
@@ -26,7 +26,7 @@ function done(mine, error) {
   chrome.runtime.sendMessage({ type: 'speechDone', error: error || null }).catch(() => {});
 }
 
-async function play(base, text) {
+async function play(base, text, auth) {
   const ctx = new AudioContext();
   const abort = new AbortController();
   const me = (job = { ctx, abort, sources: new Set() });
@@ -35,7 +35,7 @@ async function play(base, text) {
   // Each piece is fetched while the one before still plays; they queue back to back on one clock.
   for (const piece of AimerosShared.speechChunks(text)) {
     const r = await fetch(base + '/api/tts/speech', {
-      method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: piece, stream: true }),
+      method: 'POST', signal, headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify({ text: piece, stream: true }),
     });
     if (!r.ok) {
       let why = '';

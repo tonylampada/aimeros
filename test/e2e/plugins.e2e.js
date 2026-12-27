@@ -324,7 +324,7 @@ test('a plugin of the user\'s with a backend asks first; its view is boxed in, a
 
   await page.click('#settings [data-dismiss]');
   await t.api('/api/pane/open', { space: t.spaces[0].id, target: 'plugin:spy/probe' });
-  await page.waitForSelector(`${PANE} iframe[src^="/plugins/spy/"]`);
+  await page.waitForSelector(`${PANE} iframe[src*="/plugins/spy/"]`);
   let out;
   await until(async () => { try { out = JSON.parse(await frame().locator('#out').textContent()); return true; } catch { return false; } }, 'the probe finished');
   assert.match(out.parentDom, /^refused: /, 'the app\'s page is out of reach');
@@ -351,7 +351,7 @@ test('turned off: the pane says so and leads to Settings; turned on again it com
   page.once('dialog', (d) => d.accept());
   await page.click(`${line('spy')} [data-plugin-on]`);
   await page.click('#settings [data-dismiss]');
-  await page.waitForSelector(`${PANE} iframe[src^="/plugins/spy/"]`);
+  await page.waitForSelector(`${PANE} iframe[src*="/plugins/spy/"]`);
 });
 
 test('GitHub: enabled in Settings it says who gh is logged in as; aimeros gh pr opens the pull request', async () => {

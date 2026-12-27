@@ -2,7 +2,9 @@
 // aimeros: panes, spaces and `say`, from a terminal. The grammar and the output live in lib/cli.js;
 // this file fetches, prints and picks the exit code: 0 done, 1 the server refused, 2 a usage error.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
 const { parse, format, pluginSkill, PLUGIN_MARK, USAGE } = require('../lib/cli');
 
 const ROOT = path.join(__dirname, '..');
@@ -10,13 +12,38 @@ const die = (code, message) => { console.error(message); process.exit(code); };
 
 const BASE = (process.env.AIMEROS_URL || 'http://127.0.0.1:7330').replace(/\/+$/, '');
 
+// Who is asking (lib/auth.js): AIMEROS_KEY, else this machine's key, which the server wrote in its state folder
+// on its first start. The file is read only for a server on this machine: it is never sent anywhere else.
+function keyHeader() {
+  let key = process.env.AIMEROS_KEY || '';
+  let local = false;
+  try { local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(BASE).hostname); } catch {}
+  if (!key && local) {
+    const file = process.env.AIMEROS_KEY_FILE || path.join(process.env.AIMEROS_STATE || path.join(os.homedir(), '.local/state/aimeros'), 'local.key');
+    try { key = fs.readFileSync(file, 'utf8').trim(); } catch {}
+  }
+  return key ? { authorization: `Bearer ${key}` } : {};
+}
+const AUTH = keyHeader();
+
+// `aimeros open`: the address in this computer's browser. AIMEROS_OPENER names another program to hand it to.
+function openBrowser(url) {
+  const [cmd, ...args] = process.env.AIMEROS_OPENER ? [process.env.AIMEROS_OPENER] : process.platform === 'darwin' ? ['open'] : process.platform === 'win32' ? ['cmd', '/c', 'start', ''] : ['xdg-open'];
+  return new Promise((ok) => {
+    let p;
+    try { p = spawn(cmd, [...args, url], { stdio: 'ignore', detached: true }); } catch { return ok(false); }
+    p.on('error', () => ok(false));
+    p.on('spawn', () => { p.unref(); ok(true); });
+  });
+}
+
 // The notes of each enabled plugin, as a skill beside the aimeros one: <dir>/aimeros-<id>/SKILL.md. The server
 // says which plugins are on; a folder this made for a plugin that is off now is removed. With no server to ask,
 // the aimeros skill is still installed and what is there is left alone.
 async function installPluginSkills(dir) {
   let skills = null;
   try {
-    const res = await fetch(BASE + '/api/plugin/skills');
+    const res = await fetch(BASE + '/api/plugin/skills', { headers: AUTH });
     if (res.ok) skills = (await res.json()).skills;
   } catch {}
   if (!Array.isArray(skills)) return console.error(`aimeros: the skills of the enabled plugins were left as they are: cannot ask ${BASE}`);
@@ -57,7 +84,7 @@ async function main() {
   async function call(route, method, body, type = 'application/json') {
     let res;
     try {
-      res = await fetch(base + route, { method, headers: { 'content-type': type }, body });
+      res = await fetch(base + route, { method, headers: { 'content-type': type, ...AUTH }, body });
     } catch (e) {
       die(1, `aimeros: cannot reach ${base}: ${e.cause?.code || e.message}`);
     }
@@ -65,6 +92,7 @@ async function main() {
     const text = await res.text();
     let error;
     try { error = JSON.parse(text)?.error; } catch {}
+    if (res.status === 401) die(1, `aimeros: ${base} wants a paired device's key and ${AUTH.authorization ? 'refused this one' : 'none was found'}: on its own machine the CLI reads <state>/local.key (AIMEROS_STATE, AIMEROS_KEY_FILE), anywhere else set AIMEROS_KEY`);
     // A word no enabled plugin answers to is an unknown command, as before there were plugins.
     if (cmd.verb === 'plugin.cli' && ((res.status === 404 && (!error || error === 'not found')) || /^unknown command /.test(error || ''))) die(2, `aimeros: unknown command ${cmd.body.command}\n${USAGE}`);
     if (/^plugins?\./.test(cmd.verb) && res.status === 404 && (!error || error === 'not found')) die(1, `aimeros: this server does not know plugins yet (${base})`);
@@ -91,6 +119,11 @@ async function main() {
     return console.log(!cmd.json && typeof reply === 'string' ? reply : JSON.stringify(reply));
   }
   if (cmd.json) return console.log(text.trim());
+  if (cmd.verb === 'open') {
+    if (await openBrowser(reply.url)) return console.log('opened AimerOS in the browser');
+    return console.log(`Open this in a browser on this computer, within 5 minutes:\n${reply.url}`);
+  }
+  if (cmd.verb === 'pair') cmd.tty = !!process.stdout.isTTY;
   const { out, note } = format(cmd.verb, reply, cmd);
   if (out.length) console.log(out.join('\n'));
   if (note) console.error(note);

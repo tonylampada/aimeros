@@ -35,7 +35,7 @@ test.after(async () => { site.close(); await t.stop(); });
 // fetch() tidies a path before it sends it; this one does not.
 const raw = (p, headers = {}) => new Promise((ok, no) => {
   const u = new URL(t.url);
-  http.get({ host: u.hostname, port: u.port, path: p, headers }, (res) => {
+  http.get({ host: u.hostname, port: u.port, path: p, headers: { ...t.auth, ...headers } }, (res) => {
     let body = '';
     res.on('data', (d) => { body += d; });
     res.on('end', () => ok({ status: res.statusCode, headers: res.headers, body }));
@@ -203,7 +203,7 @@ test('a URL that sends X-Frame-Options: DENY ends with frameable false in the st
 
 test('/live: an act for every pane change, and pane.changed when the file is written', async () => {
   const [md] = (await space(A.id)).panes;
-  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live');
+  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live', { headers: t.auth });
   const seen = [];
   ws.on('message', (m) => seen.push(JSON.parse(m)));
   const until = async (what, fn, ms = 5000) => {
@@ -248,14 +248,14 @@ test('the panes survive a server restart on the same state dir', async () => {
     let after = null;
     for (let i = 0; i < 200 && !after; i++) {
       try {
-        const s = await fetch(`http://127.0.0.1:${port}/api/state`).then((r) => r.json());
+        const s = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: t.auth }).then((r) => r.json());
         if (s.spaces.length === before.length) after = s.spaces.map((sp) => [sp.id, sp.panes, sp.active]);
       } catch {}
       if (!after) await sleep(50);
     }
     assert.deepEqual(after, before);
     // It watches from boot, with no open to start it.
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: t.auth });
     try {
       const got = new Promise((ok) => ws.on('message', (m) => { const msg = JSON.parse(m); if (msg.type === 'pane.changed') ok(msg); }));
       await new Promise((r) => ws.once('open', r));

@@ -25,7 +25,8 @@ const close = () => window.close();
 const unreachable = (err) => (err.message === 'Failed to fetch' ? 'AimerOS is not reachable, or the extension has no access to it (Settings).' : err.message);
 
 async function api(path, body) {
-  const r = await fetch(base + path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const auth = S.authHeaders((await chrome.storage.local.get('keys')).keys, base);
+  const r = await fetch(base + path, body === undefined ? { headers: auth } : { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body) });
   let out = null;
   try { out = await r.json(); } catch {}
   if (!r.ok) throw new Error((out && (out.message || out.error)) || `AimerOS answered ${r.status}`);

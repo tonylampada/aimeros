@@ -35,6 +35,7 @@ const ICONS = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   ext: '<path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/>',
   reload: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
+  devices: '<rect x="2.5" y="5" width="12.5" height="9.5" rx="1.5"/><path d="M2 18h9.5"/><rect x="15.5" y="9" width="6" height="10.5" rx="1.5"/>',
   shield: '<path d="M12 3.5l7 2.5v5.5c0 4.2-2.8 7.4-7 9-4.2-1.6-7-4.8-7-9V6z"/><path d="M9 9l6 6M15 9l-6 6"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 5.5v-.5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h.5"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>',
@@ -258,9 +259,31 @@ function connect() {
     else if (msg.type === 'pane.changed') emit('pane.changed', msg);
     emit('live', msg);
   };
-  ws.onclose = () => { emit('conn', false); setTimeout(connect, 1500); };
+  ws.onclose = (e) => {
+    // 4401: this device was revoked (Settings → Devices). The page loaded again is the pairing page.
+    if (e.code === 4401) return location.reload();
+    emit('conn', false);
+    setTimeout(connect, 1500);
+    // A socket that will not open says nothing of why: ask whether this device is still paired.
+    fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).then((me) => { if (me && me.auth === 'on' && me.paired === false) location.reload(); }).catch(() => {});
+  };
   ws.onerror = () => { try { ws.close(); } catch {} };
 }
+
+// ---------- signatures: the address of a sandboxed frame ----------
+// A plugin's view and an html page in a pane are sandboxed frames: their origin is opaque, so what they load
+// carries no cookie. The server opens them by a signature in the address instead, /v/<signature>/…, which it
+// gives this device for one scope ("plugin:<id>" or "pane:<id>") and which holds while the device is paired
+// (lib/gate.js). signed(scope) → the prefix to put before the path; signedNow() is the same when already known.
+const signatures = new Map(); // scope -> prefix, or the promise of it
+function signed(scope) {
+  const had = signatures.get(scope);
+  if (had) return Promise.resolve(had);
+  const asked = get('/api/auth/view?scope=' + encodeURIComponent(scope)).then((r) => { const prefix = '/v/' + r.token; signatures.set(scope, prefix); return prefix; }, (e) => { signatures.delete(scope); throw e; });
+  signatures.set(scope, asked);
+  return asked;
+}
+const signedNow = (scope) => { const had = signatures.get(scope); return typeof had === 'string' ? had : null; };
 
 // ---------- rename ----------
 // A feature registers a kind; every [data-rename="<kind>:<id>"] element is then renameable: double-click,
@@ -385,7 +408,7 @@ export const AM = {
   select,
   space: () => spaceById(AM.sel.space),
   conv: () => findConv(AM.sel.conv),
-  on, emit, api, get, send,
+  on, emit, api, get, send, signed, signedNow,
   // Keyboard shortcuts (keys.js): a feature gives an action its handler with AM.keys.handle(id, …).
   keys,
   // On the phone, which of the two the one column shows. main.js draws the header switch from the event.
@@ -410,6 +433,9 @@ export function start() {
   if (first) return first.promise;
   first = { done: false };
   first.promise = new Promise((ok) => { first.ok = ok; });
+  // The pairing page sent the browser on with `paired` in the address (pair.js): it has done its work.
+  const here = new URL(location.href);
+  if (here.searchParams.has('paired')) { here.searchParams.delete('paired'); history.replaceState(history.state, '', here.pathname + here.search + here.hash); }
   pressWiring();
   window.addEventListener('hashchange', () => { const h = parseHash(); if (h && AM.state) setSel(settle({ ...h, mode: h.mode || (h.conv === AM.sel.conv ? AM.sel.mode : null) }), { push: false }); });
   document.addEventListener('keydown', (e) => {

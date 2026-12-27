@@ -1,5 +1,5 @@
 [Unit]
-Description=AimerOS: web window onto herdr-core (127.0.0.1:7330, tailnet via tailscale serve :10000)
+Description=AimerOS: web window onto herdr-core (127.0.0.1:7330, tailnet via tailscale serve :10000; paired devices only)
 After=network.target
 
 [Service]

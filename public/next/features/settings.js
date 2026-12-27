@@ -11,6 +11,7 @@ import { mountSoundSettings } from './sound-settings.js';
 import { mountKeySettings, stopKeyCapture } from './keys-settings.js';
 import { row, group, source, note } from './settings-kit.js';
 import { mountPluginSettings } from './plugins.js';
+import { mountDeviceSettings, watchDevices } from './device-settings.js';
 
 const NARROW = '(max-width: 639px)';
 
@@ -18,6 +19,7 @@ export function mount(AM) {
   const { esc, icon, themes, themeVars } = AM.ui;
   registerPush();
   trackPush(AM);
+  watchDevices(AM);
   const narrow = () => matchMedia(NARROW).matches;
   let el = null, scope = 'global', section = null, depth = 0, pageSig = null, shellSig = null, picker = null;
   const isOpen = () => !!(el && el.isConnected);
@@ -57,6 +59,9 @@ export function mount(AM) {
     // Global only: the plugins found on the server, their switches and settings (features/plugins.js).
     { id: 'plugins', label: 'Plugins', icon: 'plug', scoped: false, over: () => false, sig: () => 0, // it redraws itself, in place
       mount: (box) => mountPluginSettings(AM, box, nav) },
+    // Global only: the devices paired with this AimerOS, and a code for one more (features/device-settings.js).
+    { id: 'devices', label: 'Devices', icon: 'devices', scoped: false, over: () => false, sig: () => 0, // it redraws itself
+      mount: (box) => mountDeviceSettings(AM, box) },
     // Global only: the extension's settings kept on the server, and what its content script says about itself on this page.
     { id: 'extension', label: 'Extension', icon: 'puzzle', scoped: false, over: () => false, sig: () => [ext, shared],
       mount: extension },

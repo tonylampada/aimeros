@@ -13,6 +13,10 @@
   }
 
   // The permission pattern for an origin. Match patterns leave the port out: they cover every port of the host.
+  // The key this extension holds for an AimerOS (chrome.storage.local "keys": { <address>: <key> }), as the header
+  // every request to it carries. An AimerOS opens only for paired devices, and the extension is one of its own:
+  // a browser's cookie does not travel with an extension's requests.
+  const authHeaders = (keys, base) => (keys && base && typeof keys[base] === 'string' && keys[base] ? { authorization: `Bearer ${keys[base]}` } : {});
   const originPattern = (base) => { const u = new URL(base); return `${u.protocol}//${u.hostname}/*`; };
 
   // The domain a person means when a page refuses to be framed: its host, without "www.".
@@ -218,7 +222,7 @@
   // What the extension keeps (chrome.storage.local "themeCache"): the table, the global key, each space's own key.
   // The table comes from the server when it answers; without it, the last one kept; without that, just the default.
   async function fetchThemes(base, fetchFn, cache) {
-    const get = async (path, how) => { const r = await fetchFn(base + path); if (!r.ok) throw new Error(`AimerOS answered ${r.status}`); return r[how](); };
+    const get = async (path, how) => { const r = await fetchFn(base + path); if (!r.ok) throw Object.assign(new Error(r.status === 401 ? 'it asks for a pairing code' : `AimerOS answered ${r.status}`), { status: r.status }); return r[how](); };
     const [state, src] = await Promise.all([get('/api/state', 'json'), get('/assets/themes.js', 'text').catch(() => '')]);
     const parsed = parseThemes(src);
     const themes = Object.keys(parsed).length ? parsed : (cache && cache.themes) || { aimeros: AIMEROS };
@@ -254,7 +258,7 @@
   }
 
   const api = {
-    normalizeBase, originPattern, domainOf, covers, unlockedFor, cleanDomain, rulesFor, RULE_BASE, buildMessage, githubRef, destinations, speechChunks,
+    normalizeBase, originPattern, authHeaders, domainOf, covers, unlockedFor, cleanDomain, rulesFor, RULE_BASE, buildMessage, githubRef, destinations, speechChunks,
     stripHeader, slackTs, slackThreadLink, slackChat, whatsappMeta, githubCode, githubBlobLink, glyph, label,
     AIMEROS, parseThemes, themeVars, fetchThemes, themeFor, SITES, sitesOff, sameList, ownSettings, settingsDiff,
   };

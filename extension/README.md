@@ -24,7 +24,9 @@ The extension's settings are in AimerOS, **Settings → Extension**, and are kep
 
 From a terminal: `aimeros settings set --global extension.sites.slack false`, `aimeros settings set --global extension.unlocked "example.com,docs.example.org"`, `aimeros settings get --global extension`.
 
-The options page keeps only the connection (the address, and whether AimerOS answers) and a link to those settings.
+**Pairing.** AimerOS opens only for paired devices, and the extension is paired apart from the browser's pages (a page's cookie does not travel with an extension's requests). When the address is set and AimerOS answers that it wants a paired device, the options page shows **Pair this extension** (a browser whose pages are already paired with that address may not be asked: Chrome sends their cookie with the extension's requests): type a six-digit code from `aimeros pair` on AimerOS's computer, or from **Settings → Devices → Pair new** in AimerOS. The extension then appears in Settings → Devices as "Browser extension", where it is revoked like any device. Its key is kept in `chrome.storage.local` (`keys`, one per address) and sent as `Authorization: Bearer` with every request.
+
+The options page keeps only the connection (the address, the key, and whether AimerOS answers) and a link to those settings.
 
 **How the extension follows them.** The service worker reads `GET /api/extension` (`{version, settings: {sites, unlocked, set}}`) when the browser starts, when the address is set, when a Slack, WhatsApp or GitHub tab opens (at most once in 30 s), and once a minute (`chrome.alarms`). When AimerOS is open in a tab of the same browser, the page hears a change on its socket and tells the extension, which reads at once. What it read is kept in `chrome.storage.local` (`sites`, `unlocked`): the content scripts and the unlock rule follow that copy, so open tabs change without a reload, and everything keeps working while AimerOS is away. So a change made in the same browser applies at once, and one made elsewhere within a minute.
 

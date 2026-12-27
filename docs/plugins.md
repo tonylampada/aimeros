@@ -27,7 +27,7 @@ Read this before enabling a plugin you did not write.
 - **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
 - **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today: `motion`, `geolocation`, `wake-lock` and `speech` (see "Device permissions"). Settings → Plugins says what each view asked for.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
-- **Routes** of a plugin sit behind the same access as the rest of AimerOS: whoever can open the app can call them, and a page of another site cannot write through them.
+- **Routes** of a plugin sit behind the same access as the rest of AimerOS: only a paired device reaches them, and a page of another site cannot write through them. A view reaches its own plugin's routes and files by the signature in its address (see "Addresses"), and nothing else.
 - **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
 - **A backend can send you a notification** (`ctx.notify`): a push to your devices, like `aimeros notify`. A muted space stays quiet.
 - **Secrets** stay on the server. A setting marked `"secret": true` is never sent to a browser; the backend reads it. Prefer a credential the machine already has (the GitHub plugin runs the logged-in `gh` and never sees a token).
@@ -96,7 +96,7 @@ A plugin that needs something from the user before it works (a token, a program,
 
 ## A view
 
-A view is an HTML page in `views/`. Pages, scripts, styles and images beside it load by relative path. Start from this:
+A view is an HTML page in `views/`. Pages, scripts, styles and images beside it load by relative path, and must: see "Addresses" below. Start from this:
 
 ```html
 <!DOCTYPE html>
@@ -142,6 +142,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `await A.openPane(view, params, { title, background })` | Opens another view of this plugin as a pane, or a web page when `view` is an `http(s)` address. |
 | `await A.openLink(url)` | Opens a web address the way the app does: as a pane when a plugin that is on takes it → `true`; else nothing happened → `false`, and the view opens it itself (`window.open`). |
 | `A.setPane({ title, link, params })` | Names this pane's handle; `link` is where "open in the browser" leads. `params` says what the pane shows now (a search, a filter, a tab): the pane's target becomes this view with them, the frame stays as it is, `A.params` follows, and a page loaded again starts the view there. Refused when another pane of the space already shows that, and for a view of a file. |
+| `A.url(path)` | The address of one of this plugin's routes, for what the view asks for by itself: `<img src>`, a link, a download, a map's tiles, its own `fetch`. `A.url('/file?id=7')` is `GET /api/plugins/<id>/file?id=7`. See "Addresses". Works before `A.ready`. |
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
 | `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
@@ -158,8 +159,31 @@ Rules for a view that feels part of the app:
 - **Text sizes follow the user's.** Write a size of text as `font-size: calc(13px * var(--ts, 1))`, never a bare `13px`: `--ts` is the user's text size, and it changes with no reload. `/assets/aimeros-plugin.css` already does it for everything it styles, so a view that sets no size of its own follows for free. Scale what holds text with it (a column of line numbers, a `line-height` in px); leave icons, borders and touch targets alone. Check the view at 160% on a 360 px pane: text wraps, nothing scrolls sideways. A canvas or a terminal reads `A.textScale`.
 - `/assets/aimeros-plugin.css` gives the base: the app's font, headings, links, `button`, `button.pri` and `button.bad`, inputs, `code` and `pre`, and `.card`, `.row`, `.pill` (`.ok`, `.warn`, `.bad`, `.acc`), `.dim`.
 - **A pane is narrow, and on a phone it is the whole screen.** Lay out for 360 px first. Nothing scrolls sideways; touch targets are at least 36 px; nothing depends on hover.
-- The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`. A `<form>` works; `alert`, `confirm` and `prompt` work.
+- The page is sandboxed: no `localStorage`, no cookies, no `fetch` to `/api`. Use `A.store` and `A.get`, and `A.url()` for what the page loads by itself. A `<form>` works; `alert`, `confirm` and `prompt` work.
 - A pane can be opened twice (two devices, two spaces). Keep what matters in the backend or in a file, not in the page.
+
+### Addresses
+
+AimerOS opens only for paired devices, and a view's frame is sandboxed: it has an origin of its own and sends no cookie. So the frame is opened at an address that starts with a signature AimerOS made for this device and this plugin:
+
+```
+/v/<signature>/plugins/<id>/<your page>
+```
+
+The signature opens this plugin's view files and this plugin's routes, and nothing else: not another plugin's, not the app's. It holds while the device is paired. What follows from it:
+
+- **A file beside the page: a relative address.** `<script src="board.js">`, `<img src="img/piece.svg">`, `import './lib.js'`, `url(font.woff2)` in a stylesheet. A relative address keeps the signature. `/plugins/<id>/board.js` written out in full does not, and is refused.
+- **A route of the plugin, asked for by the view itself: `A.url()`.** An `<img>`, a link the user opens in a new tab, a tile layer, a `fetch`:
+
+  ```js
+  img.src = A.url('/thumb?id=7');                          // GET /api/plugins/<id>/thumb?id=7
+  const tiles = `${A.url('/tile')}/{z}/{x}/{y}.png`;
+  ```
+
+  `/api/plugins/<id>/thumb` written out in full is refused. `A.url('/api/plugins/<id>/thumb')` and `A.url('/plugins/<id>/x.js')` are accepted too, for code that had the whole path.
+- **`A.get`, `A.post`, `A.fetch` and `A.stream` need nothing**: the app's page makes those requests for the view.
+- **The bridge and its stylesheet stay absolute**: `/assets/aimeros-plugin.js`, `/assets/aimeros-plugin.css` and `/inter.woff2` are open to any frame.
+- **Do not send the address anywhere.** It is this device's way into this plugin. Views are served with `Referrer-Policy: no-referrer`, so another site a view loads from does not see it.
 
 ## Device permissions
 

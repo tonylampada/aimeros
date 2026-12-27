@@ -76,7 +76,7 @@ test('search outside git: a walk that skips node_modules and dot folders', async
 
 test('with a Files pane open, a listed folder tells when names come and go; closed, it stops', async () => {
   const pane = await t.api('/api/pane/open', { space: A.id, target: 'files' });
-  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live');
+  const ws = new WebSocket(t.url.replace('http', 'ws') + '/live', { headers: t.auth });
   const seen = [];
   ws.on('message', (m) => seen.push(JSON.parse(m)));
   const until = async (fn, ms = 3000) => {

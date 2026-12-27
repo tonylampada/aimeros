@@ -209,7 +209,7 @@
   window.aimerosPick = { describe, block, spot, boxer, squash, says, finger, touch };
 
   // ---------- inside a sandboxed page: an html pane's, or a plugin's view ----------
-  const home = /^\/(pane|plugins)\//.exec(location.pathname);
+  const home = /^\/(?:v\/[^/]+\/)?(pane|plugins)\//.exec(location.pathname);
   if (window.parent === window || !home) return;
   const out = (d) => ({ kind: d.kind, at: d.at, text: d.text, id: d.id, label: d.label, url: d.url });
   const box = boxer(document);

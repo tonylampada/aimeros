@@ -52,6 +52,16 @@ export function mount(AM) {
     }
     return { text: p.path, html: esc(p.path) };
   }
+  // "Open in browser" on an html page: the page is sandboxed there too, so its address takes this device's
+  // signature for the pane (AM.signed), or the files beside the page would not load.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[data-popout][data-sign]');
+    if (!a || a.getAttribute('href').startsWith('/v/')) return;
+    const pre = AM.signedNow(a.dataset.sign), href = a.getAttribute('href');
+    if (pre) { a.setAttribute('href', pre + href); return; }
+    e.preventDefault();
+    AM.signed(a.dataset.sign).then((p) => window.open(p + href, '_blank', 'noopener'), () => {});
+  }, true);
   const fileUrl = (p) => `/pane/${p.id}/f/${encodeURIComponent(base(p.path))}`;
   // An html pane opens on the /f/ address, so the files beside it still resolve in the new tab.
   const outside = (p) => (p.kind === 'url' ? p.url : p.kind === 'html' ? fileUrl(p) : `/pane/${p.id}/raw`);
@@ -218,7 +228,7 @@ export function mount(AM) {
     const k = p && builtin(p);
     const html = p && plugin(p) ? AM.plugins.addr(p) : k && k.addr ? k.addr(p, c.sp)
       : k ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon('folder')}<span><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span></div><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>`
-      : p ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon(p.kind === 'url' ? 'globe' : 'folder')}${p.kind === 'url' ? `<input data-nav="${esc(p.id)}" value="${esc(p.url)}" aria-label="Address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">` /* features/browser.js */ : `<span dir="${p.path ? 'rtl' : 'ltr'}"><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span>`}</div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button><a class="ib sm" data-popout href="${esc(outside(p))}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : '';
+      : p ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon(p.kind === 'url' ? 'globe' : 'folder')}${p.kind === 'url' ? `<input data-nav="${esc(p.id)}" value="${esc(p.url)}" aria-label="Address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">` /* features/browser.js */ : `<span dir="${p.path ? 'rtl' : 'ltr'}"><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span>`}</div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button><a class="ib sm" data-popout${p.kind === 'html' ? ` data-sign="pane:${esc(p.id)}"` : ''} href="${esc(outside(p))}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : '';
     if (html !== addrHtml) addr.innerHTML = addrHtml = html;
   }
 

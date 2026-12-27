@@ -16,7 +16,8 @@
     },
     // The server's theme and the whole state (the send panel lists it); kept for the next page.
     async refresh(base) {
-      const { state, ...fresh } = await S.fetchThemes(base, (u) => fetch(u), cache);
+      const headers = S.authHeaders((await chrome.storage.local.get('keys')).keys, base);
+      const { state, ...fresh } = await S.fetchThemes(base, (u) => fetch(u, { headers }), cache);
       cache = fresh;
       await chrome.storage.local.set({ themeCache: fresh });
       apply(document.documentElement, S.themeFor(cache));

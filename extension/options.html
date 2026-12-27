@@ -20,6 +20,14 @@
     <div class="srow"><div class="sl"><div class="status" id="status"></div><small>The extension sends to this address only. If you limited its site access in the browser, Connect asks for this one.</small></div></div>
   </div>
 
+  <div id="keyBox" hidden>
+    <div class="sgh">Pair this extension</div>
+    <div class="sgroup pair">
+      <div class="srow"><div class="sl"><span class="sn">This AimerOS asks for a pairing code</span><small>It opens only for paired devices, and the extension is paired apart from the browser's pages. Get a code on the computer where AimerOS runs, with <code>aimeros pair</code>, or in AimerOS on a paired device: Settings → Devices → Pair new. It is good for five minutes.</small></div></div>
+      <div class="srow"><form id="keyForm"><input class="field" id="code" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="off" spellcheck="false" aria-label="Pairing code"><button class="btn pri" type="submit">Pair</button></form></div>
+    </div>
+  </div>
+
   <div class="sgh">More settings</div>
   <div class="sgroup">
     <div class="srow"><div class="sl"><span class="sn">More settings in AimerOS → Settings → Extension</span><small>Slack, WhatsApp and GitHub on or off, the unlocked sites and the shortcuts. They are kept in AimerOS, the same for every browser you connect.</small></div><div class="sc"><a class="btn" id="more" target="_blank" rel="noopener" aria-disabled="true">Open</a></div></div>

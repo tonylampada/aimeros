@@ -68,7 +68,8 @@ test('an html pane keeps its state across a pane switch and a space switch', asy
   await page.waitForSelector(`${node(ids.count)}.html.on iframe`);
   const frame = page.locator(`${node(ids.count)} iframe`);
   assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-forms allow-popups');
-  assert.equal(await frame.getAttribute('src'), `/pane/${ids.count}/f/count.html`);
+  // The frame sends no cookie: its address opens with a signature for this device and this pane (docs/internals.md, "Pairing").
+  assert.match(await frame.getAttribute('src'), new RegExp(`^/v/[0-9a-f]{16}\\.[\\w-]{43}/pane/${ids.count}/f/count\\.html$`));
   for (let i = 0; i < 3; i++) await counter(ids.count).click();
   assert.equal(await counter(ids.count).textContent(), '3');
   await frame.evaluate((el) => { el.kept = true; });
