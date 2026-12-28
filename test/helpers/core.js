@@ -106,7 +106,8 @@ function freePort() {
 // boot({spaces: [{name, tabs, argv}]}): `argv` is what each tab of that space runs, bash when not given: a bash
 // that reads no startup file, so its prompt is there as soon as bash is. A test that needs a program on the
 // screen still gives it here: a command typed while a program runs is read by that program.
-async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }], env: extra = {} } = {}) {
+// `fresh`: a core the Herdr app has never written to, so there is no `herdr-app` doc at all.
+async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }], env: extra = {}, fresh = false } = {}) {
   const c = await core();
   const { hc } = c;
   const folder = path.join(c.dir, 'work');
@@ -143,7 +144,7 @@ async function boot({ spaces: want = [{ name: '📦 Export', tabs: 1 }], env: ex
       doc.spaces.push(sp);
       spaces.push(seeded);
     }
-    await hc.call('doc.set', { name: 'herdr-app', value: doc, version: 0 });
+    if (!fresh) await hc.call('doc.set', { name: 'herdr-app', value: doc, version: 0 });
 
     const port = await freePort();
     url = `http://127.0.0.1:${port}`;

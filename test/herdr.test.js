@@ -28,9 +28,16 @@ test.after(async () => {
   await c.stop();
 });
 
+test('a core with no doc yet reads as no spaces, and the first write makes the doc', async () => {
+  assert.equal((await read()).value, null, 'a fresh core has no herdr-app doc');
+  assert.deepEqual(herdr.doc, { spaces: [] });
+  const out = await herdr.mutate((d) => { d.spaces.push({ id: 'sp1', name: 'First', folder: '/w', tabs: [] }); return 'made'; });
+  assert.equal(out, 'made');
+  assert.deepEqual((await read()).value, { spaces: [{ id: 'sp1', name: 'First', folder: '/w', tabs: [] }] });
+  assert.deepEqual(herdr.doc.spaces.map((s) => s.name), ['First']);
+});
+
 test('a doc with no spaces array throws 409', async () => {
-  assert.deepEqual(herdr.doc, { spaces: [] }, 'a null doc reads as no spaces');
-  await assert.rejects(herdr.mutate((d) => { d.spaces = []; }), (e) => e.status === 409);
   await write({ tabs: [] });
   await assert.rejects(herdr.mutate(() => {}), (e) => e.status === 409);
   assert.deepEqual((await read()).value, { tabs: [] }, 'and leaves it alone');

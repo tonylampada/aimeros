@@ -278,3 +278,17 @@ test('a write is followed by an act and a state push on /live', async () => {
     assert.deepEqual(seen.find((m) => m.type === 'act').act, { kind: 'space.rename', space: B.id, by: B.tabs[0].terminal, name: '⌨️ Pushed' });
   } finally { ws.close(); }
 });
+
+test('the first space on a core with no herdr-app doc yet', async () => {
+  const f = await boot({ spaces: [], fresh: true });
+  try {
+    assert.equal((await f.hc.call('doc.get', { name: NAME })).value, null, 'nothing has written the doc');
+    assert.deepEqual((await f.get('/api/state')).spaces, []);
+    const made = await f.api('/api/space/new', { name: 'First', folder: f.folder });
+    const { value } = await f.hc.call('doc.get', { name: NAME });
+    assert.deepEqual(value.spaces.map((s) => [s.id, s.name, s.folder, s.tabs.length]), [[made.id, 'First', f.folder, 1]]);
+    const seen = (await f.get('/api/state')).spaces;
+    assert.deepEqual(seen.map((s) => s.name), ['First']);
+    assert.equal(seen[0].convs[0].terminal || seen[0].convs[0].address || seen[0].convs[0].id, made.terminal);
+  } finally { await f.stop(); }
+});
