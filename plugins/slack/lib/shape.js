@@ -25,6 +25,25 @@ function named(text) {
   return { users: [...users], channels: [...channels] };
 }
 
+// A message's own formatting, kept when its text cannot say it: one with a list (Slack's mrkdwn has none, so
+// a sub-list reads there as one more line). → its rich_text blocks as Slack sent them, or null: the text does.
+function rich(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length || blocks.length > 20 || !blocks.every((b) => b && b.type === 'rich_text' && Array.isArray(b.elements))) return null;
+  return blocks.some((b) => b.elements.some((e) => e && e.type === 'rich_text_list')) ? blocks.map((b) => ({ type: 'rich_text', elements: b.elements })) : null;
+}
+// The people and the channels such blocks name, by their ids.
+function namedIn(blocks) {
+  const users = new Set(), channels = new Set();
+  const walk = (e) => {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'user' && typeof e.user_id === 'string') users.add(e.user_id);
+    if (e.type === 'channel' && typeof e.channel_id === 'string') channels.add(e.channel_id);
+    if (Array.isArray(e.elements)) e.elements.forEach(walk);
+  };
+  (blocks || []).forEach(walk);
+  return { users: [...users], channels: [...channels] };
+}
+
 // What a link someone pasted unfolded into, or what an app attached: its title, its words, where it leads.
 const attachment = (a) => {
   const text = String(a.text || a.fallback || '').slice(0, 4000), title = String(a.title || a.pretext || '').slice(0, 300);
@@ -41,10 +60,11 @@ function message(m, me) {
   // bot_id and bot_profile too, and Slack still shows the person). Only a message with no user is the app's own.
   const bot = !m.user && (m.bot_id || m.subtype === 'bot_message') ? String(m.username || (m.bot_profile && m.bot_profile.name) || 'app') : null;
   const icon = m.bot_profile && m.bot_profile.icons ? (m.bot_profile.icons.image_72 || m.bot_profile.icons.image_48 || null) : (m.icons && (m.icons.image_72 || m.icons.image_48)) || null;
+  const blocks = rich(m.blocks);
   return {
     view: {
       ts: String(m.ts), user: m.user || null, bot, icon: bot ? icon : null,
-      text: String(m.text || ''), subtype: m.subtype || null, edited: !!m.edited,
+      text: String(m.text || ''), ...(blocks ? { rich: blocks } : {}), subtype: m.subtype || null, edited: !!m.edited,
       replies: Number(m.reply_count) || 0,
       files: files.map((f) => f.view), attachments: atts,
       reactions: (Array.isArray(m.reactions) ? m.reactions : []).map((r) => ({ name: String(r.name), count: Number(r.count) || (r.users || []).length, mine: !!me && (r.users || []).includes(me) })),
@@ -71,4 +91,4 @@ function match(m) {
   return { channel: conversation(m.channel), ts: String(m.ts), root: thread && thread !== m.ts ? thread : String(m.ts), user: m.user || null, handle: m.username || null, text: String(m.text || ''), permalink: m.permalink || null };
 }
 
-module.exports = { file, named, message, conversation, label, match, INLINE };
+module.exports = { file, named, namedIn, rich, message, conversation, label, match, INLINE };

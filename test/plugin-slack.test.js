@@ -1,6 +1,7 @@
 // The Slack plugin (plugins/slack): what names a message and a channel, Slack's mrkdwn made HTML, its emoji,
-// Slack's answers made plain, and its routes (a thread, a channel, reactions), CLI verbs, drafts, followed
-// threads and health against a stand-in for Slack's Web API
+// its formatted text (a draft's Markdown as it is posted and as it is shown; plugin-slack-markdown.test.js has
+// the conversion itself), Slack's answers made plain, and its routes (a thread, a channel, reactions), CLI
+// verbs, drafts, followed threads and health against a stand-in for Slack's Web API
 // (test/fixtures/slack/fake-slack.js). The workspace, the people and every word are made up; nothing reaches
 // the network, and nothing is ever posted to a real Slack.
 const test = require('node:test');
@@ -14,6 +15,7 @@ const { execFile } = require('child_process');
 const plugins = require('../lib/plugins');
 const { isChannel, isTs, tsOf, pOf, parseLink, parseChannel, permalink } = require('../plugins/slack/lib/ref');
 const shape = require('../plugins/slack/lib/shape');
+const { toSlack } = require('../plugins/slack/lib/markdown');
 const L = require('../plugins/slack/views/lib.js');
 const fake = require('./fixtures/slack/fake-slack.js');
 const { boot } = require('./helpers/core');
@@ -157,6 +159,32 @@ test('mrkdwn: nothing of a message runs as HTML', () => {
   assert.doesNotMatch(h('\u00000\u0000 `code`'), /undefined/);
 });
 
+// ---------- Slack's formatted text: a rich_text block made HTML ----------
+test('rich text: a list is a list, a sub-list is set further in, a numbered one goes on; a quote, code, links, emoji, mentions', () => {
+  const h = (md, names = NAMES) => L.rich(toSlack(md).blocks, names);
+  assert.strictEqual(h('🏡 EOD\n\n* devbot: **done**\n  * the [guides](https://x.example/g) were long\n  * `two`\n* reviews'),
+    '<div class="rs">🏡 EOD<br><br></div><ul class="rl in0"><li>devbot: <b>done</b></li></ul>'
+    + '<ul class="rl in1"><li>the <a href="https://x.example/g" target="_blank" rel="noopener">guides</a> were long</li><li><code>two</code></li></ul><ul class="rl in0"><li>reviews</li></ul>');
+  assert.strictEqual(h('1. a\n   - x\n2. b\n   1. deep'), '<ol class="rl in0"><li>a</li></ol><ul class="rl in1"><li>x</li></ul><ol class="rl in0" start="2"><li>b</li></ol><ol class="rl in1"><li>deep</li></ol>');
+  assert.strictEqual(h('> said _so_\n> twice\n```\na < b\n```\n~~no~~ ***yes***'), '<blockquote>said <i>so</i><br>twice</blockquote><pre><code>a &lt; b</code></pre><div class="rs"><s>no</s> <i><b>yes</b></i></div>');
+  // A pull request is the same chip as in a message's text; an emoji is its character, or the workspace's picture.
+  assert.match(h('**x** [PR 482](https://github.com/kestrel-labs/courier/pull/482) :tada: :lenny: :nope:', { emoji: { lenny: 1 } }), /<a class="chip gh" data-gh="pr" href="https:\/\/github\.com\/kestrel-labs\/courier\/pull\/482"[^>]*>.*<span>PR 482<\/span><\/a> 🎉 <img class="emo" src="\/api\/plugins\/slack\/emoji\?name=lenny"[^>]*> :nope:<\/div>$/);
+  // What Slack sends of its own: people, channels, a broadcast, a group, a date, an emoji with its character.
+  const theirs = [{ type: 'rich_text', elements: [{ type: 'rich_text_list', style: 'bullet', indent: 0, border: 0, elements: [{ type: 'rich_text_section', elements: [
+    { type: 'user', user_id: 'U0ROBIN' }, { type: 'text', text: ' in ' }, { type: 'channel', channel_id: 'C0GEN' }, { type: 'text', text: ' ' }, { type: 'broadcast', range: 'here' }, { type: 'usergroup', usergroup_id: 'S0OPS' },
+    { type: 'emoji', name: 'house_with_garden', unicode: '1f3e1' }, { type: 'date', timestamp: 1900000000, format: '{date}', fallback: 'Mar 17' }, { type: 'link', url: 'https://x.example/' }] }] }] }];
+  assert.strictEqual(L.rich(theirs, NAMES), '<ul class="rl in0"><li><span class="at" data-user="U0ROBIN">@Robin Vale</span> in <span class="at ch" data-chan="C0GEN" role="link" tabindex="0">#general</span> <span class="at">@here</span><span class="at">@group</span>🏡Mar 17<a href="https://x.example/" target="_blank" rel="noopener">x.example</a></li></ul>');
+  // Nothing in a block runs as HTML, and an address that is not one is no link.
+  assert.strictEqual(h('**<img src=x onerror=alert(1)>** [<b>x</b>](https://x.example/"onmouseover="alert(1))'), '<div class="rs"><b>&lt;img src=x onerror=alert(1)&gt;</b> <a href="https://x.example/&quot;onmouseover=&quot;alert(1)" target="_blank" rel="noopener">&lt;b&gt;x&lt;/b&gt;</a></div>');
+  const sec = (...elements) => [{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements }] }];
+  // What is not known here is not guessed at: the caller shows the message's text.
+  for (const bad of [null, [], 'x', [{ type: 'section', text: { type: 'mrkdwn', text: 'x' } }], sec({ type: 'link', url: 'javascript:alert(1)', text: 'x' }), sec({ type: 'canvas', id: 'F1' }), sec({ type: 'text' }), sec({ type: 'broadcast', range: 'nobody' }),
+    [{ type: 'rich_text', elements: [{ type: 'rich_text_table' }] }], [{ type: 'rich_text', elements: [{ type: 'rich_text_list', style: 'bullet', elements: [{ type: 'text', text: 'x' }] }] }]]) assert.strictEqual(L.rich(bad, NAMES), null, JSON.stringify(bad));
+  assert.strictEqual(L.body({ text: '*as text*', rich: sec({ type: 'canvas' }) }, NAMES), '<b>as text</b>');
+  assert.strictEqual(L.body({ text: '*as text*' }, NAMES), '<b>as text</b>');
+  assert.strictEqual(L.body({ text: '• a', rich: toSlack('- a').blocks }, NAMES), '<ul class="rl in0"><li>a</li></ul>');
+});
+
 test('a GitHub pull request or issue is a chip, and still a plain link (the GitHub plugin opens it)', () => {
   assert.deepStrictEqual(L.gitHub('https://github.com/kestrel-labs/courier/pull/482/files#diff-1'), { repo: 'kestrel-labs/courier', n: 482, kind: 'pr', label: 'kestrel-labs/courier#482' });
   assert.deepStrictEqual(L.gitHub('https://github.com/kestrel-labs/courier/issues/467'), { repo: 'kestrel-labs/courier', n: 467, kind: 'issue', label: 'kestrel-labs/courier#467' });
@@ -224,6 +252,11 @@ test('shape: a message, its files (a remote one is never fetched), a bot, an att
   assert.strictEqual(shape.message({ ts: '1.000004', bot_id: 'B1', bot_profile: { name: 'acme-pane' }, text: 'x' }, 'U0ROBIN').view.bot, 'acme-pane', 'with no user it is the app\'s own');
   assert.deepStrictEqual(b.attachments, [{ title: 'Rollback started', text: 'courier → v2.4.0', link: 'https://deploy.example/1', by: 'Deploys' }, { title: 'x', text: '', link: null, by: '' }]);
   assert.deepStrictEqual(shape.named('<@U0ROBIN> <@U0X|pat> <#C0GEN> <#C0X|ops> <@U0ROBIN>'), { users: ['U0ROBIN', 'U0X'], channels: ['C0GEN'] });
+  // A message with a list keeps its blocks (its text cannot say a sub-list); any other is its text, as before.
+  const listed = toSlack('- a\n  - b').blocks, said = toSlack('**a** [b](https://x.example)').blocks;
+  assert.deepStrictEqual(shape.message({ ts: '1.000005', user: 'U0INES', text: '• a\n    ◦ b', blocks: [{ ...listed[0], block_id: 'x1' }] }, 'U0ROBIN').view.rich, listed);
+  for (const blocks of [undefined, [], said, [...listed, { type: 'section', text: { type: 'mrkdwn', text: 'x' } }], [{ type: 'rich_text' }], 'x']) assert.ok(!('rich' in shape.message({ ts: '1.000006', user: 'U0INES', text: 'x', blocks }, 'U0ROBIN').view), JSON.stringify(blocks));
+  assert.deepStrictEqual(shape.namedIn([{ type: 'rich_text', elements: [{ type: 'rich_text_list', elements: [{ type: 'rich_text_section', elements: [{ type: 'user', user_id: 'U0INES' }, { type: 'channel', channel_id: 'C0GEN' }, { type: 'user', user_id: 'U0INES' }, { type: 'text', text: '<@U0X>' }] }] }] }]), { users: ['U0INES'], channels: ['C0GEN'] });
 });
 
 test('shape: a conversation and a search hit', () => {
@@ -413,7 +446,7 @@ test('a draft: the agent\'s verb leaves it and opens the pane, it never posts; t
 
 test('send: only with the user\'s confirmation, only from a browser, in the thread, as typed; then the draft is gone', async () => {
   const { P, get, post, local } = manager();
-  const body = { channel: 'C0DEPLOYS', ts: slack.ROOT, text: 'a < b & <@U0INES> *done*' };
+  const body = { channel: 'C0DEPLOYS', ts: slack.ROOT, text: 'a < b & <@U0INES> <!channel> done, see https://x.example :tada:' };
   await post('draft', body);
   await assert.rejects(() => post('send', body), { status: 428, message: 'not sent: a reply is posted only after the user confirmed it' });
   await assert.rejects(() => post('send', { ...body, confirm: 'yes' }), { status: 428 });
@@ -423,7 +456,7 @@ test('send: only with the user\'s confirmation, only from a browser, in the thre
   assert.ok(local().drafts[`C0DEPLOYS/${slack.ROOT}`], 'a refusal keeps the draft');
   const r = await post('send', { ...body, confirm: true });
   assert.strictEqual(r.ok, true);
-  assert.deepStrictEqual(slack.posted, [{ channel: 'C0DEPLOYS', thread_ts: slack.ROOT, text: 'a &lt; b &amp; &lt;@U0INES&gt; *done*' }], 'what Slack would read as markup is escaped');
+  assert.deepStrictEqual(slack.posted, [{ channel: 'C0DEPLOYS', thread_ts: slack.ROOT, text: 'a &lt; b &amp; &lt;@U0INES&gt; &lt;!channel&gt; done, see https://x.example :tada:' }], 'words with no formatting go as they were typed, with no blocks, and what Slack would read as markup is escaped');
   assert.deepStrictEqual(local().drafts, {});
   const th = await get('thread', THREAD);
   assert.deepStrictEqual([th.messages.length, th.messages[5].ts, th.messages[5].mine, th.draft], [6, r.ts, true, null], 'the thread is read again');
@@ -433,6 +466,43 @@ test('send: only with the user\'s confirmation, only from a browser, in the thre
   // A GET never posts, and no verb does.
   await assert.rejects(() => P.handle('slack', 'GET', 'send', { url: url('?channel=C0DEPLOYS&ts=1&text=x&confirm=true') }), { status: 404 });
   await assert.rejects(() => P.cli({ command: 'slack', verb: 'send', args: ['x'], who: {} }), { status: 400, message: /no such verb/ });
+  P.close();
+});
+
+test('formatting: a draft in Markdown is posted as Slack\'s own formatted text, and the pane is told how it will look', async () => {
+  const { P, get, post, local } = manager();
+  const md = '🏡 EOD\n\n* devbot: **done** <@U0INES> <!channel>\n  * the [reviewer guides](https://github.com/acme/x/blob/main/guide.md) were long ([example](https://example.com/s/abc))\n  * tested on a < b :acme-ship:\n* 👀 code reviews';
+  const want = toSlack(md);
+  // The agent's draft is kept as it was written: its lines, the spaces that make a sub-list.
+  await P.cli({ command: 'slack', verb: 'draft', args: [`C0DEPLOYS/p${slack.ROOT.replace('.', '')}`, `${md.replace(/\n/g, '\r\n')}\n`], who: { terminal: 't7' } });
+  assert.strictEqual((await get('thread/state', `?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft.text, md);
+  // How it will look: the blocks a post would carry, and which emoji are the workspace's. Slack is not told.
+  const pv = await post('preview', { text: `\n${md}\n\n` }, null);
+  assert.deepStrictEqual(pv, { rich: true, blocks: want.blocks, names: { emoji: { 'acme-ship': 1 } } });
+  assert.deepStrictEqual(pv.blocks[0].elements.map((e) => [e.type, e.indent]), [['rich_text_section', undefined], ['rich_text_list', 0], ['rich_text_list', 1], ['rich_text_list', 0]]);
+  assert.deepStrictEqual([await post('preview', { text: 'no formatting, https://x.example :tada:' }), await post('preview', { text: '' }), await post('preview', {})], [{ rich: false }, { rich: false }, { rich: false }]);
+  await assert.rejects(() => post('preview', { text: 'x'.repeat(12001) }), { status: 400, message: /over 12000 characters/ });
+  assert.deepStrictEqual([slack.posted, called('chat.postMessage').length, local().drafts[`C0DEPLOYS/${slack.ROOT}`].by], [[], 0, 'agent'], 'a preview posts nothing and keeps nothing');
+  // The reply: blocks (the stand-in refuses a shape Slack's reference does not have), and the same in mrkdwn.
+  const r = await post('send', { channel: 'C0DEPLOYS', ts: slack.ROOT, text: md, confirm: true });
+  assert.deepStrictEqual(slack.posted, [{ channel: 'C0DEPLOYS', thread_ts: slack.ROOT, text: want.text, blocks: want.blocks }]);
+  assert.strictEqual(slack.posted[0].text, '🏡 EOD\n\n• devbot: *done* &lt;@U0INES&gt; &lt;!channel&gt;\n    ◦ the <https://github.com/acme/x/blob/main/guide.md|reviewer guides> were long (<https://example.com/s/abc|example>)\n    ◦ tested on a &lt; b :acme-ship:\n• 👀 code reviews');
+  assert.strictEqual(typeof called('chat.postMessage')[0].params.blocks, 'string', 'as JSON, in the form Slack takes');
+  assert.doesNotMatch(called('chat.postMessage')[0].params.blocks, /"type":"(user|broadcast|channel|usergroup)"/, 'nobody is named by a draft');
+  // Read again, the message comes with its list: the pane draws it as one.
+  const th = await get('thread', THREAD), last = th.messages[th.messages.length - 1];
+  assert.deepStrictEqual([last.ts, last.mine, last.rich, th.names.emoji], [r.ts, true, want.blocks, { 'acme-ship': 1 }]);
+  assert.match(L.body(last, th.names), /^<div class="rs">🏡 EOD<br><br><\/div><ul class="rl in0"><li>devbot: <b>done<\/b> &lt;@U0INES&gt; &lt;!channel&gt;<\/li><\/ul><ul class="rl in1"><li>the <a href=/);
+  // A message to the channel, the same; one whose only formatting is bold has no list, so its text says it all.
+  await post('channel/send', { channel: 'C0DEPLOYS', text: '**Shipping** v2.4.3 at _noon_.\n> a < b', confirm: true });
+  assert.deepStrictEqual(slack.posted[1], { channel: 'C0DEPLOYS', text: '*Shipping* v2.4.3 at _noon_.\n&gt; a &lt; b', blocks: toSlack('**Shipping** v2.4.3 at _noon_.\n> a < b').blocks });
+  const c = await get('channel', DEPLOYS), mine = c.messages[c.messages.length - 1];
+  assert.deepStrictEqual(['rich' in mine, L.body(mine, c.names)], [false, '<b>Shipping</b> v2.4.3 at <i>noon</i>.<blockquote>a &lt; b</blockquote>']);
+  // Blocks Slack does not take: said, nothing posted, and the draft stays.
+  await post('draft', { channel: 'C0DEPLOYS', ts: slack.ROOT, text: '**kept**' });
+  assert.match(fake.badBlocks(JSON.stringify([{ type: 'rich_text', elements: [{ type: 'rich_text_list', style: 'dashes', elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'x' }] }] }] }])), /rich_text_list: bad style/);
+  assert.match(fake.badBlocks(JSON.stringify([{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'x', mrkdwn: true }] }] }])), /unknown field mrkdwn/);
+  assert.match(fake.badBlocks(JSON.stringify([{ type: 'rich_text', elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'emoji', name: 'tada' }] }] }])), /not an element here: emoji/);
   P.close();
 });
 

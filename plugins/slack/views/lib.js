@@ -1,5 +1,6 @@
 // What the Slack views work out from data, with no DOM and no network: Slack's mrkdwn into HTML and into plain
-// words, emoji (the common ones, and the workspace's own as pictures), times, what a message is when the user
+// words, its formatted text (a rich_text block: a draft's preview, a message with a list) into HTML, emoji
+// (the common ones, and the workspace's own as pictures), times, what a message is when the user
 // points at it, a channel's messages kept up to date, and the inbox's three lists made one. The page
 // reads it as window.SL; the backend and the tests require() it.
 (function (root) {
@@ -45,11 +46,13 @@
     return m ? { repo: `${m[1]}/${m[2]}`, n: Number(m[4]), kind: m[3] === 'pull' ? 'pr' : 'issue', label: `${m[1]}/${m[2]}#${m[4]}` } : null;
   }
   const GH_MARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.25a1.75 1.75 0 1 1-1 1.58v6.34a1.75 1.75 0 1 1-1.5 0V4.83A1.75 1.75 0 0 1 5 3.25Zm6.5 4.4V7a2.5 2.5 0 0 0-2.5-2.5H8.5V6L6 4l2.5-2v1.5H9A3.5 3.5 0 0 1 12.5 7v.65a1.75 1.75 0 1 1-1 0Z"/></svg>';
-  function anchor(url, label) {
-    const href = raw(url), gh = gitHub(href), said = label && !/^https?:\/\//i.test(raw(label)) ? raw(label) : '';
+  // An address and what it is called (both as they are, nothing escaped) → the link.
+  function linkTo(href, said) {
+    const gh = gitHub(href);
     if (gh) return `<a class="chip gh" data-gh="${gh.kind}" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(href)}">${GH_MARK}<span>${esc(said || gh.label)}</span></a>`;
-    return `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(said || href.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''))}</a>`;
+    return `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(said || href.replace(/^(https?:\/\/(www\.)?|mailto:)/i, '').replace(/\/$/, ''))}</a>`;
   }
+  const anchor = (url, label) => linkTo(raw(url), label && !/^https?:\/\//i.test(raw(label)) ? raw(label) : '');
 
   // One of Slack's <…>: a person, a channel, a group, a date, an address. → its HTML, its plain words, or null
   // when it is none of them (then the text had a "<" of its own).
@@ -119,6 +122,58 @@
   }
   // The same plain words as HTML for a row of a list: escaped, with the workspace's own emoji as pictures.
   const snippet = (text, names = {}, max = 0) => esc(plain(text, names, max)).replace(/:([a-z0-9_+'-]+):/g, (m, name) => emojiTag(name, names, false) || m);
+
+  // ---------- formatted text: Slack's rich_text ----------
+  // The blocks of a message → HTML, laid out as Slack does: a list is a list, a sub-list a list of its own set
+  // further in (`indent`), a numbered one goes on from `offset`. It is how the preview of a draft is drawn
+  // (from the very blocks that would be posted), and a message with a list, which its text cannot say.
+  // → null when something in the blocks is not known here: the caller then shows the message's text.
+  const STYLES = [['code', 'code'], ['bold', 'b'], ['italic', 'i'], ['strike', 's']];
+  const lines = (t) => esc(t).replace(/\n/g, '<br>');
+  function richEl(e, names) {
+    const st = e.style && typeof e.style === 'object' ? e.style : {}, wrap = (h) => STYLES.reduce((x, [k, tag]) => (st[k] ? `<${tag}>${x}</${tag}>` : x), h);
+    if (e.type === 'text') return typeof e.text === 'string' ? wrap(lines(e.text)) : null;
+    if (e.type === 'link') return typeof e.url === 'string' && /^(https?:\/\/|mailto:)/i.test(e.url) ? wrap(linkTo(e.url, typeof e.text === 'string' ? e.text : '')) : null;
+    if (e.type === 'emoji') {
+      if (typeof e.name !== 'string') return null;
+      // One the view has no character for comes with its own (`unicode`: its code points), when Slack sent it.
+      let own = null;
+      try { if (/^[0-9a-f]{2,6}(-[0-9a-f]{2,6}){0,7}$/i.test(e.unicode || '')) own = String.fromCodePoint(...e.unicode.split('-').map((h) => parseInt(h, 16))); } catch {}
+      return emojiTag(e.name, names, false) || own || `:${esc(e.name)}:`;
+    }
+    if (e.type === 'user') return token(`@${e.user_id}`, names, false);
+    if (e.type === 'channel') return token(`#${e.channel_id}`, names, false);
+    if (e.type === 'broadcast') return ['here', 'channel', 'everyone'].includes(e.range) ? token(`!${e.range}`, names, false) : null;
+    if (e.type === 'usergroup') return token('!subteam^', names, false);
+    if (e.type === 'date') return esc(typeof e.fallback === 'string' && e.fallback ? e.fallback : stamp(e.timestamp));
+    if (e.type === 'color') return typeof e.value === 'string' ? esc(e.value) : null;
+    return null;
+  }
+  function rich(blocks, names = {}) {
+    if (!Array.isArray(blocks) || !blocks.length) return null;
+    const run = (els) => { if (!Array.isArray(els)) return null; const h = els.map((e) => (e && typeof e === 'object' ? richEl(e, names) : null)); return h.includes(null) ? null : h.join(''); };
+    const out = [];
+    for (const b of blocks) {
+      if (!b || b.type !== 'rich_text' || !Array.isArray(b.elements)) return null;
+      for (const el of b.elements) {
+        const t = el && el.type;
+        let h = null;
+        if (t === 'rich_text_section' || t === 'rich_text_quote') { const x = run(el.elements); h = x == null ? null : t === 'rich_text_quote' ? `<blockquote>${x}</blockquote>` : `<div class="rs">${x}</div>`; }
+        // Code is what was typed: no bold in it, and a link in it is its address.
+        else if (t === 'rich_text_preformatted' && Array.isArray(el.elements) && el.elements.every((e) => e && (typeof e.text === 'string' || typeof e.url === 'string'))) h = `<pre><code>${esc(el.elements.map((e) => (typeof e.text === 'string' ? e.text : e.url)).join(''))}</code></pre>`;
+        else if (t === 'rich_text_list' && Array.isArray(el.elements)) {
+          const items = el.elements.map((it) => (it && it.type === 'rich_text_section' ? run(it.elements) : null));
+          const tag = el.style === 'ordered' ? 'ol' : 'ul', deep = Math.min(8, Math.max(0, Math.floor(Number(el.indent)) || 0)), from = Math.max(0, Math.floor(Number(el.offset)) || 0);
+          if (!items.includes(null)) h = `<${tag} class="rl in${deep}"${tag === 'ol' && from ? ` start="${from + 1}"` : ''}>${items.map((x) => `<li>${x}</li>`).join('')}</${tag}>`;
+        }
+        if (h == null) return null;
+        out.push(h);
+      }
+    }
+    return out.join('');
+  }
+  // The words of a message as HTML: from its blocks when it came with them (`rich`), else from its text.
+  const body = (m, names = {}) => (m.rich && rich(m.rich, names)) || mrkdwn(m.text, names);
 
   // ---------- times ----------
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -218,7 +273,7 @@
 
   const fileSize = (n) => { const b = Number(n) || 0; return b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`; };
 
-  const api = { esc, raw, emoji, emojiHtml, common, findEmoji, gitHub, mrkdwn, plain, snippet, stamp, when, day, sameDay, refOf, paneRef, merge, mergeLatest, react, fileSize };
+  const api = { esc, raw, emoji, emojiHtml, common, findEmoji, gitHub, mrkdwn, rich, body, plain, snippet, stamp, when, day, sameDay, refOf, paneRef, merge, mergeLatest, react, fileSize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SL = api;
 })(typeof window !== 'undefined' ? window : globalThis);

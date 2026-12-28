@@ -118,7 +118,7 @@
         },
         "draft": {
           "usage": "aimeros slack draft <permalink | channel> \"<text>\"",
-          "description": "Leave a reply in a thread's pane, or a message in a channel's, for the user to edit and send. It never posts."
+          "description": "Leave a reply in a thread's pane, or a message in a channel's, for the user to edit and send. The text is Markdown. It never posts."
         },
         "inbox": {
           "usage": "aimeros slack inbox",

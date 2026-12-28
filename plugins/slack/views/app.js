@@ -84,7 +84,10 @@ function openRow(e) {
 }
 
 /* ====================================================================== a thread ====================================================================== */
-const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm: false, sending: false, sendErr: '', seen: 0, kept: '', by: '', offer: null, saveTimer: 0, following: false, focus: null, io: null };
+const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm: false, sending: false, sendErr: '', seen: 0, kept: '', by: '', offer: null, saveTimer: 0, following: false, focus: null, io: null,
+  // The words of the box as Slack will show them (`pv`: HTML, or null when nothing in them is formatting), the
+  // words that is the preview of, and whether the box shows them ('read') or takes typing ('write').
+  pv: null, pvOf: null, pvShown: null, pvN: 0, pvTimer: 0, mode: 'write' };
 // What the box under the messages writes: a reply in the thread here, a message to the channel in a channel's
 // pane (CHANNEL_IO). The words it shows, where its draft is kept, and what posts it.
 const THREAD_IO = {
@@ -116,7 +119,7 @@ function msgHtml(m, names, label, o = {}) {
     ${avatar(m)}<div class="mb">
       <div class="mh"><b class="who">${esc(m.name)}</b>${m.app ? '<span class="tag">APP</span>' : ''}<time title="${esc(SL.stamp(m.ts))}">${esc(SL.when(m.ts))}</time>${m.edited ? '<span class="dim">(edited)</span>' : ''}
         <button type="button" class="ib" data-a="rx-add" data-ts="${esc(m.ts)}" title="Add a reaction" aria-label="Add a reaction">${IC.smile}</button><button type="button" class="ib" data-a="investigate" data-ts="${esc(m.ts)}" title="Investigate: hand this message to the agent" aria-label="Investigate: hand this message to the agent">${IC.agent}<span>Investigate</span></button></div>
-      ${m.text ? `<div class="tx">${SL.mrkdwn(m.text, names)}</div>` : ''}${atts}
+      ${m.text || m.rich ? `<div class="tx">${SL.body(m, names)}</div>` : ''}${atts}
       ${m.files.length ? `<div class="files">${m.files.map(fileHtml).join('')}</div>` : ''}${rxHtml(m, names)}${o.after || ''}
     </div></article>`;
 }
@@ -141,10 +144,17 @@ function drawReply() {
   const d = T.data, box = $('.reply');
   if (!d || !box) return;
   if (!$('textarea', box)) {
-    box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div><textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea>
+    box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div>
+      <div class="modes" role="tablist" aria-label="The words, or how Slack will show them" hidden><button type="button" role="tab" data-a="mode" data-m="write">Write</button><button type="button" role="tab" data-a="mode" data-m="read">Preview</button><span class="dim">Written in Markdown</span></div>
+      <textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea><div class="pv tx" role="region" aria-label="How Slack will show it" hidden></div>
       <div class="bar"><span class="as dim"></span><button type="button" class="pri" data-a="send">Send…</button></div><div class="confirm" hidden></div>`;
     const ta = $('textarea', box);
-    ta.addEventListener('input', () => { T.by = 'user'; T.confirm = false; T.sendErr = ''; grow(ta); clearTimeout(T.saveTimer); T.saveTimer = setTimeout(saveDraft, 700); drawReply(); });
+    ta.addEventListener('input', () => {
+      T.by = 'user'; T.confirm = false; T.sendErr = ''; T.mode = 'write'; grow(ta);
+      clearTimeout(T.saveTimer); T.saveTimer = setTimeout(saveDraft, 700);
+      clearTimeout(T.pvTimer); T.pvTimer = setTimeout(preview, 350);
+      drawReply();
+    });
     ta.addEventListener('blur', () => { if (ta.value !== T.kept) { clearTimeout(T.saveTimer); saveDraft(); } });
   }
   const ta = $('textarea', box), text = ta.value.trim();
@@ -155,6 +165,14 @@ function drawReply() {
   const offer = $('.offer', box);
   offer.hidden = !T.offer;
   offer.innerHTML = T.offer ? `<span>${esc(T.io.offer)}</span><button type="button" data-a="use-offer">Use it</button><button type="button" data-a="drop-offer">Keep mine</button>` : '';
+  // Words with formatting in them can be read as Slack will show them: the preview then stands where the box
+  // was, and Write brings the words back. Words with none have no preview: the box is all there is.
+  const read = !!T.pv && T.mode === 'read', pv = $('.pv', box), hid = ta.hidden;
+  $('.modes', box).hidden = !T.pv;
+  for (const b of box.querySelectorAll('[data-a=mode]')) { const on = (b.dataset.m === 'read') === read; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }
+  if (read && T.pvShown !== T.pv) { pv.innerHTML = T.pv; T.pvShown = T.pv; }
+  pv.hidden = !read; ta.hidden = read;
+  if (hid && !read) grow(ta);   // a box out of sight has no height to measure
   $('[data-a=send]', box).disabled = !text || T.sending || T.confirm;
   const c = $('.confirm', box);
   c.hidden = !(T.confirm || T.sendErr);
@@ -163,11 +181,28 @@ function drawReply() {
     : T.sendErr ? `<p class="bad">Not sent: ${esc(T.sendErr)}</p>` : '';
 }
 const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, Math.round(innerHeight * 0.4))}px`; };
+// Words that came from elsewhere (a draft the agent left, one kept on the server): they are shown as Slack
+// will show them, when there is formatting in them, since they are to be read first.
 function setText(text, by, at) {
   const ta = $('.reply textarea');
   if (!ta) return;
   ta.value = text; T.kept = text; T.by = by || ''; T.seen = at || 0; T.offer = null; T.confirm = false;
+  T.mode = text.trim() ? 'read' : 'write'; T.pv = null; T.pvOf = null;
   grow(ta); drawReply();
+  preview();
+}
+// How the words in the box will look in Slack: asked of the backend, which answers with the very blocks a post
+// of them would carry, so what is read here is what is sent. Asked a moment after the words change.
+async function preview() {
+  const ta = $('.reply textarea');
+  if (!ta) return;
+  const text = ta.value, n = ++T.pvN;
+  clearTimeout(T.pvTimer);
+  let html = null;
+  if (text.trim()) { try { const r = await A.post('/preview', { text }); if (r.rich) html = SL.rich(r.blocks, r.names); } catch { /* no preview: the words still go */ } }
+  if (n !== T.pvN) return;   // the words changed meanwhile: a later ask answers for them
+  T.pv = html; T.pvOf = text;
+  drawReply();
 }
 async function saveDraft() {
   const ta = $('.reply textarea');
@@ -235,10 +270,25 @@ function linked(url) {
   if (m && T.data && T.data.messages.some((x) => x.ts === `${m[1]}.${m[2]}`)) { T.focus = `${m[1]}.${m[2]}`; showFocus(); }
 }
 // The presses of the box under the messages (a thread's and a channel's) → whether this was one of them.
-async function replyClick(a) {
+async function replyClick(a, b) {
   const ta = $('.reply textarea');
   if (!ta) return false;
-  if (a === 'send') { if (!ta.value.trim()) return true; T.confirm = true; T.sendErr = ''; drawReply(); const p = $('[data-a=post]'); if (p) p.focus(); return true; }
+  if (a === 'mode') {
+    const read = b.dataset.m === 'read';
+    if (read && ta.value !== T.pvOf) await preview();
+    T.mode = read ? 'read' : 'write'; drawReply();
+    if (!read) ta.focus();
+    return true;
+  }
+  if (a === 'send') {
+    const text = ta.value;
+    if (!text.trim()) return true;
+    // The question is asked over the words as Slack will show them.
+    if (text !== T.pvOf) await preview();
+    if (ta.value !== text) return true;   // they changed meanwhile: what is confirmed is what was read
+    if (T.pv) T.mode = 'read';
+    T.confirm = true; T.sendErr = ''; drawReply(); const p = $('[data-a=post]'); if (p) p.focus(); return true;
+  }
   if (a === 'cancel') { T.confirm = false; drawReply(); ta.focus(); return true; }
   if (a === 'use-offer') { setText(T.offer.text, T.offer.by, T.offer.at); return true; }
   // The user's own words stay, and become what the server holds too.
@@ -270,7 +320,7 @@ async function threadClick(e) {
   const a = b.dataset.a, d = T.data;
   if (a === 'retry') { T.err = null; drawThread(); return loadThread(true); }
   if (!d) return;
-  if (reactClick(b) || await replyClick(a)) return;
+  if (reactClick(b) || await replyClick(a, b)) return;
   if (a === 'refresh') { await loadThread(true); return toast('Up to date'); }
   if (a === 'follow') {
     const on = !T.following;
@@ -483,7 +533,7 @@ async function channelClick(e) {
   const a = b.dataset.a;
   if (a === 'retry') { if (!/^[CDG][A-Z0-9]{2,24}$/.test(C.channel)) return location.reload(); C.err = null; drawChannel(); return pollChannel(true); }
   if (!C.data) return;
-  if (reactClick(b) || await replyClick(a)) return;
+  if (reactClick(b) || await replyClick(a, b)) return;
   if (a === 'refresh') { try { await pollChannel(true); toast('Up to date'); } catch (err) { toast(err.message, true); } return; }
   if (a === 'older') return loadOlder();
   if (a === 'bottom') { C.unseen = 0; C.stick = true; const s = $('.scr'); s.scrollTop = s.scrollHeight; $('.newm').hidden = true; return; }

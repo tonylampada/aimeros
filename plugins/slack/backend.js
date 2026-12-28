@@ -6,6 +6,8 @@
 //  - Nothing is posted to Slack but by POST /send and POST /channel/send, which a pane sends after the user
 //    confirmed, and POST /react (a reaction of the user's, put or taken back by their tap). An agent can leave
 //    a draft (`aimeros slack draft`); it cannot send one, and it cannot react.
+//  - A draft is Markdown. What is posted is Slack's own formatted text (lib/markdown.js), and the pane shows
+//    it that way before it goes (POST /preview).
 //  - What Slack says is kept in memory for a moment and, for drafts and followed threads, in ctx.dataDir. None
 //    of it is logged.
 const fs = require('fs');
@@ -13,6 +15,7 @@ const path = require('path');
 const { Readable } = require('stream');
 const { isChannel, tsOf, pOf, parseLink, parseChannel, permalink } = require('./lib/ref');
 const shape = require('./lib/shape');
+const { toSlack } = require('./lib/markdown');
 const makeApi = require('./lib/api');
 const L = require('./views/lib.js');
 
@@ -191,6 +194,8 @@ function make(ctx) {
       for (const r of m.reactions) rx.add(r.name.replace(/::skin-tone-\d$/, ''));
     }
     const all = texts.join('\n'), n = shape.named(all);
+    // A message shown from its blocks names a channel by its id alone.
+    for (const m of msgs) if (m.rich) { const r = shape.namedIn(m.rich); n.users.push(...r.users.filter((x) => /^[UWB][A-Z0-9]+$/.test(x))); n.channels = [...new Set([...n.channels, ...r.channels.filter(isChannel)])]; }
     n.users.forEach((x) => ids.add(x));
     const [ppl, chs, emoji] = await Promise.all([peopleOf([...ids].slice(0, 300)), each(n.channels.slice(0, 40), 4, (id) => conv(id).catch((e) => { if (hard(e)) throw e; return { id, name: id }; })), emojiFor(all, [...rx])]);
     msgs.forEach((m, i) => {
@@ -244,6 +249,11 @@ function make(ctx) {
   // user on this machine could read the token.)
   const fromPane = (req, what) => { if (!req || !req.headers || !req.headers.origin) throw fail(403, `not sent: ${what} from the pane, by the user`); };
   const slackText = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // What chat.postMessage is given for the words of a reply or a message, which are Markdown (lib/markdown.js).
+  // With formatting in them they go as a rich_text block, and `text` says the same in Slack's mrkdwn, for a
+  // notification. With none they go as they were typed, as they always did: Slack reads &, < and > as markup
+  // unless they are escaped.
+  const said = (text) => { const m = toSlack(text); return m.rich ? { text: m.text, blocks: m.blocks } : { text: slackText(text) }; };
 
   // ---- what this machine keeps: the drafts of replies, the threads that are followed ----
   const localFile = () => path.join(ctx.dataDir, 'local.json');
@@ -404,11 +414,22 @@ function make(ctx) {
         if (body.confirm !== true) throw fail(428, 'not sent: a reply is posted only after the user confirmed it');
         fromPane(req, 'a reply is posted');
         const th = await getThread(t.channel, t.ts);
-        // The words go as they were typed: Slack reads &, < and > as markup unless they are escaped.
-        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, text: slackText(text) });
+        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, ...said(text) });
         putDraft(t.channel, th.root, '', 'user');
         threads.drop(`${t.channel}/`); chans.drop(`${t.channel}/`);
         return { ok: true, ts: d.ts || null };
+      });
+
+      // How the words of a draft will look in Slack: the blocks /send and /channel/send would post for them, and
+      // which of the emoji they name are the workspace's own. `rich: false` when nothing in them is formatting.
+      // Nothing is kept and nothing is sent: the box asks it as the words change.
+      router.post('/preview', async ({ body }) => {
+        const text = typeof body.text === 'string' ? body.text.replace(/\r\n?/g, '\n').trim() : '';
+        if (text.length > TEXT_MAX) throw fail(400, `text is over ${TEXT_MAX} characters`);
+        const m = toSlack(text);
+        if (!m.rich) return { rich: false };
+        const emoji = await emojiFor(text).catch(() => ({}));   // without them the names stay as text
+        return { rich: true, blocks: m.blocks, names: Object.keys(emoji).length ? { emoji } : {} };
       });
 
       // A channel (or a direct message, a group message): ?channel=C…, the newest page; &before=<ts> the page
@@ -437,7 +458,7 @@ function make(ctx) {
         const channel = chanOf(body), text = words(body.text);
         if (body.confirm !== true) throw fail(428, 'not sent: a message is posted only after the user confirmed it');
         fromPane(req, 'a message is posted');
-        const d = await S.call('chat.postMessage', { channel, text: slackText(text) });
+        const d = await S.call('chat.postMessage', { channel, ...said(text) });
         putDraft(channel, CH, '', 'user');
         chans.drop(`${channel}/`);
         return { ok: true, ts: d.ts || null };
@@ -585,7 +606,7 @@ exports.dispose = () => { if (live) live.stop(); live = null; };
 
 // aimeros slack thread <permalink> | channel <name | id | link> | draft <permalink | channel> "<text>" | inbox |
 // search <words>. A draft is left in the pane of the thread, or of the channel, for the user to read, change and
-// send: this command never posts, and it has no verb that reacts.
+// send: this command never posts, and it has no verb that reacts. Its text is Markdown, kept as it was given.
 const CHANNEL_HELP = '  the channel: its name (deploys, or "#deploys" in quotes), its id (C…, D… for a direct message), or its link in Slack';
 exports.cli = async (verb, { args }, ctx) => {
   if (verb === 'inbox') {
@@ -607,8 +628,8 @@ exports.cli = async (verb, { args }, ctx) => {
   if (!link && !chan) throw ctx.fail(400, verb === 'draft' ? `${USAGE.draft}\n${PERMALINK}: the draft is a reply in its thread\n${CHANNEL_HELP}: the draft is a message to it` : `${USAGE.thread}\n${PERMALINK}`);
   if (verb === 'thread' && args.length !== 1) throw ctx.fail(400, `${USAGE.thread}\n${PERMALINK}`);
   if (verb === 'thread') return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(link.ts) } } };
-  const text = args.slice(1).join(' ').trim();
-  if (!text) throw ctx.fail(400, `${USAGE.draft}\n  the text is the ${link ? 'reply' : 'message'} to propose`);
+  const text = args.slice(1).join(' ').replace(/\r\n?/g, '\n').trim();
+  if (!text) throw ctx.fail(400, `${USAGE.draft}\n  the text is the ${link ? 'reply' : 'message'} to propose, in Markdown`);
   if (text.length > TEXT_MAX) throw ctx.fail(400, `the draft is over ${TEXT_MAX} characters`);
   if (chan) {
     const id = chan.id || await live.channelId(chan.name), c = await live.convFull(id);   // a conversation that is not there has no draft

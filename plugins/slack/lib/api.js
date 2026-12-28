@@ -21,6 +21,8 @@ const WHY = {
   is_archived: [409, 'the channel is archived'],
   msg_too_long: [400, 'the message is too long for Slack'],
   no_text: [400, 'nothing to say'],
+  invalid_blocks: [400, 'Slack did not take the formatting of this message, and nothing was posted'],
+  invalid_blocks_format: [400, 'Slack did not take the formatting of this message, and nothing was posted'],
   restricted_action: [403, 'the workspace does not let this user post there'],
   invalid_name: [400, 'Slack has no emoji of that name'],
   too_many_reactions: [409, 'the message has as many reactions as Slack allows'],

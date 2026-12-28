@@ -12,6 +12,7 @@ aimeros slack channel https://acme.slack.com/archives/C0123ABCD    # by its link
 aimeros slack thread https://acme.slack.com/archives/C0123ABCD/p1700000000123456   # a message's thread
 aimeros slack draft  https://acme.slack.com/archives/C0123ABCD/p1700000000123456 "Thanks, fixed in #482."   # a reply in that thread
 aimeros slack draft  deploys "Shipping v2.4.3 at noon."            # a message to the channel
+aimeros slack draft  deploys "$(cat update.md)"                    # a longer one, written in Markdown in a file
 aimeros slack inbox                                 # mentions, unread direct messages, bookmarked messages
 aimeros slack search "from:@ines after:2031-03-01 timeout"
 ```
@@ -20,7 +21,15 @@ aimeros slack search "from:@ines after:2031-03-01 timeout"
 - A channel's name goes without the `#` (`deploys`), or quoted (`"#deploys"`): a bare `#` starts a comment in a shell. A name is found among the public channels and the private ones the user is in; a direct message or a group message is named by its id or its link.
 - **`draft` never posts.** It leaves your text in the box of the pane (the thread's for a permalink, the channel's for a channel) and opens the pane. The user reads it, changes it and sends it themselves, after a confirmation. You cannot send a reply or a message, and there is no way around that: do not look for one. Say in the chat that a draft is waiting.
 - **You cannot react.** Reactions are the user's own taps in the pane; there is no verb for them.
-- A draft replaces the one that was waiting there. Write it as the user would say it, in their language, plain text (Slack turns a bare address into a link).
+- A draft replaces the one that was waiting there. Write it as the user would say it, in their language.
+- **Write a draft in Markdown.** It is posted as Slack's own formatted text, and the pane shows the user how it will look before they send it.
+  - `**bold**`, `*italic*` or `_italic_`, `~~strike~~`, `` `code` ``, a block of code between two ` ``` ` lines, a quote (`> ` at the start of a line).
+  - A link with a name is `[the runbook](https://…)`. A bare address is a link too, and a `:shortcode:` is its emoji, the workspace's own included.
+  - A list is `- ` or `* ` (or `1. `) at the start of a line. A sub-item sits under its item, indented by two spaces or more.
+  - `*x*` is italic, as in Markdown. Slack's own marks are text here: for bold write `**x**`, for a link `[label](address)`, never `<address|label>`.
+  - Slack has no headings and no tables. Use a bold line and a list.
+  - A draft names nobody: `<@U…>`, `<!channel>` and `@name` are posted as those characters and notify no one.
+  - Line breaks are real line breaks: a quoted string of several lines, or `"$(cat file.md)"`. A typed `\n` stays `\n`.
 - The permalink is what Slack's "Copy link" gives. A reply's link (`…?thread_ts=…`) opens its thread on that reply.
 - A link to a Slack message or channel that you write in the chat opens in this pane when the user clicks it.
 - Opening a channel marks nothing as read.

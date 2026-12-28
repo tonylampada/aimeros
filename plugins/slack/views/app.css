@@ -44,6 +44,16 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 .tx blockquote { margin: 4px 0; padding: 1px 0 1px 10px; border-left: 3px solid var(--line-2); color: var(--fg-2); }
 .tx pre { margin: 6px 0; white-space: pre; }
 .tx code { overflow-wrap: anywhere; }
+/* formatted text as Slack lays it out (SL.rich): a list, and a sub-list set further in, with the next mark */
+.tx .rl { margin: 2px 0; padding-left: 1.6em; }
+.tx ul.rl { list-style: disc; }
+.tx ul.rl:is(.in1, .in4, .in7) { list-style: circle; }
+.tx ul.rl:is(.in2, .in5, .in8) { list-style: square; }
+.tx ol.rl { list-style: decimal; }
+.tx ol.rl:is(.in1, .in4, .in7) { list-style: lower-alpha; }
+.tx ol.rl:is(.in2, .in5, .in8) { list-style: lower-roman; }
+.tx .rl.in1 { margin-left: 1.3em; } .tx .rl.in2 { margin-left: 2.6em; } .tx .rl.in3 { margin-left: 3.9em; } .tx .rl.in4 { margin-left: 5.2em; }
+.tx .rl.in5 { margin-left: 6.5em; } .tx .rl.in6 { margin-left: 7.8em; } .tx .rl.in7 { margin-left: 9.1em; } .tx .rl.in8 { margin-left: 10.4em; }
 .chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 8px 1px 6px; border: 1px solid var(--line-2); border-radius: 99px; background: var(--surface-2); color: var(--fg); font-size: calc(13px * var(--ts)); font-weight: 600; vertical-align: baseline; text-decoration: none; }
 .chip:hover { border-color: var(--acc-line); text-decoration: none; }
 .chip svg { width: 13px; height: 13px; fill: currentColor; stroke: none; color: var(--acc); }
@@ -102,6 +112,12 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 /* the reply */
 .reply { border-top: 1px solid var(--line); background: var(--bg); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
 .reply textarea { min-height: 44px; max-height: 40vh; }
+/* words with formatting in them: Write shows the box, Preview shows them as Slack will, in the box's place */
+.reply .modes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.reply .modes button { height: 36px; border-radius: 99px; background: none; color: var(--fg-2); font-size: calc(13px * var(--ts)); }
+.reply .modes button.on { background: var(--acc-soft); border-color: var(--acc-line); color: var(--acc); }
+.reply .modes .dim { margin-left: auto; font-size: calc(12px * var(--ts)); }
+.reply .pv { min-height: 44px; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--bg-2); }
 .reply .bar { display: flex; align-items: center; gap: 10px; }
 .reply .as { flex: 1; min-width: 0; font-size: calc(12px * var(--ts)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reply .from { font-size: calc(12.5px * var(--ts)); font-weight: 600; color: var(--acc); }

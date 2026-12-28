@@ -4,7 +4,8 @@
 // search, a GitHub link that opens the GitHub plugin (on the stand-in for gh), Investigate into the
 // conversation beside the pane (a stand-in agent that keeps what it was told), a followed thread, a channel as
 // a conversation (by its link, its name, older messages, new ones by themselves, a message to it), reactions
-// and the workspace's own emoji, and a phone.
+// and the workspace's own emoji, a draft written in Markdown (shown as Slack will show it, posted as Slack's
+// formatted text), and a phone.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -557,6 +558,125 @@ test('reactions: a tap puts yours on one or takes it back; "add a reaction" pick
   await root.locator('.rx[data-name=eyes]').click();
   await until(async () => JSON.stringify((await rx(root))[0]) === JSON.stringify(['eyes', '👀 2', true]), 'and put again');
   assert.strictEqual(posts(), slack.posted.length, 'a reaction posts no message');
+});
+
+// A daily update as an agent writes one: a title, a list, a sub-list, named links, bold, the workspace's emoji.
+const EOD = ['🏡 EOD', '',
+  '* 🤖 devbot: went after the **quality** of what the bots hand us to review',
+  '  * the [reviewer guides](https://runbooks.example/guide.md) they attach were walls of text ([example](https://runbooks.example/s/abc))',
+  '  * bots were testing UI changes on pages with made-up data :acme-ship:',
+  '* 🔧 rfslot: I have a WIP ([courier#482](https://github.com/kestrel-labs/courier/pull/482)) that runs it there',
+  '* 👀 code reviews'].join('\n');
+test('a draft in Markdown: the pane shows it as Slack will, Write brings the words back, and it is posted as formatted text', async () => {
+  await openPane(THREAD);
+  await frame().locator('.msg').first().waitFor();
+  const before = posts(), n = await frame().locator('.msg').count();
+  assert.match(await cli('slack', 'draft', LINK, EOD), /^Draft left in the pane of the thread in #deploys\. Nothing was posted/);
+  const box = frame().locator('.reply'), pv = box.locator('.pv'), ta = box.locator('textarea');
+  const mode = () => box.locator('[data-a=mode]').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-selected') === 'true').map((e) => e.textContent));
+  // It is to be read first: the box shows it as Slack will, the sub-items under their item, no mark of Markdown.
+  await until(async () => (await pv.locator('ul.rl.in1 li').count()) === 2, 'the draft shows as a list with its sub-list');
+  assert.deepStrictEqual(await pv.locator('.rl').evaluateAll((els) => els.map((e) => [e.tagName, e.className, e.children.length])), [['UL', 'rl in0', 1], ['UL', 'rl in1', 2], ['UL', 'rl in0', 2]]);
+  assert.deepStrictEqual(await pv.locator('a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href')])),
+    [['reviewer guides', 'https://runbooks.example/guide.md'], ['example', 'https://runbooks.example/s/abc'], ['courier#482', 'https://github.com/kestrel-labs/courier/pull/482']]);
+  assert.deepStrictEqual([await pv.locator('b').innerText(), await pv.locator('img.emo').getAttribute('alt'), await pv.locator('.rs').innerText()], ['quality', ':acme-ship:', '🏡 EOD\n\n']);
+  assert.doesNotMatch(await pv.innerText(), /\*|\]\(|:acme-ship:/);
+  const left = await pv.locator('.rl > li:first-child').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+  assert.ok(left[1] >= left[0] + 12 && left[2] === left[0], `the sub-list is set in under its item (${left})`);
+  assert.deepStrictEqual([await ta.isHidden(), await mode(), await box.locator('.from').innerText(), posts()], [true, ['Preview'], 'Draft from the agent. Read it, change it, then send it yourself.', before]);
+  await shot('draft-formatted');
+  // Write: the words as they were written. A change is the user's, and the preview follows it.
+  await box.locator('[data-a=mode][data-m=write]').click();
+  assert.deepStrictEqual([await ta.inputValue(), await pv.isHidden(), await mode()], [EOD, true, ['Write']]);
+  assert.ok((await ta.evaluate((e) => e.getBoundingClientRect().height)) > 100, 'the box is as tall as its words');
+  await ta.fill(EOD.replace('👀 code reviews', '👀 code reviews: ~~none~~ *three*'));
+  await until(async () => (await t.get(`/api/plugins/slack/thread/state?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft.by === 'user', 'the edit is kept');
+  assert.strictEqual(await box.locator('.from').isHidden(), true);
+  await shot('draft-formatted-write');
+  await box.locator('[data-a=mode][data-m=read]').click();
+  await until(async () => (await pv.locator('s').count()) === 1 && !(await pv.isHidden()), 'the preview has the change');
+  assert.deepStrictEqual([await pv.locator('s').innerText(), await pv.locator('i').innerText(), await ta.isHidden()], ['none', 'three', true]);
+  // Send asks over the words as they will be posted, even from Write; Cancel posts nothing.
+  await box.locator('[data-a=mode][data-m=write]').click();
+  await box.locator('[data-a=send]').click();
+  await box.locator('.confirm [data-a=post]').waitFor();
+  assert.deepStrictEqual([await pv.isHidden(), await ta.isHidden(), await pv.locator('ul.rl.in1 li').count(), posts()], [false, true, 2, before]);
+  assert.match(await box.locator('.confirm p').innerText(), /^Post this reply in #deploys as Robin Vale\?/);
+  await shot('send-confirm-formatted');
+  await box.locator('.confirm [data-a=cancel]').click();
+  assert.deepStrictEqual([await box.locator('.confirm').isHidden(), posts()], [true, before]);
+  await box.locator('[data-a=send]').click();
+  await box.locator('.confirm [data-a=post]').click();
+  await until(() => posts() === before + 1, 'the reply is posted');
+  // What Slack got: one rich_text block (the stand-in refuses a shape that is not Slack's), the sub-list a list
+  // of its own one level in, the links as links; and the same in mrkdwn as the text.
+  const sent = slack.posted[slack.posted.length - 1], parts = sent.blocks[0].elements;
+  assert.deepStrictEqual([sent.channel, sent.thread_ts, sent.blocks.length, sent.blocks[0].type], ['C0DEPLOYS', slack.ROOT, 1, 'rich_text']);
+  assert.deepStrictEqual(parts.map((e) => [e.type, e.style, e.indent, e.elements.length]), [['rich_text_section', undefined, undefined, 1], ['rich_text_list', 'bullet', 0, 1], ['rich_text_list', 'bullet', 1, 2], ['rich_text_list', 'bullet', 0, 2]]);
+  assert.deepStrictEqual(parts[2].elements[0].elements.filter((e) => e.type === 'link'), [{ type: 'link', url: 'https://runbooks.example/guide.md', text: 'reviewer guides' }, { type: 'link', url: 'https://runbooks.example/s/abc', text: 'example' }]);
+  assert.deepStrictEqual([parts[1].elements[0].elements[1], parts[2].elements[1].elements[1], parts[3].elements[1].elements.slice(1)],
+    [{ type: 'text', text: 'quality', style: { bold: true } }, { type: 'emoji', name: 'acme-ship' }, [{ type: 'text', text: 'none', style: { strike: true } }, { type: 'text', text: ' ' }, { type: 'text', text: 'three', style: { italic: true } }]]);
+  assert.match(sent.text, /^🏡 EOD\n\n• 🤖 devbot: went after the \*quality\* of [^\n]+\n {4}◦ the <https:\/\/runbooks\.example\/guide\.md\|reviewer guides> /);
+  // The thread shows the reply as it was posted, with its list; and the box is empty, a plain box again.
+  const last = frame().locator('.msg').last();
+  await until(async () => (await frame().locator('.msg').count()) === n + 1 && (await last.locator('.tx ul.rl.in1 li').count()) === 2, 'the reply shows in the thread, as a list');
+  assert.deepStrictEqual([await last.locator('.who').textContent(), await last.locator('.tx .rl').count(), await last.locator('.tx a.chip.gh').count(), await last.locator('.tx img.emo').count(), await last.locator('.tx s').innerText()], ['Robin Vale', 3, 1, 1, 'none']);
+  await until(async () => (await ta.inputValue()) === '' && !(await ta.isHidden()), 'the box is empty');
+  assert.deepStrictEqual([await box.locator('.modes').isHidden(), await pv.isHidden(), (await t.get(`/api/plugins/slack/thread/state?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft], [true, true, null]);
+  await shot('thread-formatted');
+  // Words with no formatting have no preview: the box is all there is, as before.
+  await ta.fill('Thanks, see https://runbooks.example/courier :tada:');
+  await new Promise((r) => setTimeout(r, 900));
+  assert.deepStrictEqual([await box.locator('.modes').isHidden(), await pv.isHidden(), await ta.isHidden()], [true, true, false]);
+  await ta.fill('Thanks, see **this**');
+  await until(async () => !(await box.locator('.modes').isHidden()), 'with formatting, the way to the preview is there');
+  assert.deepStrictEqual([await mode(), await ta.isHidden()], [['Write'], false], 'and typing is never interrupted by it');
+  await ta.fill('');
+  await until(async () => (await t.get(`/api/plugins/slack/thread/state?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft === null && (await box.locator('.modes').isHidden()), 'nothing is left waiting');
+  assert.strictEqual(posts(), before + 1, 'once');
+});
+
+test('a formatted draft on a narrow pane, at the largest text: the preview and the posted list fit, and the presses are the same', async () => {
+  await closeAll();
+  const p = await t.newPage({ viewport: { width: 360, height: 780 } });
+  await p.evaluate(() => { window.AM.ui.setTextScale(1.6); window.AM.phone('panes'); });
+  await t.api('/api/pane/open', { space: S, target: THREAD });
+  const box = frame(p).locator('.reply'), pv = box.locator('.pv');
+  await until(async () => (await frame(p).locator('.msg').last().locator('.tx ul.rl.in1 li').count()) === 2, 'the reply posted before shows, as a list');
+  const deep = '1. first `code` and a long address https://runbooks.example/courier/timeouts/and/a/very/long/path/that/does/not/break\n   - under it, **bold**\n     - and under that\n       1. four deep\n2. second\n\n> quoted\n\n```\na line of code that is much longer than a narrow pane is wide, as code often is\n```';
+  await cli('slack', 'draft', LINK, deep);
+  await until(async () => (await pv.locator('.rl').count()) === 5 && !(await pv.isHidden()), 'the draft shows as Slack will show it');
+  assert.deepStrictEqual(await pv.locator('.rl').evaluateAll((els) => els.map((e) => [e.tagName, e.className, e.getAttribute('start')])), [['OL', 'rl in0', null], ['UL', 'rl in1', null], ['UL', 'rl in2', null], ['OL', 'rl in3', null], ['OL', 'rl in0', '2']]);
+  const fits = async () => {
+    const wide = await frame(p).locator('html').evaluate((e) => [e.scrollWidth, e.clientWidth]);
+    assert.ok(wide[0] <= wide[1] + 1, `nothing wider than the pane (${wide})`);
+    // Only a block of code scrolls sideways, inside itself.
+    const over = await frame(p).locator('.pv, .pv .rl, .pv .rs, .pv blockquote, .msg .tx, .msg .tx .rl, .reply .modes').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className));
+    assert.deepStrictEqual(over, [], 'and nothing in it scrolls sideways');
+  };
+  await fits();
+  assert.strictEqual(await frame(p).locator('html').evaluate((e) => getComputedStyle(e).getPropertyValue('--ts').trim()), '1.6');
+  const small = await box.locator('[data-a=mode], [data-a=send]').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width < 36 || r.height < 36).length);
+  assert.strictEqual(small, 0, 'every control is big enough for a finger');
+  assert.ok((await box.evaluate((e) => e.getBoundingClientRect().height)) <= 780 * 0.75, 'the box leaves room for the thread');
+  await shot('draft-formatted-phone', p);
+  await box.locator('[data-a=mode][data-m=write]').evaluate((b) => b.click());
+  await until(async () => !(await box.locator('textarea').isHidden()), 'Write shows the words');
+  assert.strictEqual(await box.locator('textarea').inputValue(), deep);
+  await fits();
+  const before = posts();
+  await box.locator('[data-a=send]').evaluate((b) => b.click());
+  await until(() => box.locator('.confirm [data-a=post]').count(), 'the question');
+  assert.deepStrictEqual([await pv.isHidden(), posts()], [false, before]);
+  await fits();
+  await shot('send-confirm-formatted-phone', p);
+  await box.locator('.confirm [data-a=post]').evaluate((b) => b.click());
+  await until(() => posts() === before + 1, 'posted from the phone');
+  assert.deepStrictEqual(slack.posted[slack.posted.length - 1].blocks[0].elements.map((e) => [e.type, e.style, e.indent, e.offset]),
+    [['rich_text_list', 'ordered', 0, undefined], ['rich_text_list', 'bullet', 1, undefined], ['rich_text_list', 'bullet', 2, undefined], ['rich_text_list', 'ordered', 3, undefined], ['rich_text_list', 'ordered', 0, 1], ['rich_text_section', undefined, undefined, undefined], ['rich_text_quote', undefined, undefined, undefined], ['rich_text_section', undefined, undefined, undefined], ['rich_text_preformatted', undefined, undefined, undefined]]);
+  await until(async () => (await frame(p).locator('.msg').last().locator('.tx ol.rl.in3 li').count()) === 1, 'it shows in the thread');
+  await fits();
+  await p.close();
 });
 
 test('Slack refuses the token later: the view says so, and nothing else breaks', async () => {

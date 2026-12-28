@@ -6,7 +6,9 @@
 //   process.env.AIMEROS_SLACK_API = slack.url;
 //
 //  - calls: every request, { method, params, auth } (auth: whether the right token came with it).
-//  - posted: what chat.postMessage was asked to post. It also shows in the thread from then on.
+//  - posted: what chat.postMessage was asked to post, { channel, thread_ts?, text, blocks? }. It also shows in
+//    the thread from then on. `blocks` are held to Slack's reference for a rich_text block (badBlocks): a
+//    shape that is not in it is refused with invalid_blocks, so a test that posts formatting checks its shape.
 //  - mode: { invalid, missing: { <method>: '<scope>' }, limited: { <method>: seconds }, scopes: [...] } to
 //    answer as a token Slack refuses, one that lacks a scope, or a "slow down".
 //  - say(channel, root, { user, text }): someone replies in a thread (what a followed thread is told of).
@@ -80,6 +82,57 @@ function story(base) {
   for (let i = 0; i < 45; i++) threads[`C0GEN/${ts(3000 + i, 1)}`] = [{ ts: ts(3000 + i, 1), user: i % 3 ? 'U0INES' : 'U0PRIYA', text: `<@U0ROBIN> standup item ${i + 1}: review the courier retry budget` }];
   threads[`C0GEN/${ts(2900, 1)}`] = [{ ts: ts(2900, 1), user: 'U0JONAS', text: 'who is U0ROBIN in the audit log?' }];
   return { threads, dm: { D0INES: { last_read: ts(2000, 100), unread: 2 }, D0JONAS: { last_read: ts(100, 1), unread: 0 } } };
+}
+
+// chat.postMessage's `blocks`, held to Slack's reference for a rich_text block and what goes in it
+// (docs.slack.dev/reference/block-kit/blocks/rich-text-block, and the pages of its elements): the types, the
+// fields each takes and their values, and nothing else. → what is wrong with them, or null.
+const INT = (v, max) => Number.isInteger(v) && v >= 0 && v <= max;
+const STYLE = { text: ['bold', 'italic', 'strike', 'code', 'underline', 'highlight', 'client_highlight', 'unlink'], link: ['bold', 'italic', 'strike', 'underline', 'highlight', 'client_highlight', 'unlink'] };
+const FIELDS = {
+  text: { text: (v) => typeof v === 'string' && v.length > 0 },
+  link: { url: (v) => typeof v === 'string' && /^(https?:\/\/|mailto:)\S+$/.test(v), 'text?': (v) => typeof v === 'string' && v.length > 0, 'unsafe?': (v) => typeof v === 'boolean' },
+  emoji: { name: (v) => typeof v === 'string' && /^[a-z0-9_+'-]+(::skin-tone-[2-6])?$/.test(v), 'unicode?': (v) => typeof v === 'string' && /^[0-9a-f]+(-[0-9a-f]+)*$/.test(v) },
+  user: { user_id: (v) => /^[UW][A-Z0-9]+$/.test(v) },
+  channel: { channel_id: (v) => /^[CGD][A-Z0-9]+$/.test(v) },
+  usergroup: { usergroup_id: (v) => /^S[A-Z0-9]+$/.test(v) },
+  broadcast: { range: (v) => ['here', 'channel', 'everyone'].includes(v) },
+  date: { timestamp: (v) => Number.isInteger(v), format: (v) => typeof v === 'string', 'url?': (v) => typeof v === 'string', 'fallback?': (v) => typeof v === 'string' },
+  color: { value: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) },
+};
+const BLOCKS = {
+  rich_text_section: {},
+  rich_text_quote: { 'border?': (v) => INT(v, 1) },
+  rich_text_preformatted: { 'border?': (v) => INT(v, 1), 'language?': (v) => typeof v === 'string' },
+  rich_text_list: { style: (v) => v === 'bullet' || v === 'ordered', 'indent?': (v) => INT(v, 8), 'offset?': (v) => INT(v, 100000), 'border?': (v) => INT(v, 1) },
+};
+// An object's fields against what its type takes ('name?': it may be left out) → what is wrong, or null.
+function badFields(o, takes, rest) {
+  for (const [k, ok] of Object.entries(takes)) { const name = k.replace(/\?$/, ''); if (!(name in o)) { if (!k.endsWith('?')) return `${o.type}: no ${name}`; } else if (!ok(o[name])) return `${o.type}: bad ${name}`; }
+  const known = new Set(['type', ...rest, ...Object.keys(takes).map((k) => k.replace(/\?$/, ''))]);
+  const more = Object.keys(o).find((k) => !known.has(k));
+  return more ? `${o.type}: unknown field ${more}` : null;
+}
+function badInline(e, only) {
+  if (!e || typeof e !== 'object' || !FIELDS[e.type] || (only && !only.includes(e.type))) return `not an element here: ${e && e.type}`;
+  if ('style' in e && (!e.style || typeof e.style !== 'object' || Object.entries(e.style).some(([k, v]) => !(STYLE[e.type === 'text' ? 'text' : 'link']).includes(k) || typeof v !== 'boolean'))) return `${e.type}: bad style`;
+  return badFields(e, FIELDS[e.type], ['style']);
+}
+function badBlocks(json) {
+  let blocks;
+  try { blocks = JSON.parse(json); } catch { return 'not JSON'; }
+  if (!Array.isArray(blocks) || !blocks.length || blocks.length > 50) return 'not a list of 1 to 50 blocks';
+  for (const b of blocks) {
+    if (!b || b.type !== 'rich_text' || !Array.isArray(b.elements) || !b.elements.length || Object.keys(b).some((k) => !['type', 'elements', 'block_id'].includes(k))) return 'not a rich_text block';
+    for (const el of b.elements) {
+      if (!el || !BLOCKS[el.type] || !Array.isArray(el.elements) || !el.elements.length) return `not an element of rich_text: ${el && el.type}`;
+      const bad = badFields(el, BLOCKS[el.type], ['elements'])
+        || (el.type === 'rich_text_list' ? el.elements.map((it) => (it && it.type === 'rich_text_section' && Array.isArray(it.elements) && it.elements.length && Object.keys(it).length === 2 ? it.elements.map((e) => badInline(e)).find(Boolean) : 'a list item is a rich_text_section')).find(Boolean)
+          : el.elements.map((e) => badInline(e, el.type === 'rich_text_preformatted' ? ['text', 'link'] : null)).find(Boolean));
+      if (bad) return bad;
+    }
+  }
+  return null;
 }
 
 async function start() {
@@ -166,12 +219,16 @@ async function start() {
       if (!c) return { error: 'channel_not_found' };
       if (c.is_archived) return { error: 'is_archived' };
       if (c.is_member === false) return { error: 'not_in_channel' };
-      const m = { ts: ts(5000 + ++seq, 1), user: ME, bot_id: 'B0PANE', app_id: 'A0PANE', bot_profile: { id: 'B0PANE', app_id: 'A0PANE', name: 'acme-pane' }, text: String(p.text || '') };
-      if (!p.thread_ts) { S.threads[`${p.channel}/${m.ts}`] = [m]; posted.push({ channel: p.channel, text: m.text }); return { channel: p.channel, ts: m.ts, message: m }; }
+      // Formatted text comes as blocks, a JSON string: one Slack's reference does not describe is refused whole.
+      const bad = p.blocks == null ? null : badBlocks(p.blocks);
+      if (bad) return { error: 'invalid_blocks', errors: [bad] };
+      const blocks = p.blocks == null ? {} : { blocks: JSON.parse(p.blocks) };
+      const m = { ts: ts(5000 + ++seq, 1), user: ME, bot_id: 'B0PANE', app_id: 'A0PANE', bot_profile: { id: 'B0PANE', app_id: 'A0PANE', name: 'acme-pane' }, text: String(p.text || ''), ...blocks };
+      if (!p.thread_ts) { S.threads[`${p.channel}/${m.ts}`] = [m]; posted.push({ channel: p.channel, text: m.text, ...blocks }); return { channel: p.channel, ts: m.ts, message: m }; }
       const list = S.threads[`${p.channel}/${p.thread_ts}`];
       if (!list) return { error: 'thread_not_found' };
       m.thread_ts = p.thread_ts;
-      list.push(m); posted.push({ channel: p.channel, thread_ts: p.thread_ts, text: m.text });
+      list.push(m); posted.push({ channel: p.channel, thread_ts: p.thread_ts, text: m.text, ...blocks });
       return { channel: p.channel, ts: m.ts, message: m };
     },
     'emoji.list': () => ({ emoji: Object.fromEntries(Object.entries(EMOJI).map(([k, v]) => [k, v.startsWith('alias:') ? v : `${base}/emoji/${v}.png`])) }),
@@ -249,4 +306,4 @@ async function start() {
   };
 }
 
-module.exports = { start, TOKEN, TEAM, ME, ROOT, LONG, ts };
+module.exports = { start, badBlocks, TOKEN, TEAM, ME, ROOT, LONG, ts };
