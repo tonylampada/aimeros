@@ -94,6 +94,8 @@ To turn all of this off, start AimerOS with `AIMEROS_AUTH=off` (in `.env`, or in
 
 The sidebar's menu shows how much of Claude's and Codex's limits you have used, and **Usage by space**: what each space's conversations would cost at API list prices over the last 7, 14 or 30 days, workers counted in their lead's space.
 
+A conversation's ⋯ menu has **Fork conversation**: a new tab in the same space where the same agent (Claude Code or Codex) goes on from a copy of the conversation so far, so you can try another way without losing this one. On a phone it is also on a held tab. Agents have it as `aimeros conv fork`.
+
 Configure dictation and spoken replies in **Settings → Voice**, globally or for one space. Empty service URLs turn them off. The [voice setup guide](skill/voice-setup.md) covers local Whisper and VoxCPM services and the CLI; for the services themselves, see [whisper_server](https://github.com/tonylampada/whisper_server) (dictation) and [voxbench](https://github.com/tonylampada/voxbench) (VoxCPM2, read aloud). Microphone access requires HTTPS or localhost. On Tailscale, `tailscale serve` gives you HTTPS.
 
 Press **?** for the keyboard shortcuts: a quick switcher (⌘K, or Alt+K on Windows and Linux), tabs and spaces, the blocked card's 1–9, Esc to interrupt, and push-to-talk (hold Right ⌥, or Ctrl+Space). They work from inside the terminal, and keys that are no shortcut still reach your shell. Change or turn off any of them, per device, in **Settings → Keyboard**.

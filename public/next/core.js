@@ -335,7 +335,8 @@ const renameEl = (t) => {
 
 // ---------- press: reorder and rename ----------
 // Mouse: drag an item to reorder it, double-click a name to rename it.
-// Touch: hold an item until it lifts, then drag to reorder it or let go to rename it.
+// Touch: hold an item until it lifts, then drag to reorder it or let go to rename it (or, for a kind that
+// registered `held`, to get what that puts up).
 let press = null, swallow = 0;
 function endPress(commit) {
   const p = press; press = null; if (!p) return;
@@ -377,7 +378,13 @@ function pressWiring() {
   });
   document.addEventListener('pointerup', () => {
     const p = press; if (!p) return;
-    if (!p.drag && p.touch && p.lifted && p.ren) { swallow = Date.now(); endPress(false); return startRename(p.ren); }
+    if (!p.drag && p.touch && p.lifted && p.ren) {
+      swallow = Date.now(); endPress(false);
+      // A kind may answer a hold itself (a tab puts up its menu, with Rename in it): `held` returns true then.
+      const [kind, id] = renameKey(p.ren), tg = renames[kind];
+      if (tg && tg.held && tg.held(id, p.ren)) return;
+      return startRename(p.ren);
+    }
     endPress(true);
   });
   document.addEventListener('pointercancel', () => endPress(false));

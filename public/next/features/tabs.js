@@ -1,6 +1,7 @@
 import { runOf, runDot } from '/assets/features/schedules.js';
 // The tab strip: herdr's tabs of the selected space, above the conversation. Pick one, open a new one in the
-// same space, rename, reorder, close. Every change is a T3 route, so it lands in herdr's own document.
+// same space, rename, reorder, close, fork a conversation into a new one. Every change is a T3 route, so it
+// lands in herdr's own document.
 // Under 900 px the same strip is the chip row of the chat.
 
 // Shows el over a scrim: under `anchor` on the desk, as a bottom sheet on the phone (tabs.css, .tpop).
@@ -58,6 +59,50 @@ export function mount(AM) {
   }
   // Hold the redraws while a save is out, then draw whatever the state says now.
   const save = (p) => { saving++; const end = () => { saving--; render(); }; p.then(end, end); return p; };
+
+  // ----- fork -----
+  // A copy of a conversation in a new tab of its space, on the same agent (lib/routes/fork.js). Claude Code and
+  // Codex fork; the item is not offered for anything else, or for a terminal that is in no space.
+  const FORKS = ['claude-code', 'codex'];
+  const offersFork = (c) => !!c && FORKS.includes(c.agent) && AM.state.spaces.some((s) => s.convs.some((x) => x.address === c.address));
+  // {ok} or {ok: false, reason}: whether it can be forked right now (it has a session to copy).
+  const forkable = (terminal) => AM.get('/api/conv/fork?terminal=' + encodeURIComponent(terminal)).catch((e) => ({ ok: false, reason: e.message || 'Could not ask.' }));
+  async function fork(terminal) {
+    const made = await AM.api('/api/conv/fork', { terminal }).catch(() => null);
+    if (!made) return null;
+    after = { conv: made.terminal, mode: 'chat' };
+    selectWhenThere();
+    return made;
+  }
+  // The item as a menu shows it: enabled at once, then disabled with the server's reason under it when it says no.
+  function forkItem(btn, terminal) {
+    forkable(terminal).then((r) => {
+      if (!btn.isConnected || r.ok) return;
+      if (r.hide) return btn.remove();
+      btn.disabled = true;
+      const why = btn.querySelector('small');
+      if (why) { why.textContent = r.reason || ''; why.hidden = !r.reason; }
+    });
+  }
+  AM.tabs = { fork, forkable, offersFork, forkItem };
+
+  // A touch hold on an agent's tab, let go: Rename and Fork conversation. Any other tab renames at once.
+  function tabMenu(sp, tab, c, anchor) {
+    const m = document.createElement('div');
+    m.className = 'tmenu'; m.setAttribute('role', 'menu');
+    m.innerHTML = `<div class="grab"></div><div class="mh">${esc(c.title || 'Tab')}</div>`
+      + `<button role="menuitem" data-do="rename"><span class="aicon">${icon('edit')}</span>Rename</button>`
+      + `<button role="menuitem" data-do="fork"><span class="aicon">${icon('branch')}</span><span class="mt">Fork conversation<small hidden></small></span></button>`;
+    m.onclick = (e) => {
+      const b = e.target.closest('[data-do]');
+      if (!b || b.disabled) return;
+      AM.ui.closeOverlays();
+      if (b.dataset.do === 'fork') return fork(tab.terminal);
+      AM.ui.rename.start([...list.querySelectorAll('[data-rename]')].find((x) => x.dataset.rename === `tab:${tab.id}`));
+    };
+    popover(AM, m, anchor);
+    forkItem(m.querySelector('[data-do="fork"]'), tab.terminal);
+  }
 
   function selectWhenThere() {
     if (!after || !AM.state.spaces.some((s) => s.convs.some((c) => c.address === after.conv))) return;
@@ -131,12 +176,24 @@ export function mount(AM) {
     get(id) { const sp = AM.space(), i = sp ? sp.tabs.findIndex((t) => t.id === id) : -1; return i < 0 ? '' : (convOf(sp, sp.tabs[i].terminal) || {}).title || sp.tabs[i].name; },
     set: (id, name) => save(AM.api('/api/tab/rename', { space: AM.sel.space, tab: id, name })),
     to: 'to herdr',
+    held(id, el) {
+      const sp = AM.space(), tab = sp && sp.tabs.find((t) => t.id === id), c = tab && convOf(sp, tab.terminal);
+      if (!offersFork(c)) return false;
+      tabMenu(sp, tab, c, el.closest('.htab'));
+      return true;
+    },
   });
   AM.ui.reorder.register('tabs', {
     commit: (ids) => save(AM.api('/api/tab/order', { space: AM.sel.space, ids })),
     to: 'to herdr',
   });
 
+  // An agent forked a conversation (`aimeros conv fork`): the tab is there, the selection stays where it is.
+  AM.on('act', (a) => {
+    if (!a || a.kind !== 'conv.fork' || a.by === 'user' || a.space !== AM.sel.space) return;
+    const sp = AM.space(), who = convOf(sp, a.by), from = convOf(sp, a.from);
+    AM.ui.toast(`${(who && who.title) || a.by} forked ${a.by === a.from ? 'its conversation' : (from && from.title) || a.from}`);
+  });
   AM.on('state', () => { selectWhenThere(); render(); });
   AM.on('select', render);
   render();

@@ -89,6 +89,8 @@ var reap = routes.ctx.tabs.reap;
 // The blocked card (lib/routes/blocked.js) reads transcripts the way the chat does, and the tests' statuses.
 routes.ctx.mapOf = (t) => (fakeStatus && fakeMap(t.address)) || resolve(t);
 routes.ctx.fakeStatus = fakeStatus;
+// Fork (lib/routes/fork.js) asks which transcript a conversation has, and the model it is on.
+routes.ctx.chatOf = (addr) => chatFor(addr);
 let stateTimer, stateRev = 0;
 function stateSoon() {
   clearTimeout(stateTimer);

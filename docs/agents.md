@@ -18,6 +18,10 @@ Read [plugins.md](../skill/plugins.md). A plugin adds views and `aimeros <comman
 
 Read [schedules.md](../skill/schedules.md). A schedule is `.aimeros/schedules/<name>.sh` or `<name>.md` in the space's folder, with `every:` in its header. Use `aimeros schedule ls|run|pause|resume|runs <name>`, and `aimeros run fail "<reason>"` inside a run to mark it failed.
 
+## Fork a conversation
+
+`aimeros conv fork` opens a new tab in your space where the same agent starts on a copy of your conversation so far, and prints the new terminal's address; yours goes on as it is. Name another terminal to fork that one: `aimeros conv fork <terminal>`. Claude Code and Codex fork; Antigravity and a shell do not, and a conversation with no first message has nothing to copy. The user has the same in a conversation's ⋯ menu. Talk to the fork with `hc send <terminal> "…"`.
+
 ## Messages
 
 Use `aimeros say "The export finished in 24 seconds."` for a result, blocker or decision. The user can pin this highlighted message. It goes to your terminal unless you pass `--to <terminal>`.

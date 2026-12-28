@@ -28,6 +28,10 @@
 .tmenu button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px 0 7px; border-radius: 9px; font-size: calc(13.5px * var(--ts)); text-align: left; }
 .tmenu button:hover, .tmenu button:focus-visible { background: var(--surface-3); outline: 0; }
 .tmenu .aicon { width: 24px; height: 24px; border-radius: 7px; } .tmenu .aicon svg { width: 15px; height: 15px; }
+.tmenu button:disabled { cursor: default; color: var(--fg-3); background: none; }
+/* an item with a line under it: why it is disabled */
+.tmenu .mt { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.tmenu .mt small { font-size: calc(11.5px * var(--ts)); color: var(--fg-3); }
 .tconfirm { width: 290px; padding: 14px; }
 .tconfirm p { margin: 0 2px 14px; font-size: calc(14px * var(--ts)); }
 .tform { width: 340px; padding: 14px; gap: 10px; }

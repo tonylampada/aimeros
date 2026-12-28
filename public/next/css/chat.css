@@ -248,6 +248,12 @@ body.show-thinking #lbody .th, body.show-thinking #lbody .meta { display: block;
 #menu .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--fg-2); transition: transform .2s var(--ease), background .2s; }
 #menu .sw.on { background: var(--acc); }
 #menu .sw.on::after { transform: translateX(14px); background: var(--acc-ink); }
+#menu button:disabled { cursor: default; color: var(--fg-3); }
+#menu button:disabled:hover { background: none; }
+#menu button:disabled svg { color: var(--fg-3); }
+/* an item with a line under it: why it is disabled */
+#menu .mtxt { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; min-width: 0; }
+#menu .mtxt small { font-size: calc(12px * var(--ts)); color: var(--fg-3); max-width: 230px; }
 #menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
 #sheet { position: fixed; inset: 0; z-index: 60; background: var(--scrim); display: flex; align-items: flex-end; justify-content: center; animation: am-fade .2s; }
 #sheet .sheetcard { width: 100%; max-width: 760px; max-height: 85vh; background: var(--surface); border-radius: 20px 20px 0 0; border: 1px solid var(--line-2); display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom); animation: am-up .25s var(--ease); }

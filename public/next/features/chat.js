@@ -676,9 +676,13 @@ export function mount(AM) {
     } else if (cur && cur.mode === 'term') {
       items.push(`<button data-act="select">${icon('select')}Select text</button>`);
     }
+    // A copy of this conversation in a new tab (features/tabs.js), in either mode.
+    const forks = cur && AM.tabs && AM.tabs.offersFork(AM.conv());
+    if (forks) items.push(`<button data-act="fork">${icon('branch')}<span class="mtxt">Fork conversation<small hidden></small></span></button>`);
     items.push('<hr>');
     items.push(`<button data-act="details">${icon('info')}Details</button>`);
     m.innerHTML = items.join('');
+    if (forks) AM.tabs.forkItem(m.querySelector('[data-act="fork"]'), cur.t);
     const r = $('#more').getBoundingClientRect();
     m.style.top = r.bottom + 4 + 'px'; m.style.left = 'auto'; m.style.bottom = 'auto';
     m.style.right = Math.max(8, innerWidth - r.right) + 'px';
@@ -687,11 +691,12 @@ export function mount(AM) {
   document.addEventListener('click', (e) => { if (!e.target.closest('#menu')) closeMenu(); });
   $('#menu').addEventListener('click', (e) => {
     const b = e.target.closest('button');
-    if (!b) return;
+    if (!b || b.disabled) return;
     if (b.dataset.pick) { closeMenu(); return $('#' + b.dataset.pick).click(); }
     const a = b.dataset.act;
     if (a === 'thinking') { showThinking = !showThinking; localStorage.thinking = showThinking ? '1' : '0'; document.body.classList.toggle('show-thinking', showThinking); b.querySelector('.sw').classList.toggle('on', showThinking); renderChat(); return; }
     closeMenu(); $('#sheet').hidden = true;
+    if (a === 'fork') AM.tabs.fork(cur.t);
     if (a === 'details') details();
     if (a === 'select') selectText();
   });
