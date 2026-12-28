@@ -4,7 +4,7 @@
   "description": "A web window onto herdr terminals",
   "main": "server.js",
   "scripts": {
-    "start": "node --env-file-if-exists=.env server.js",
+    "start": "node -r ./lib/dotenv.js server.js",
     "test": "node --test 'test/*.test.js'",
     "e2e": "node --test --test-concurrency=1 'test/e2e/*.e2e.js'"
   },

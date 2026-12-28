@@ -267,6 +267,7 @@ test('nobody paired: the API says 401, a page is the pairing page, a socket does
     // It says exactly what to do, with the command to copy.
     assert.match(html, /<h1>Pair this device<\/h1>/);
     assert.match(html, /<code id="cmd">aimeros pair<\/code><button type="button" id="copy"/);
+    assert.match(html, /command not found.*<code>bin\/aimeros pair<\/code>/, 'and the one that works from a fresh clone');
     assert.match(html, /Settings → Devices → Pair new/);
     assert.match(html, /over <b>ssh<\/b>/);
     assert.ok(!html.includes('/assets/main.js'), 'nothing of the app is in it');
@@ -519,6 +520,42 @@ test('a device stays paired across a restart; codes do not', async () => {
   assert.strictEqual((await run(['pane', 'list', '--space', t.spaces[0].id])).code, 0, 'and the CLI\'s key is the same one');
 });
 
+test('a first start in a terminal prints a link that pairs this computer\'s browser; a log is told the command, and no code', async () => {
+  const f = await boot({ spaces: [{ name: 'First', tabs: 1 }] });
+  let term = null;
+  try {
+    // Its output goes to a pipe here, as a service's goes to a log.
+    assert.match(f.log(), /^No browser is paired yet\. From the AimerOS folder: bin\/aimeros open \(this computer\), bin\/aimeros pair/m);
+    assert.ok(!/\/pair#|\b\d{6}\b/.test(f.log()), f.log());
+    // The same start in a terminal: a second server on the same core, with a state folder of its own.
+    const port = await new Promise((ok) => { const s = require('net').createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    const url = `http://127.0.0.1:${port}`;
+    const start = () => new Promise((ok, no) => {
+      let out = '';
+      term = require('node-pty').spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...f.env, AIMEROS_PORT: String(port), AIMEROS_URL: url, AIMEROS_STATE: path.join(f.stateDir, 'tty') } });
+      const timer = setTimeout(() => no(new Error(`it never said where it is:\n${out}`)), 15000);
+      term.onData((d) => { out += d; if (/AimerOS on http:[^\n]*\n/.test(out)) { clearTimeout(timer); setTimeout(() => ok(out.replace(/\r/g, '')), 300); } });
+    });
+    const stop = () => new Promise((ok) => { term.onExit(ok); term.kill(); });
+    const said = await start();
+    const link = /\nNo browser is paired yet\. Open this one in the next 5 minutes:\n\n  (http:\/\/localhost:(\d+)\/pair#(\d{6}))\n\nLater: bin\/aimeros open \(this computer\), bin\/aimeros pair/.exec(said);
+    assert.ok(link, said);
+    assert.strictEqual(link[2], String(port));
+    assert.ok(!/auth: a pairing code/.test(said), 'said once');
+    const claim = await f.raw(`${url}/api/auth/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: link[3] }) });
+    assert.strictEqual(claim.status, 200);
+    assert.match(claim.headers.get('set-cookie'), /^aimeros_key=/);
+    assert.strictEqual((await f.raw(`${url}/api/state`, { headers: { cookie: claim.headers.get('set-cookie').split(';')[0] } })).status, 200);
+    await stop();
+    assert.ok(!/paired yet/.test(await start()), 'a browser is paired: nothing more to say');
+    await stop();
+    term = null;
+  } finally {
+    if (term) try { term.kill(); } catch {}
+    await f.stop();
+  }
+});
+
 test('AIMEROS_AUTH=off: nothing is asked of anybody', async () => {
   const o = await boot({ spaces: [{ name: 'Open', tabs: 1 }], env: { AIMEROS_AUTH: 'off' } });
   try {
@@ -528,6 +565,7 @@ test('AIMEROS_AUTH=off: nothing is asked of anybody', async () => {
     assert.strictEqual(page.status, 200);
     assert.match(await page.text(), /\/assets\/main\.js/);
     assert.deepStrictEqual(await (await get('/api/auth/me')).json(), { auth: 'off', paired: true, device: { id: 'off', name: '', kind: 'off', created: null, seen: null } });
+    assert.ok(!/\/pair#/.test(o.log()), 'and no pairing link at its start');
     assert.deepStrictEqual(await (await get('/api/auth/view?scope=plugin:hello')).json(), { scope: 'plugin:hello', token: 'open' });
     await o.api('/api/plugin/enable', { id: 'hello' });
     assert.strictEqual((await get('/v/open/plugins/hello/hello.html')).status, 200);

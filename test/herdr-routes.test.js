@@ -289,6 +289,6 @@ test('the first space on a core with no herdr-app doc yet', async () => {
     assert.deepEqual(value.spaces.map((s) => [s.id, s.name, s.folder, s.tabs.length]), [[made.id, 'First', f.folder, 1]]);
     const seen = (await f.get('/api/state')).spaces;
     assert.deepEqual(seen.map((s) => s.name), ['First']);
-    assert.equal(seen[0].convs[0].terminal || seen[0].convs[0].address || seen[0].convs[0].id, made.terminal);
+    assert.equal(seen[0].convs[0].address, made.terminal);
   } finally { await f.stop(); }
 });

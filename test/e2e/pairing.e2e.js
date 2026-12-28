@@ -33,7 +33,7 @@ test('a browser nobody paired: the page says what to do, a wrong code is refused
   assert.equal(await p.textContent('h1'), 'Pair this device');
   // Exactly what to do: the command, to copy; the paired device's way; and the phone with nothing else at hand.
   const text = (await p.innerText('#pair')).replace(/\s+/g, ' ');
-  assert.match(text, /On the computer where AimerOS runs, run this in a terminal and type the code it prints here: aimeros pair Copy An agent working on that computer can run it for you/);
+  assert.match(text, /On the computer where AimerOS runs, run this in a terminal and type the code it prints here: aimeros pair Copy If it answers command not found, AimerOS is not on that terminal's PATH: go to the AimerOS folder and run bin\/aimeros pair\. An agent working on that computer can run it for you/);
   assert.match(text, /Or on a device that is already paired: Settings → Devices → Pair new\./);
   assert.equal(await p.locator('.stuck ul').isVisible(), false, 'the long case is folded');
   await p.click('.stuck summary');

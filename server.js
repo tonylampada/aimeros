@@ -497,4 +497,15 @@ function ptySocket(ws, url) {
   ws.on('close', () => { try { p.kill('SIGHUP'); } catch {} });
 }
 
-server.listen(PORT, HOST, () => console.log(`AimerOS on http://${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => {
+  console.log(`AimerOS on http://${HOST}:${PORT}`);
+  // A first start: no browser is paired, and the page it would get asks for a code. The way in is said here,
+  // so nobody has to find the CLI before the first page. The link, as `aimeros open` gives it, goes only to a
+  // terminal somebody is looking at: a service's log is told the command, and no code is ever written to it.
+  if (auth.off || auth.devices().some((d) => d.kind === 'device')) return;
+  const later = 'bin/aimeros open (this computer), bin/aimeros pair (a phone, another computer)';
+  if (!process.stdout.isTTY) return console.log(`No browser is paired yet. From the AimerOS folder: ${later}`);
+  const at = /^(127\.|localhost$|::1?$|0\.0\.0\.0$)/.test(HOST) ? 'localhost' : HOST.includes(':') ? `[${HOST}]` : HOST;
+  const { code } = auth.newCode('the server, as it started', { quiet: true });
+  console.log(`\nNo browser is paired yet. Open this one in the next 5 minutes:\n\n  http://${at}:${PORT}/pair#${code}\n\nLater: ${later}\n`);
+});

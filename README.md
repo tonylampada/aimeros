@@ -38,18 +38,24 @@ Then:
 
 ```sh
 git clone https://github.com/tonylampada/aimeros && cd aimeros
-npm install && npm start
+npm install
+mkdir -p ~/.local/bin && ln -sf "$PWD/bin/aimeros" ~/.local/bin/aimeros   # the `aimeros` command, for you and your agents
+npm start
 ```
-
-Then, in another terminal:
-
-```sh
-bin/aimeros open
-```
-
-It opens AimerOS in this computer's browser, already paired. AimerOS opens only for devices paired with it; any other browser that reaches it gets a page that asks for a pairing code (see [Devices and pairing](#devices-and-pairing)).
 
 On Linux `npm install` compiles node-pty, so it needs python3, make and g++.
+
+`npm start` keeps running in its terminal. The first time, it prints a link there: open it, and this computer's browser is paired. AimerOS opens only for devices paired with it; any other browser that reaches it gets a page that asks for a pairing code (see [Devices and pairing](#devices-and-pairing)).
+
+Any time later, in another terminal:
+
+```sh
+aimeros open
+```
+
+It opens AimerOS in this computer's browser, already paired. If the shell answers `aimeros: command not found`, `~/.local/bin` is not on your PATH: add it, or run `bin/aimeros open` from the AimerOS folder.
+
+**An agent installing this for someone**: start it so that it keeps running after your turn ends, make the `aimeros` link above, then run `aimeros open`. If no browser can be opened from where you run, it prints a link instead: give them that link, not the bare address, which only asks for a pairing code.
 
 ## Configure
 
