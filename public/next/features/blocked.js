@@ -2,6 +2,8 @@
 // the composer's place, says why, and offers the screen's own options. A tap POSTs /api/blocked/answer, which
 // reads the screen again before any key goes. The card follows `{type: "blocked", t, card}` on the live socket
 // (sent to the page watching that chat) and asks GET /api/blocked once when it first shows.
+// A card of kind "setup" comes the same way for an agent that has reported no status yet and sits on its own
+// first-run or sign-in screen: it has no options, only the way to the terminal.
 export function mount(AM) {
   const $ = (s) => document.querySelector(s);
   const esc = AM.ui.esc;
@@ -23,6 +25,9 @@ export function mount(AM) {
   const sel = () => AM.sel;
   const term = (t) => (AM.terminals || []).find((x) => x.address === t);
   const isBlocked = (t) => { const x = term(t); return !!(x && x.state === 'live' && x.status === 'blocked'); };
+  // Only the server knows an agent is on its setup (it read the screen); the card holds while the agent has
+  // still reported nothing, so one kept from before does not outlive the setup.
+  const isSetup = (t) => { const x = term(t), c = cards.get(t); return !!(c && c.kind === 'setup' && x && x.state === 'live' && !x.status); };
 
   async function fetchCard(t) {
     asked = t;
@@ -42,9 +47,9 @@ export function mount(AM) {
   function render() {
     const s = sel();
     const t = s && s.conv;
-    const on = !!(t && s.mode !== 'term' && isBlocked(t));
+    const on = !!(t && s.mode !== 'term' && (isBlocked(t) || isSetup(t)));
     if (!on) {
-      if (t && !isBlocked(t)) { cards.delete(t); if (asked === t) asked = null; }
+      if (t && !isBlocked(t) && !isSetup(t)) { cards.delete(t); if (asked === t) asked = null; }
       if (answered && answered === t && !isBlocked(t)) { answered = null; AM.ui.toast('✓ Answered'); }
       hide();
       return;
@@ -69,7 +74,7 @@ export function mount(AM) {
 
   function draw(t, card) {
     const keepFocus = document.activeElement && el.contains(document.activeElement) ? document.activeElement.dataset.opt : null;
-    const q = card.kind === 'question';
+    const q = card.kind === 'question', setup = card.kind === 'setup';
     const opts = card.options || [];
     const buttons = opts.filter((o) => !o.free);
     const free = opts.filter((o) => o.free);
@@ -82,7 +87,7 @@ export function mount(AM) {
       <textarea rows="1" data-opt="${esc(o.id)}" placeholder="${esc(/^no(, cancel)?$/i.test(o.label) ? 'No, and say what to do instead' : o.label)}…" enterkeyhint="send"${sending ? ' disabled' : ''}>${esc(drafts.get(t + '|' + o.id) || '')}</textarea>
       <button type="submit" class="bs" aria-label="Send" ${sending ? 'disabled' : ''}><svg><use href="#i-up"/></svg></button></form>`;
     el.innerHTML = `<div class="bh">
-        <span class="pill${q ? ' q' : ''}">${q ? 'Question' : 'Blocked'}</span>
+        <span class="pill${q ? ' q' : ''}">${q ? 'Question' : setup ? 'Setup' : 'Blocked'}</span>
         <span class="bt">${esc(card.title || 'Waiting for you')}</span>
         <button class="bterm" data-term aria-label="Open the terminal"><svg><use href="#i-term"/></svg>terminal</button>
       </div>

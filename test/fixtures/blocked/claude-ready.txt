@@ -1,0 +1,15 @@
+╭─── Claude Code v2.1.0 ───────────────────────────────────────────────────────╮
+│                                                    │ Tips for getting started │
+│                Welcome back!                       │ Run /init to create a CL… │
+│                                                    │ ──────────────────────── │
+│                     ▐▛███▜▌                        │ What's new               │
+│                    ▝▜█████▛▘                       │ 1. Select login method: is now under /login │
+│                      ▘▘ ▝▝                         │ 2. Choose the text style with /theme │
+│   Sonnet · API Usage Billing                       │                          │
+│   /home/dev/repos/devbot                           │                          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Try "fix lint errors"
+────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts

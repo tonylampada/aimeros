@@ -56,6 +56,26 @@ test('plan approval: the plan comes collapsed, "Tell Claude what to change" take
   assert.equal(c.options[2].free, true);
 });
 
+test('an agent on its own setup: the first-run and sign-in screens of Claude and Codex, and no ordinary screen', () => {
+  const setup = (s, agent) => B.setup({ screen: screen(s), agent });
+  const theme = setup('claude-setup-theme', 'claude-code');
+  assert.deepEqual([theme.kind, theme.title, theme.options], ['setup', 'Claude is waiting for you in the terminal', []]);
+  assert.match(theme.body, /first-run setup.*text style/);
+  assert.match(setup('claude-setup-login', 'claude-code').body, /how you want to sign in/);
+  assert.match(setup('claude-setup-signin', 'claude-code').body, /open the link it shows, then paste the code/);
+  const codex = setup('codex-setup-signin', 'codex');
+  assert.equal(codex.title, 'Codex is waiting for you in the terminal');
+  assert.match(codex.body, /how you want to sign in/);
+  assert.match(setup('codex-trust', 'codex').body, /trust this folder/, 'Codex asks it before it reports anything');
+  // The same words where they are not the screen's own line, an agent at its prompt, a menu of its work, a shell.
+  for (const [s, agent] of [['claude-ready', 'claude-code'], ['claude-bash', 'claude-code'], ['claude-ask', 'claude-code'], ['codex-exec', 'codex'], ['unknown', 'claude-code']]) assert.equal(setup(s, agent), null, s);
+  assert.equal(setup('claude-setup-theme', 'bash'), null, 'only an agent has a setup');
+  // What scrolled by is not what is on screen.
+  assert.equal(B.setup({ screen: screen('claude-setup-login') + '\n'.repeat(3) + 'ready\n'.repeat(70), agent: 'claude-code' }), null);
+  // Read only while the agent has said nothing: any status ends it.
+  assert.deepEqual([B.maySetup('claude-code', null), B.maySetup('codex', undefined), B.maySetup('claude-code', 'idle'), B.maySetup('bash', null)], [true, true, false, false]);
+});
+
 test('limit menu: a title with the model and the reset time, from the screen alone', () => {
   const c = card('claude-limit', 'claude-code');
   assert.equal(c.title, 'Hit the Fable limit');
@@ -303,4 +323,53 @@ test('routes: the card of a blocked terminal, a tap that moves and picks, words 
   assert.match(now, /❯ 1\. Yes/, 'the highlight did not move');
   assert.equal((await s.get(`/api/blocked?t=${term}`)).card.title, 'Do you want to make this edit to notes.md?');
   await s.api('/api/test/status', { terminal: term, status: null });
+});
+
+test('routes: an agent on its setup reports no status and still gets a card, on GET and on the live socket, until it leaves the setup or reports', { timeout: 60000 }, async (t) => {
+  const WebSocket = require('ws');
+  const run = (name, fixture) => [process.execPath, path.join(F, 'fake-setup.js'), name, fixture];
+  const s = await boot({ spaces: [{ name: 'Claude', tabs: 1, argv: run('claude', 'claude-setup-login') }, { name: 'Codex', tabs: 1, argv: run('codex', 'codex-setup-signin') }, { name: 'Other', tabs: 1, argv: run('other', 'claude-setup-login') }] });
+  t.after(() => s.stop());
+  const [claude, codex, other] = s.spaces.map((sp) => sp.tabs[0].terminal);
+  const until = async (term, re, ms = 8000) => { const end = Date.now() + ms; let x; while (Date.now() < end) { x = (await s.hc.call('terminal.read', { terminal: term })).text; if (re.test(x)) return x; await sleep(100); } assert.fail(`screen never matched ${re}:\n${x}`); };
+  const card = async (term) => (await s.get(`/api/blocked?t=${term}`)).card;
+  await until(claude, /Select login method:/);
+  await until(codex, /Sign in with ChatGPT/);
+  await until(other, /Select login method:/);
+
+  // hc learns what a terminal runs a moment after it starts: until then it is not known to be an agent.
+  const soon = async (term) => { for (let i = 0; i < 80; i++) { const c = await card(term); if (c) return c; await sleep(100); } assert.fail(`no card for ${term}`); };
+  const c = await soon(claude);
+  assert.deepEqual([c.t, c.kind, c.title, c.options], [claude, 'setup', 'Claude is waiting for you in the terminal', []]);
+  assert.match(c.body, /how you want to sign in/);
+  assert.equal((await soon(codex)).title, 'Codex is waiting for you in the terminal');
+  assert.match((await s.hc.call('terminal.get', { terminal: other })).foreground.argv.join(' '), / other /);
+  assert.equal(await card(other), null, 'the same screen in a program that is no agent');
+  // Nothing is answered from the card: the terminal is not blocked.
+  const refused = await fetch(s.url + '/api/blocked/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ t: claude, option: '1. Claude account with subscription · Individual, Team, or Enterprise' }) });
+  assert.equal(refused.status, 409);
+  await until(claude, /❯ 1\. Claude account/);
+
+  // A page watching the conversation is told, and told again when the setup is left.
+  const ws = new WebSocket(`${s.url.replace('http', 'ws')}/live`, { headers: s.auth });
+  t.after(() => ws.close());
+  const pushed = [];
+  ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'blocked') pushed.push(m); });
+  await new Promise((ok, no) => { ws.once('open', ok); ws.once('error', no); });
+  ws.send(JSON.stringify({ type: 'watch', t: claude }));
+  const last = async (test, what) => { for (let i = 0; i < 80; i++) { const m = pushed[pushed.length - 1]; if (m && test(m)) return m; await sleep(100); } assert.fail(`${what}: ${JSON.stringify(pushed)}`); };
+  const first = await last((m) => m.card && m.card.kind === 'setup', 'the setup card is pushed');
+  assert.deepEqual([first.t, first.card.title], [claude, 'Claude is waiting for you in the terminal']);
+  await s.hc.call('terminal.keys', { terminal: claude, keys: ['enter'] });
+  await until(claude, /ready/);
+  await last((m) => m.card === null, 'the card goes when the setup is left');
+  assert.equal(await card(claude), null);
+
+  // Back on the setup, then the agent reports a status: it is past its setup, whatever the screen still shows.
+  await s.hc.call('terminal.keys', { terminal: claude, keys: ['ctrl+r'] });
+  await until(claude, /Select login method:/);
+  await last((m) => m.card && m.card.kind === 'setup', 'the setup card is pushed again');
+  await s.api('/api/test/status', { terminal: claude, status: 'idle' });
+  await last((m) => m.card === null, 'a status ends it');
+  assert.equal(await card(claude), null);
 });

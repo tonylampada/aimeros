@@ -163,10 +163,11 @@ setInterval(() => {
 
 // The blocked card, pushed to the sockets watching a conversation: read again at most every 1.2 s while the
 // terminal is blocked, and `card: null` once when it no longer is (docs/internals.md, "Blocked card").
+// An agent that has reported no status yet is read the same way: it may be sitting on its own setup.
 const blockedSeen = new Map(); // address -> {at, json, busy}
 function pushBlocked(addr) {
   const t = terminals.find((x) => x.address === addr);
-  const isBlocked = !!(t && t.state === 'live' && t.status && t.status.state === 'blocked');
+  const isBlocked = !!(t && t.state === 'live' && ((t.status && t.status.state === 'blocked') || routes.ctx.blocked.maySetup(t)));
   let b = blockedSeen.get(addr);
   if (!isBlocked) {
     if (b) { blockedSeen.delete(addr); sendBlocked(addr, 'null'); }

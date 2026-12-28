@@ -1,0 +1,13 @@
+Welcome to Claude Code v2.1.0
+..........................................................
+
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Browser didn't open? Use the url below to sign in (c to copy)
+
+ https://example.com/oauth/authorize?code=true&client_id=00000000-0000-0000-0000-000000000000&response_type=code&scope=user%3Ainference
+
+ Paste code here if prompted >
