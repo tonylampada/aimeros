@@ -14,6 +14,9 @@ body.panes-off #divider, body.panes-off #right,
 body.max-left #side, body.max-left #divider, body.max-left #right,
 body.max-right #side, body.max-right #divider, body.max-right #left { display: none; }
 body.panes-off #left, body.max-left #left { flex: 1; }
+/* no space yet: there is nothing a pane could belong to, so the first page has the whole width */
+body.nospaces #divider, body.nospaces #right, body.nospaces #mseg { display: none; }
+body.nospaces #left { flex: 1; }
 
 /* ---------- "Panes (n)" ---------- */
 .lay-panes { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-2); color: var(--fg-2); font-size: calc(12.5px * var(--ts)); font-weight: 600; white-space: nowrap; transition: background .15s, color .15s; }

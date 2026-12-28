@@ -39,6 +39,17 @@
 #lbody > .mode.on { display: flex; }
 #empty { align-items: center; justify-content: center; text-align: center; color: var(--fg-3); }
 #empty .logo.big { width: 56px; height: 56px; opacity: .5; }
+/* the first page (features/welcome.js): no space yet */
+#empty > .first { max-width: 430px; padding: 24px; }
+#empty > .first .logo.big { opacity: 1; }
+#empty .welcome h3 { margin: 14px 0 6px; font-size: calc(22px * var(--ts)); font-weight: 650; letter-spacing: -.01em; color: var(--fg); }
+#empty .welcome p { margin: 0 0 18px; font-size: calc(15px * var(--ts)); line-height: 1.45; color: var(--fg-2); }
+#empty .welcome .wbig { height: 44px; padding: 0 20px; border-radius: 10px; background: var(--acc); color: var(--acc-ink); font-weight: 650; font-size: calc(15px * var(--ts)); }
+#empty .welcome .wbig:hover { filter: brightness(1.08); }
+#empty .welcome .wplug { margin: 26px 0 0; padding-top: 14px; border-top: 1px solid var(--line-2); font-size: calc(13.5px * var(--ts)); color: var(--fg-3); }
+#empty .welcome .wplug b { color: var(--fg-2); font-weight: 550; }
+#empty .welcome .wplug button { color: var(--acc); font: inherit; }
+#empty .welcome .wplug button:hover { text-decoration: underline; }
 
 /* ---------- chat ---------- */
 #scroller { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }

@@ -5,11 +5,11 @@ const { boot } = require('../helpers/core');
 
 const PHONE = { width: 390, height: 844 };
 
-// open({spaces, viewport, hasTouch, path}) → everything boot() returns, plus `page`, `browser`, `context`,
+// open({spaces, viewport, hasTouch, path, env, fresh}) → everything boot() returns, plus `page`, `browser`, `context`,
 // `newPage(opts)` for a second window on the same server (a phone beside the desk), and `errors`: what the
 // pages logged as errors, so a test can assert the console stayed clean.
-async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/', env } = {}) {
-  const t = await boot({ spaces, env });
+async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/', env, fresh } = {}) {
+  const t = await boot({ spaces, env, fresh });
   // pair(context): the browser becomes a paired device, the way a person's does (a code, then a key in a cookie
   // no script reads). Every page of open() and newPage() is; a test that makes a context of its own calls it.
   const pair = async (context, name = 'Test browser') => {

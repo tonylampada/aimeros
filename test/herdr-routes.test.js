@@ -203,10 +203,17 @@ test('space/new makes a space with one shell tab in an existing folder', async (
 
   const file = path.join(t.folder, 'a-file');
   fs.writeFileSync(file, '');
-  for (const bad of [path.join(t.folder, 'nope'), file, 'relative/dir', '', undefined]) {
-    await assert.rejects(t.api('/api/space/new', { name: 'x', folder: bad }), status(400), String(bad));
-  }
-  await assert.rejects(t.api('/api/space/new', { name: '', folder }), status(400));
+  // What is refused is said in a sentence, with the folder as it was typed.
+  const said = (body) => t.api('/api/space/new', body).then(() => assert.fail('it was made'), (e) => [e.status, e.message]);
+  const nope = path.join(t.folder, 'nope');
+  assert.deepEqual(await said({ name: 'x', folder: nope }), [400, `There is no folder ${nope} on this computer.`]);
+  assert.deepEqual(await said({ name: 'x', folder: '~/no-such-folder-here' }), [400, 'There is no folder ~/no-such-folder-here on this computer.']);
+  assert.deepEqual(await said({ name: 'x', folder: file }), [400, `${file} is a file, not a folder.`]);
+  assert.deepEqual(await said({ name: 'x', folder: 'relative/dir' }), [400, 'Write the folder from its start, like /home/you/project or ~/project.']);
+  assert.deepEqual(await said({ name: 'x', folder: '' }), [400, 'A space needs a folder.']);
+  assert.deepEqual(await said({ name: 'x' }), [400, 'A space needs a folder.']);
+  assert.deepEqual(await said({ name: '  ', folder }), [400, 'Give the space a name.']);
+  assert.deepEqual(await said({ name: 'x', folder, run: 'vim' }), [400, 'run is shell, claude, codex or agy']);
   assert.equal((await doc()).spaces.length, spaces.length, 'a refused space starts nothing');
   const live = (await t.hc.call('terminal.list', {})).terminals.filter((x) => x.labels['herdr.space'] === r.id);
   assert.equal(live.length, 1);
@@ -291,4 +298,23 @@ test('the first space on a core with no herdr-app doc yet', async () => {
     assert.deepEqual(seen.map((s) => s.name), ['First']);
     assert.equal(seen[0].convs[0].address, made.terminal);
   } finally { await f.stop(); }
+});
+
+test('agents: only the ones installed are offered, and a new space starts with the one asked for', async () => {
+  // `agy` is the stand-in the scratch core finds on its PATH (above); `codex` here is a file that does not run.
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'am-agents-'));
+  for (const name of ['claude', 'agy']) fs.writeFileSync(path.join(dir, name), '#!/bin/sh\nsleep 600\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'codex'), 'not a program\n', { mode: 0o644 });
+  const f = await boot({ spaces: [], env: { AIMEROS_AGENTS_PATH: `/nowhere${path.delimiter}${dir}` } });
+  try {
+    assert.deepEqual(await f.get('/api/agents'), { agents: [{ run: 'claude', name: 'Claude Code' }, { run: 'agy', name: 'Antigravity' }] });
+    const made = await f.api('/api/space/new', { name: 'Starts with agy', folder: f.folder, run: 'agy' });
+    let conv;
+    for (let i = 0; i < 100 && !(conv && conv.agent); i++) {
+      await new Promise((ok) => setTimeout(ok, 100));
+      conv = (await f.get('/api/state')).spaces.find((s) => s.id === made.id).convs.find((c) => c.address === made.terminal);
+    }
+    assert.deepEqual([conv.agent, conv.title], ['antigravity', 'Antigravity']);
+    assert.deepEqual((await f.hc.call('terminal.get', { terminal: made.terminal })).argv, ['agy']);
+  } finally { await f.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

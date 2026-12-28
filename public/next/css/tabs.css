@@ -36,6 +36,17 @@
 .tfield span { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); flex: none; width: 46px; }
 .tfield input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: calc(14px * var(--ts)); }
 .tfield input::placeholder { color: var(--fg-3); }
+/* New space: what it starts with, what was found, and what went wrong */
+.tform .tlab { font-size: calc(12.5px * var(--ts)); color: var(--fg-3); padding: 2px 2px 0; }
+.tstart { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 8px; }
+.topt { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-2); font-size: calc(13px * var(--ts)); color: var(--fg-2); text-align: center; }
+.topt:hover { color: var(--fg); }
+.topt.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, var(--bg)); color: var(--fg); }
+.tform .thint { margin: -2px 2px 4px; font-size: calc(12px * var(--ts)); color: var(--fg-3); }
+.tform .terr { margin: 0; padding: 8px 10px; border-radius: 9px; font-size: calc(13px * var(--ts)); color: var(--fg); background: color-mix(in srgb, var(--bad) 16%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); overflow-wrap: anywhere; }
+.tform .terr[hidden] { display: none; }
+/* opened from the first page, with no button to hang under: in the middle, over a dimmed page */
+.tpop.mid { top: 50%; left: 50%; transform: translate(-50%, -50%); animation: am-fade .16s; }
 .tacts { display: flex; gap: 8px; margin-top: 2px; }
 .tbtn { flex: 1; height: 38px; border-radius: 10px; font-weight: 600; font-size: calc(13.5px * var(--ts)); background: var(--surface-3); border: 1px solid var(--line-2); color: var(--fg); }
 .tbtn:hover { filter: brightness(1.1); }

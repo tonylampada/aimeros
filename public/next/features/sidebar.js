@@ -50,7 +50,7 @@ export function mount(AM) {
   }
 
   let saving = 0;   // requests out: the sidebar keeps what the gesture left on screen until they settle
-  let after = null; // a space to select once a state carries it
+  let after = null; // {space, conv, mode} to select once a state carries it
   function render() {
     const st = AM.state;
     if (!st || saving || AM.ui.busy(side)) return;
@@ -61,7 +61,7 @@ export function mount(AM) {
       const fam = cur ? families(sp.convs) : [];
       const kids = fam.length ? `<div class="kids" data-nodrag>${fam.map(convRow).join('')}</div>` : '';
       return `<div class="spblk ${cur ? 'cur' : ''}" data-rid="${esc(sp.id)}">${spaceRow(sp)}${kids}</div>`;
-    }).join('') || '<div class="none">No spaces in herdr yet</div>';
+    }).join(''); // with no space the first page says what to do (features/welcome.js)
     loose.innerHTML = st.loose.length ? `<div class="sec">Other terminals</div><div class="kids flat">${st.loose.map(convRow).join('')}</div>` : '';
     side.querySelector('.sidescroll').scrollTop = top;
   }
@@ -121,37 +121,88 @@ export function mount(AM) {
   fold(folded);
   $('#side-fold').onclick = () => fold(!document.body.classList.contains('sidefold'));
   function selectWhenThere() {
-    if (!after || !AM.state.spaces.some((s) => s.id === after)) return;
-    const id = after; after = null;
-    AM.select({ space: id });
+    if (!after || !AM.state.spaces.some((s) => s.id === after.space && s.convs.some((c) => c.address === after.conv))) return;
+    const to = after; after = null;
+    AM.select(to);
     picked();
   }
-  $('#space-add').onclick = () => {
+  // What a new space starts with: the agents found on the machine (GET /api/agents), then a terminal. Nothing
+  // is marked by default but what this device picked last; the first time, the first of the list.
+  const RUNS = { claude: ['Claude Code', 'agent'], codex: ['Codex', 'codex'], agy: ['Antigravity', 'agy'], shell: ['Terminal', 'term'] };
+  const START = 'aimeros.startwith';
+  const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+  function found(agents) {
+    const got = agents.map((r) => RUNS[r][0]), not = Object.keys(RUNS).filter((r) => r !== 'shell' && !agents.includes(r)).map((r) => RUNS[r][0]);
+    if (!got.length) return `No agent was found on this computer. ${list(not)} show here once installed.`;
+    if (got.length === 1 && not.length) return `Only ${got[0]} was found. ${list(not)} show${not.length > 1 ? '' : 's'} here once installed.`;
+    return `Found on this computer: ${got.join(', ')}.`;
+  }
+  // `anchor`: the button it opens under on the desk; with none (the first page's button) it stands in the middle.
+  // Asked as the page loads and again each time the form opens, so the form is there at once, with what was
+  // known, and follows what is found now.
+  let agents = [];
+  const findAgents = () => AM.get('/api/agents').then((r) => { agents = r.agents.map((a) => a.run).filter((r) => RUNS[r] && r !== 'shell'); }, () => {});
+  findAgents();
+  function newSpace(anchor) {
+    let last = null;
+    try { last = localStorage.getItem(START); } catch {}
+    let run = null, chose = false;
     const f = document.createElement('form');
-    f.className = 'tform'; f.autocomplete = 'off';
+    f.className = 'tform'; f.autocomplete = 'off'; f.id = 'space-new';
     f.innerHTML = `<div class="grab"></div><div class="mh">New space</div>
       <label class="tfield"><span>Name</span><input name="name" placeholder="e.g. 📦 Export" maxlength="80" enterkeyhint="next"></label>
       <label class="tfield"><span>Folder</span><input name="folder" placeholder="~/repos/…" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>
+      <p class="terr" role="alert" hidden></p>
+      <div class="tlab" id="startwith">Start with</div>
+      <div class="tstart" role="radiogroup" aria-labelledby="startwith"></div>
+      <p class="thint"></p>
       <div class="tacts"><button type="button" class="tbtn" data-no>Cancel</button><button class="tbtn primary">Create</button></div>`;
-    const name = f.querySelector('[name=name]'), folder = f.querySelector('[name=folder]');
+    const name = f.querySelector('[name=name]'), folder = f.querySelector('[name=folder]'), err = f.querySelector('.terr');
     folder.value = (AM.space() || {}).folder || '';
+    const start = f.querySelector('.tstart');
+    const mark = () => { for (const b of f.querySelectorAll('.topt')) { const on = b.dataset.run === run; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); } };
+    function options() {
+      const runs = [...agents, 'shell'];
+      if (!chose || !runs.includes(run)) run = runs.includes(last) ? last : runs[0];
+      start.style.setProperty('--n', Math.min(runs.length, 3));
+      start.innerHTML = runs.map((r) => `<button type="button" class="topt" role="radio" data-run="${r}"><span class="aicon ${r}">${icon(RUNS[r][1])}</span>${RUNS[r][0]}</button>`).join('');
+      f.querySelector('.thint').textContent = found(agents);
+      mark();
+    }
+    options();
+    const known = agents.join();
+    findAgents().then(() => { if (f.isConnected && agents.join() !== known) options(); });
+    start.onclick = (e) => { const b = e.target.closest('.topt'); if (b) { run = b.dataset.run; chose = true; mark(); } };
+    // What went wrong is said in the form, which stays open to put it right.
+    const say = (text, field) => { err.textContent = text || ''; err.hidden = !text; if (text && field) field.focus(); };
+    f.oninput = () => say('');
     f.querySelector('[data-no]').onclick = AM.ui.closeOverlays;
     f.onsubmit = async (e) => {
       e.preventDefault();
-      if (!name.value.trim()) return name.focus();
+      if (!name.value.trim()) return say('Give the space a name.', name);
+      if (!folder.value.trim()) return say('A space needs a folder.', folder);
       const go = f.querySelector('.primary');
       go.disabled = true;
-      // A refusal (a folder that is not there) is toasted by AM.api, and the sheet stays for another try.
-      const made = await AM.api('/api/space/new', { name: name.value, folder: folder.value }).catch(() => null);
+      let made = null, refused = 'AimerOS did not answer. Check the connection and try again.';
+      try {
+        const r = await fetch('/api/space/new', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.value, folder: folder.value, run }) });
+        const out = await r.json().catch(() => ({}));
+        if (r.ok) made = out; else refused = out.error || `AimerOS answered ${r.status}.`;
+      } catch {}
       go.disabled = false;
-      if (!made) return;
+      if (!made) return say(refused, /folder/i.test(refused) ? folder : null);
+      try { localStorage.setItem(START, run); } catch {}
       AM.ui.closeOverlays();
-      after = made.id;
+      // A shell has no chat to show.
+      after = { space: made.id, conv: made.terminal, mode: run === 'shell' ? 'term' : 'chat' };
       selectWhenThere();
     };
-    popover(AM, f, $('#space-add'));
+    if (anchor || AM.ui.isPhone()) popover(AM, f, anchor);
+    else { f.classList.add('tpop', 'dyn', 'mid'); AM.ui.sheet(f); }
     name.focus();
-  };
+  }
+  $('#space-add').onclick = () => newSpace($('#space-add'));
+  AM.on('space.new', () => newSpace(null)); // the first page's button (features/welcome.js)
 
   AM.on('state', () => { selectWhenThere(); render(); });
   AM.on('select', render);
