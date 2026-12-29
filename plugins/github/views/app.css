@@ -595,7 +595,7 @@ body { display: flex; flex-direction: column; }
 .cmd .p { color: var(--fg-3); user-select: none; }
 .cmd code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* what GitHub renders inside a comment */
-.md img { max-width: 100%; height: auto; border-radius: 6px; }
+.md img, .md video { max-width: 100%; height: auto; border-radius: 6px; }
 .md .zeroclipboard-container, .md clipboard-copy, .md .js-apply-changes, .md .octicon { display: none; }
 .md .task-list-item { list-style: none; margin-left: -1.3em; }
 .md .task-list-item input { margin: 0 .5em 0 0; accent-color: var(--ok); vertical-align: -1px; }
