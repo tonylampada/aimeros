@@ -229,3 +229,19 @@ test('mergeState: ready, a draft, conflicts, checks, reviews, behind, auto-merge
   assert.deepStrictEqual([G.methodHint('squash', 2, 'main'), G.methodHint('squash', 1, 'main'), G.methodHint('merge', 3, 'main'), G.methodHint('rebase', 1, 'dev')],
     ['The 2 commits become one on main', 'The commit goes onto main as one', 'All 3 commits are kept, joined to main by a merge commit', 'The commit is replayed onto dev, with no merge commit']);
 });
+
+test('marks: every piece that differs between two lines, word by word', () => {
+  const cut = (s, R) => R.map(([a, b]) => s.slice(a, b));
+  const x = 'const total = count(items) + 1;', y = 'const sum = count(rows) + 2;';
+  const m = G.marks(x, y);
+  assert.deepStrictEqual([cut(x, m.x), cut(y, m.y)], [['total', 'items', '1'], ['sum', 'rows', '2']], 'three changes, three marks on each side');
+  const p = 'Rename or merge class labels', q = 'Rename, merge or delete class labels. A renamed class keeps it';
+  const w = G.marks(p, q);
+  assert.deepStrictEqual(cut(q, w.y).join('|').includes('delete'), true);
+  assert.ok(w.y.every(([a, b]) => !/^(Rename|merge|class|labels)$/.test(q.slice(a, b))), 'what stayed is not marked');
+  // Marked: exactly what is not shared. Putting the unmarked pieces together gives the same text on both sides.
+  const rest = (s, R) => { let out = '', at = 0; for (const [a, b] of R) { out += s.slice(at, a); at = b; } return (out + s.slice(at)).replace(/\s+/g, ' '); };
+  assert.strictEqual(rest(x, m.x), rest(y, m.y));
+  assert.deepStrictEqual(G.marks('a b', 'a b'), { x: [], y: [], same: 2 });
+  assert.strictEqual(G.paint('ab cd ef', '', [[0, 2], [6, 8]]), '<mark>ab</mark> cd <mark>ef</mark>');
+});

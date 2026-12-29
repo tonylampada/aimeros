@@ -72,19 +72,49 @@
     return files;
   }
   // Inside a run of removed lines followed by added ones, pair them in order and mark what differs, when the
-  // two lines are alike enough for the mark to say something.
+  // two lines are alike enough for the marks to say something. `hi` is a list of [from, to) on each line: every
+  // piece that differs, word by word. Two lines too long to compare by words get one mark, from the first
+  // difference to the last: it covers too much, never too little.
+  const PIECES = /[A-Za-z0-9_]+|\s+|[^A-Za-z0-9_\s]/g;
+  function marks(x, y) {
+    const X = x.match(PIECES) || [], Y = y.match(PIECES) || [];
+    let pre = 0, suf = 0;
+    while (pre < X.length && pre < Y.length && X[pre] === Y[pre]) pre++;
+    while (suf < X.length - pre && suf < Y.length - pre && X[X.length - 1 - suf] === Y[Y.length - 1 - suf]) suf++;
+    const n = X.length - pre - suf, m = Y.length - pre - suf, keepX = new Set(), keepY = new Set();
+    if (n * m <= 4e6) {
+      // The longest run of pieces the two middles share, in order.
+      const T = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = X[pre + i] === Y[pre + j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+      for (let i = 0, j = 0; i < n && j < m;) {
+        if (X[pre + i] === Y[pre + j]) { keepX.add(pre + i++); keepY.add(pre + j++); } else if (T[i + 1][j] >= T[i][j + 1]) i++; else j++;
+      }
+    }
+    const side = (P, keep, line) => {
+      const out = []; let at = 0, same = 0;
+      P.forEach((w, i) => {
+        const last = out[out.length - 1];
+        if (i < pre || i >= P.length - suf || keep.has(i)) { if (w.trim()) same += w.length; }
+        // Marks that touch are one, and so are two with only a space between them.
+        else if (last && !line.slice(last[1], at).trim()) last[1] = at + w.length;
+        else out.push([at, at + w.length]);
+        at += w.length;
+      });
+      return { out, same };
+    };
+    const a = side(X, keepX, x), b = side(Y, keepY, y);
+    return { x: a.out, y: b.out, same: a.same };
+  }
   function words(L) {
     for (let a = 0; a < L.length;) {
       if (L[a].t !== '-') { a++; continue; }
       let b = a; while (b < L.length && L[b].t === '-') b++;
       let c = b; while (c < L.length && L[c].t === '+') c++;
       for (let q = 0; q < Math.min(b - a, c - b); q++) {
-        const x = L[a + q].s, y = L[b + q].s; let pre = 0, suf = 0;
+        const x = L[a + q].s, y = L[b + q].s;
         if (x.length > 5000 || y.length > 5000) continue;
-        while (pre < x.length && pre < y.length && x[pre] === y[pre]) pre++;
-        while (suf < x.length - pre && suf < y.length - pre && x[x.length - 1 - suf] === y[y.length - 1 - suf]) suf++;
-        const lead = x.length - x.trimStart().length, common = pre - Math.min(pre, lead) + suf, mx = Math.max(x.trim().length, y.trim().length);
-        if (common > 3 && common >= mx * 0.3) { L[a + q].hi = [pre, x.length - suf]; L[b + q].hi = [pre, y.length - suf]; }
+        const m = marks(x, y), mx = Math.max(x.trim().length, y.trim().length);
+        if (m.same > 3 && m.same >= mx * 0.3) { if (m.x.length) L[a + q].hi = m.x; if (m.y.length) L[b + q].hi = m.y; }
       }
       a = c;
     }
@@ -210,14 +240,19 @@
     return out;
   }
   // A line as HTML: its tokens coloured, and <mark> around what changed inside it.
+  // `hi`: the pieces of the line to mark, [[from, to), …] in order.
   function paint(s, lang, hi) {
-    let pos = 0, out = '', inM = false;
+    let pos = 0, out = '', inM = false, k = 0;
     const put = (x, c, m) => { if (!x) return; if (m && !inM) { out += '<mark>'; inM = true; } if (!m && inM) { out += '</mark>'; inM = false; } out += c ? `<span class="y-${c}">${esc(x)}</span>` : esc(x); };
-    if (hi && hi[0] >= hi[1]) hi = null;
+    const R = (hi || []).filter((r) => r[0] < r[1]);
     for (const [t, c] of tok(s, lang)) {
-      const a = pos, b = pos + t.length; pos = b;
-      if (!hi || b <= hi[0] || a >= hi[1]) put(t, c, false);
-      else { const x = Math.max(a, hi[0]) - a, y = Math.min(b, hi[1]) - a; put(t.slice(0, x), c, false); put(t.slice(x, y), c, true); put(t.slice(y), c, false); }
+      const end = pos + t.length;
+      while (pos < end) {
+        while (k < R.length && R[k][1] <= pos) k++;
+        const r = R[k], marked = !!r && r[0] <= pos, next = Math.min(end, !r ? end : marked ? r[1] : r[0]);
+        put(t.slice(t.length - (end - pos), t.length - (end - next)), c, marked);
+        pos = next;
+      }
     }
     // The indentation is one piece that never wraps: a long word after it breaks where it must, on the same row.
     return (out + (inM ? '</mark>' : '')).replace(/^[ \t]+/, '<span class="ws">$&</span>');
@@ -430,6 +465,6 @@
   // What the user typed, shown before GitHub rendered it: plain, with `code` and line breaks.
   const draftHtml = (text) => `<p>${esc(text).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')}</p>`;
 
-  Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
+  Object.assign(root, { esc, nf, parseDiff, hash, globs, kindOf, nodes, pairs, langOf, tok, paint, marks, indent, place, stateOf, hunkLine, rangeLabel, ago, agoShort, dur, initials, hue, plural,
     checkLine, reviewLine, mineGroups, reviewWord, checkWord, methodName, methodHint, mergeState, withLabel, nextTodo, logParts, chatThread, chatCheck, point, draftHtml, dirParts, nameParts, midCut, startCut });
 })(typeof module !== 'undefined' && module.exports ? module.exports : (window.GH = {}));
