@@ -62,7 +62,10 @@
 #view .doc code { font: .86em/1.4 var(--mono); background: var(--surface-2); border: 1px solid var(--line); padding: .1em .4em; border-radius: 6px; }
 #view .doc pre { margin: 0 0 .85em; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); overflow-x: auto; font: calc(12.5px * var(--ts))/1.55 var(--mono); }
 #view .doc pre code { font: inherit; background: none; border: 0; padding: 0; }
-#view .doc table { display: block; overflow-x: auto; border-collapse: collapse; font-size: calc(13.5px * var(--ts)); margin: 0 0 .85em; }
+/* A table wider than the text column grows past it, centred, up to the pane's width; it only scrolls sideways past that. */
+#view .pane { container-type: inline-size; }
+#view .doc { --pad: 28px; }
+#view .doc table { display: block; overflow-x: auto; border-collapse: collapse; font-size: calc(13.5px * var(--ts)); margin: 0 0 .85em 50%; transform: translateX(-50%); width: max-content; min-width: 100%; max-width: calc(100cqw - 2 * var(--pad)); }
 #view .doc th, #view .doc td { padding: 7px 12px; border: 1px solid var(--line-2); text-align: left; overflow-wrap: normal; }
 #view .doc th { font-weight: 600; color: var(--fg-2); background: var(--surface); white-space: nowrap; }
 #view .doc hr { border: 0; border-top: 1px solid var(--line-2); margin: 1.4em 0; }
@@ -109,7 +112,7 @@
   .ptab { top: 0; height: 34px; border-radius: 99px; border: 1px solid var(--line-2); padding: 0 12px; max-width: 200px; flex: none; }
   .ptab.on { background: var(--surface-2); border-color: var(--acc-line); padding-right: 6px; }
   .ptab:not(.on) .tx { display: none; }
-  #view .doc { padding: 18px 18px 48px; }
+  #view .doc { padding: 18px 18px 48px; --pad: 18px; }
   #view .doc h1 { font-size: 1.3em; }
   #view .doc h2 { font-size: 1.1em; }
   #adder { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; border-radius: 20px 20px 0 0; border-bottom: 0; max-height: 80dvh; animation: am-up .25s var(--ease); padding-bottom: env(safe-area-inset-bottom); }
