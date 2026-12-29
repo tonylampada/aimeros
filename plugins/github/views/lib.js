@@ -80,7 +80,7 @@
       let c = b; while (c < L.length && L[c].t === '+') c++;
       for (let q = 0; q < Math.min(b - a, c - b); q++) {
         const x = L[a + q].s, y = L[b + q].s; let pre = 0, suf = 0;
-        if (x.length > 400 || y.length > 400) continue;
+        if (x.length > 5000 || y.length > 5000) continue;
         while (pre < x.length && pre < y.length && x[pre] === y[pre]) pre++;
         while (suf < x.length - pre && suf < y.length - pre && x[x.length - 1 - suf] === y[y.length - 1 - suf]) suf++;
         const lead = x.length - x.trimStart().length, common = pre - Math.min(pre, lead) + suf, mx = Math.max(x.trim().length, y.trim().length);

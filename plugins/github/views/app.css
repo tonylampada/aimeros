@@ -322,7 +322,7 @@ button.tile:hover { border-color: var(--line-2); background: var(--surface-2); }
 .ln.del::before { background: var(--bad); }
 .ln.add .sg { color: var(--ok); } .ln.del .sg { color: var(--bad); }
 .ln.add .no { color: color-mix(in srgb, var(--ok) 55%, var(--fg-2)); } .ln.del .no { color: color-mix(in srgb, var(--bad) 55%, var(--fg-2)); }
-.ln mark { color: inherit; border-radius: 3px; background: var(--add-hi); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ln mark, .ln2 mark { color: inherit; border-radius: 3px; background: var(--add-hi); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .ln.del mark, .half.del mark { background: var(--del-hi); }
 .ln.sel, .half.sel { box-shadow: inset 0 0 0 999px var(--acc-soft); }
 .ln.sel::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--acc); }
