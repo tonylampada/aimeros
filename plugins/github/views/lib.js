@@ -114,7 +114,8 @@
   // ---------- the lines to draw ----------
   // A file's items with the folded context between its hunks: { gap, id, n, label, from, to, off } stands for
   // the lines from..to of the new file that the diff left out (`off`: new line − old line there). `text` is
-  // the file at the head commit, once it was asked for; an opened gap becomes its lines, marked `ex`.
+  // the file at the head commit, once it was asked for; an opened gap becomes its lines, marked `ex`, and one
+  // opened in part keeps a smaller gap between them.
   function nodes(f, open = {}, text = null, key = '') {
     const out = [], L = f.items, all = text == null ? null : text.split('\n');
     if (all && all.length && all[all.length - 1] === '') all.pop();
@@ -122,8 +123,13 @@
     const gap = (from, to, label) => {
       if (to < from) return;
       const id = `${key}:${gi++}`;
-      if (open[id] && all) { for (let n = from; n <= to && n <= all.length; n++) out.push({ t: ' ', s: all[n - 1], n, o: n - off, ex: 1 }); return; }
-      out.push({ gap: 1, id, n: to - from + 1, label, from, to, off });
+      // open[id]: 'all', or { a, b }: that many lines shown under the hunk above and over the hunk below.
+      const o = open[id], total = to - from + 1, part = o && typeof o === 'object';
+      const a = !all || !o ? 0 : part ? Math.min(o.a || 0, total) : total, b = part && all ? Math.min(o.b || 0, total - a) : 0;
+      const line = (n) => { if (n <= all.length) out.push({ t: ' ', s: all[n - 1], n, o: n - off, ex: 1 }); };
+      for (let n = from; n < from + a; n++) line(n);
+      if (a + b < total) out.push({ gap: 1, id, n: total - a - b, label, from: from + a, to: to - b, off, ...(from === 1 ? { head: 1 } : {}), ...(label === '' && all && to === all.length ? { tail: 1 } : {}) });
+      for (let n = to - b + 1; n <= to; n++) line(n);
     };
     for (let i = 0; i < L.length; i++) {
       const it = L[i];

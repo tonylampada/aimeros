@@ -412,11 +412,15 @@ function toggleViewed(fi, dev) {
     if (nx >= 0) { setFile(nx, 1); say(`Viewed. Next: ${D.files[nx].name}`); } else say(`All ${GH.plural(D.files.length, 'file')} viewed`);
   }
 }
-function expand(k) {
+function expand(k, d = 'all') {
   const fi = +k.split(':')[0], f = D.files[fi];
-  if (D.texts[fi] != null) { S.exp[k] = true; return; }
+  const open = () => {
+    const was = S.exp[k] && typeof S.exp[k] === 'object' ? S.exp[k] : { a: 0, b: 0 };
+    S.exp[k] = d === 'all' ? 'all' : d === 'up' ? { ...was, b: was.b + 20 } : { ...was, a: was.a + 20 };
+  };
+  if (D.texts[fi] != null) return open();
   S.expanding = k;
-  A.get('/pr/file', { repo: D.repo, n: D.n, ref: D.pr.headSha, path: f.p }).then((r) => { D.texts[fi] = r.text; S.exp[k] = true; }, (e) => say(e.message, 1)).finally(() => { S.expanding = null; render(); });
+  A.get('/pr/file', { repo: D.repo, n: D.n, ref: D.pr.headSha, path: f.p }).then((r) => { D.texts[fi] = r.text; open(); }, (e) => say(e.message, 1)).finally(() => { S.expanding = null; render(); });
 }
 function sendThread(tid) {
   const t = D.threads.find((x) => x.id === tid), f = D.files[t.f] || { p: t.path, name: t.path.split('/').pop(), items: [] };
@@ -434,7 +438,7 @@ const ACT = {
   viewed: (d, e, dev) => toggleViewed(+d.f, dev),
   fold: (d) => { S.fopen[+d.f] = !isOpen(+d.f); S.file = +d.f; },
   fview: (d) => { S.fview = d.v; }, ffilter: (d) => { S.ffilter = d.v; }, dview: (d) => { S.dview = d.v; },
-  expand: (d) => expand(d.k), load: (d) => { S.loaded[+d.f] = true; }, more: (d) => { const f = D.files[+d.f]; S.more[+d.f] = (S.more[+d.f] || (f.kind ? 200 : 1500)) + 200; },
+  expand: (d) => expand(d.k, d.d), load: (d) => { S.loaded[+d.f] = true; }, more: (d) => { const f = D.files[+d.f]; S.more[+d.f] = (S.more[+d.f] || (f.kind ? 200 : 1500)) + 200; },
   line: (d) => {
     const f = +d.f, s = d.s, n = +d.n, h = d.h, x = S.sel;
     if (x && x.f === f && x.s === s && x.h === h && !(x.a === n && x.b === n)) S.sel = { f, s, h, a: Math.min(x.a, n), b: Math.max(x.b, n) };

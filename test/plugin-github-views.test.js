@@ -70,6 +70,12 @@ test('nodes: the lines between hunks are folded, and open by tens, wholly, or fr
   assert.ok(!open.some((n) => n.gap && n.id === '0:0'));
   const tail = G.nodes(f, { '0:2': 'all' }, text, '0').filter((n) => n.ex);
   assert.deepStrictEqual([tail.length, tail[0].n, tail.at(-1).n], [13, 58, 70], 'the end of the file');
+  // In part: lines under the hunk above, lines over the hunk below, and a smaller gap between them.
+  const part = G.nodes(f, { '0:0': { a: 2, b: 3 } }, text, '0');
+  assert.deepStrictEqual(part.filter((n) => n.ex).map((n) => n.n), [13, 14, 20, 21, 22]);
+  assert.deepStrictEqual(part.find((n) => n.gap && n.id === '0:0'), { gap: 1, id: '0:0', n: 5, label: 'class RetryScheduler', from: 15, to: 19, off: 5 });
+  assert.ok(!G.nodes(f, { '0:0': { a: 6, b: 6 } }, text, '0').some((n) => n.gap && n.id === '0:0'), 'the two ends met: no gap left');
+  assert.strictEqual(G.nodes(f, { '0:2': { a: 4, b: 0 } }, text, '0').find((n) => n.id === '0:2').tail, 1, 'nothing under the last gap');
 });
 
 test('pairs: removed and added lines side by side, everything else across', () => {

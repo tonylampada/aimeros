@@ -205,11 +205,15 @@ function filesList() {
 /* ---------- diff ---------- */
 const inSel = (fi, s, n) => S.sel && S.sel.f === fi && S.sel.s === s && n >= S.sel.a && n <= S.sel.b;
 const sideOf = (it) => (it.t === '-' ? ['o', it.o] : ['n', it.n]);
-const PAGE = 200;
+const PAGE = 200, GAP_ALL = 40, GAP_STEP = 20;
 function gapRow(g, dev) {
   if (g.band) return `<div class="gap">${ic('unfold')}<span class="gl">Starts at line ${g.at}</span><span class="ctx">${esc(g.label)}</span></div>`;
-  const busy = S.expanding === g.id, n = g.n == null ? (dev === 'phone' ? 'Show the lines below' : 'Expand the lines below') : `${dev === 'phone' ? 'Show' : 'Expand'} ${plural(g.n, 'unchanged line')}`;
-  return `<button class="gap" data-a="expand" data-k="${g.id}"${busy ? ' disabled' : ''}>${ic('unfold')}<span class="gl">${busy ? 'Loading…' : n}</span><span class="ctx">${esc(g.label)}</span></button>`;
+  const busy = S.expanding === g.id, verb = dev === 'phone' ? 'Show' : 'Expand';
+  const ctx = `<span class="ctx">${esc(g.label)}</span>`, off = busy ? ' disabled' : '';
+  // A short gap opens whole. A long one opens a step at a time, from either end: what is wanted is the code around the change.
+  if (g.n == null || g.n <= GAP_ALL) return `<button class="gap" data-a="expand" data-k="${g.id}" data-d="${g.n == null ? 'down' : 'all'}"${off}>${ic('unfold')}<span class="gl">${busy ? 'Loading…' : g.n == null ? `${verb} the lines below` : `${verb} ${plural(g.n, 'unchanged line')}`}</span>${ctx}</button>`;
+  const b = (d, text, title) => `<button data-a="expand" data-k="${g.id}" data-d="${d}" title="${title}"${off}>${text}</button>`;
+  return `<div class="gap parts">${ic('unfold')}<span class="gl">${busy ? 'Loading…' : plural(g.n, 'unchanged line')}</span>${g.head ? '' : b('down', `↓ ${GAP_STEP}`, `Show ${GAP_STEP} more lines under the code above`)}${g.tail ? '' : b('up', `↑ ${GAP_STEP}`, `Show ${GAP_STEP} more lines over the code below`)}${b('all', 'All', 'Show all of them')}${ctx}</div>`;
 }
 const hold = (icon, title, text, btn = '') => `<div class="hold">${ic(icon)}<span class="grow"><b>${title}</b><small>${text}</small></span>${btn}</div>`;
 function fileBody(fi, dev) {

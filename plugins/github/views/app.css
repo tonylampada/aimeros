@@ -646,3 +646,6 @@ button.opt:hover { background: var(--surface-2); }
 .opt small { display: block; font-size: calc(12.5px * var(--ts)); color: var(--fg-3); line-height: 1.35; overflow-wrap: anywhere; }
 .confirm .qt b { color: var(--fg); font-weight: 600; }
 .confirm .note { margin: 0; }
+.gap.parts button { height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg-2); font: inherit; white-space: nowrap; }
+.gap.parts button:hover { background: var(--acc-soft); color: var(--fg); }
+.phone .gap.parts button { height: 32px; padding: 0 12px; }
