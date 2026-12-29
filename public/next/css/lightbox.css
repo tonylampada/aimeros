@@ -1,0 +1,12 @@
+/* A picture or a video of the conversation, over the app (features/lightbox.js). */
+#lightbox { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: rgba(0,0,0,.92); color: #fff; animation: am-fade .15s; }
+#lightbox[hidden] { display: none; }
+#lightbox .lbar { flex: none; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); }
+#lightbox .lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--ts)); opacity: .8; }
+#lightbox .lbar button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0 12px; border-radius: 99px; background: rgba(255,255,255,.14); color: #fff; font: 500 calc(14px * var(--ts)) var(--sans); }
+#lightbox .lbar button:hover { background: rgba(255,255,255,.24); }
+#lightbox .lbar svg { width: 18px; height: 18px; }
+#lightbox .lstage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 0 0 env(safe-area-inset-bottom); touch-action: pan-x pan-y; }
+#lightbox .lstage > * { margin: auto; flex: none; max-width: 100%; max-height: 100%; object-fit: contain; }
+#lightbox img { cursor: zoom-in; }
+#lightbox img.zoomed { max-width: none; max-height: none; cursor: zoom-out; }

@@ -10,6 +10,7 @@ const { Hc } = require('./lib/hc');
 const models = require('./lib/models');
 const { resolve, agentKind, windowTitle, Transcript, chatMeta, claudeSettings, agySettings, agyCurrent } = require('./lib/transcript');
 const { opening } = require('./lib/chat-open');
+const { mime, byteRange } = require('./lib/pane-files');
 
 const PORT = +process.env.AIMEROS_PORT || 7330;
 const HOST = process.env.AIMEROS_HOST || '127.0.0.1';
@@ -396,13 +397,19 @@ const server = http.createServer(async (req, res) => {
       try { real = fs.realpathSync(url.searchParams.get('p') || ''); } catch { return json(res, 404, { error: 'not found' }); }
       const rel = path.relative(fs.realpathSync(HC_STATE), real);
       if (rel.startsWith('..') || path.isAbsolute(rel) || !/^[^/]+\/files\/[^/]+\/[^/]+$/.test(rel)) return json(res, 403, { error: 'not an attachment' });
-      const type = IMG_TYPES[path.extname(real).toLowerCase()];
-      res.writeHead(200, {
-        'content-type': type || 'application/octet-stream', 'cache-control': 'private, max-age=86400',
-        'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'",
-        ...(type ? {} : { 'content-disposition': `attachment; filename="${path.basename(real).replace(/"/g, '')}"` }),
-      });
-      return fs.createReadStream(real).pipe(res);
+      // A picture or a video shows in the page; anything else is a download. A video is asked for in byte ranges.
+      // The name is the one the file came with, without what /api/upload put before it.
+      const type = IMG_TYPES[path.extname(real).toLowerCase()] || (mime(real).startsWith('video/') ? mime(real) : null);
+      const { size } = fs.statSync(real), range = byteRange(req.headers.range, size);
+      const headers = {
+        'content-type': type || 'application/octet-stream', 'cache-control': 'private, max-age=86400', 'accept-ranges': 'bytes',
+        'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; media-src 'self'",
+        'content-disposition': `${type ? 'inline' : 'attachment'}; filename="${path.basename(real).replace(/^[a-z0-9]+-/, '').replace(/[^\x20-\x7e]|"/g, '_')}"`,
+      };
+      if (range === null) { res.writeHead(416, { ...headers, 'content-range': `bytes */${size}`, 'content-length': 0 }); return res.end(); }
+      if (range) headers['content-range'] = `bytes ${range.start}-${range.end}/${size}`;
+      res.writeHead(range ? 206 : 200, { ...headers, 'content-length': range ? range.end - range.start + 1 : size });
+      return fs.createReadStream(real, range).pipe(res);
     }
     if (url.pathname === '/api/say' && req.method === 'POST') {
       const { to, text } = JSON.parse(await body(req));

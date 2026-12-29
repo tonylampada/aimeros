@@ -7,6 +7,7 @@ The app defines `window.aimerosShell` before the page's scripts run:
 ```js
 window.aimerosShell = {
   call: true,          // it can hold a call
+  save: true,          // it can save a file to the phone
   post(message) {},    // page to app
   receive(message) {}, // app to page: the page puts its own function here, then posts `ready`
 }
@@ -26,6 +27,7 @@ window.aimerosShell = {
 | `call.unref` | | forget what was pointed at |
 | `call.read` | | the user dismissed `message` |
 | `settings` | | a long press on the call button: show the app's own settings |
+| `save` | `url`, `name` | save this file of AimerOS to the phone: the app fetches it, as the paired device, and shows the system's share sheet (`public/next/save.js`) |
 
 ## App to page
 
@@ -74,6 +76,10 @@ The server pings every 10 seconds and drops a phone that does not answer.
 ## What the user sees
 
 The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
+
+## Files
+
+A web view that follows a link to a bare picture or PDF shows it with nothing around it and no way back, so the page never sends the app there: a picture or a video of the conversation opens over the page (`features/lightbox.js`), and every Save goes through `save.js`. The app, for its part, never lets its web view leave AimerOS's page for a file: a main-frame answer that is a picture, a PDF or a video opens in a second web view over the app, with Done and Share, and any other, like any link with `download`, is fetched and shown with Quick Look. A link of AimerOS's own host that asks for a new window opens in that second web view too. It is on the same cookies, so it is paired, where Safari would land on the pairing page.
 
 ## Pairing
 

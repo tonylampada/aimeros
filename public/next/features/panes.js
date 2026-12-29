@@ -1,4 +1,5 @@
 import { showFile, dispose } from './viewers/files.js';
+import { save } from '../save.js';
 
 // Panes: the right half. A strip with one handle per pane of the space, an address line, and the active pane.
 // Everything is drawn from AM.state. The one thing kept here is the DOM node of each pane: it is made the first
@@ -228,7 +229,7 @@ export function mount(AM) {
     const k = p && builtin(p);
     const html = p && plugin(p) ? AM.plugins.addr(p) : k && k.addr ? k.addr(p, c.sp)
       : k ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon('folder')}<span><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span></div><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>`
-      : p ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon(p.kind === 'url' ? 'globe' : 'folder')}${p.kind === 'url' ? `<input data-nav="${esc(p.id)}" value="${esc(p.url)}" aria-label="Address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">` /* features/browser.js */ : `<span dir="${p.path ? 'rtl' : 'ltr'}"><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span>`}</div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button><a class="ib sm" data-popout${p.kind === 'html' ? ` data-sign="pane:${esc(p.id)}"` : ''} href="${esc(outside(p))}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : '';
+      : p ? `<div class="src" title="${esc(source(p, c.sp).text)}">${icon(p.kind === 'url' ? 'globe' : 'folder')}${p.kind === 'url' ? `<input data-nav="${esc(p.id)}" value="${esc(p.url)}" aria-label="Address" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">` /* features/browser.js */ : `<span dir="${p.path ? 'rtl' : 'ltr'}"><bdi dir="ltr">${source(p, c.sp).html}</bdi></span><span class="live">live</span>`}</div><button class="ib sm" data-target aria-label="Point at something to reference it in the chat" title="Point at something to reference it in the chat">${icon('target')}</button><button class="ib sm" data-reload="${esc(p.id)}" aria-label="Reload">${icon('reload')}</button>${p.path ? `<button class="ib sm" data-save="${esc(p.id)}" aria-label="Save to this device" title="Save to this device">${icon('download')}</button>` : ''}<a class="ib sm" data-popout${p.kind === 'html' ? ` data-sign="pane:${esc(p.id)}"` : ''} href="${esc(outside(p))}" target="_blank" rel="noopener" aria-label="Open in browser">${icon('ext')}</a>` : '';
     if (html !== addrHtml) addr.innerHTML = addrHtml = html;
   }
 
@@ -271,6 +272,9 @@ export function mount(AM) {
     const b = e.target.closest('[data-reload]');
     if (b) reload(b.dataset.reload);
     if (e.target.closest('[data-target]')) (picking ? stopPick() : startPick());
+    // The file of the pane, as it is on disk (save.js).
+    const s = e.target.closest('[data-save]'), p = s && findPane(s.dataset.save);
+    if (p) save(`/pane/${p.id}/raw`, base(p.path));
   });
 
   // ---------- the target: point at a thing in the pane, and a reference to it lands in the chat's tray ----------

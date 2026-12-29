@@ -8,6 +8,8 @@ import { initVoice, voiceFor, spaceQuery, speech } from './voice.js';
 import { SPRITE, HEAD, BODY, OVER } from '/assets/features/chat/dom.js';
 import { termTheme } from '/assets/themes.js';
 import { urlsIn } from '/assets/links.js';
+import { show } from '/assets/features/lightbox.js';
+import { save } from '/assets/save.js';
 
 export function mount(AM) {
   const $ = (s) => document.querySelector(s);
@@ -312,7 +314,7 @@ export function mount(AM) {
   }
   function thumbs(files) {
     if (!files.length) return '';
-    return `<div class="thumbs">${files.map((f) => (f.ref ? refChip(f.ref, 'th-doc th-ref') : f.img && f.src ? `<a href="${esc(f.src)}" target="_blank" class="th-img"><img src="${esc(f.src)}" alt="${esc(f.name)}" loading="lazy"></a>` : `<${f.src ? `a href="${esc(f.src)}" target="_blank"` : 'span'} class="th-doc">${icon('file')}<span>${esc(f.name)}</span></${f.src ? 'a' : 'span'}>`)).join('')}</div>`;
+    return `<div class="thumbs">${files.map((f) => (f.ref ? refChip(f.ref, 'th-doc th-ref') : f.img && f.src ? `<a href="${esc(f.src)}" target="_blank" class="th-img" data-show="${esc(f.name)}"><img src="${esc(f.src)}" alt="${esc(f.name)}" loading="lazy"></a>` : `<${f.src ? `a href="${esc(f.src)}" target="_blank" data-${isVideoName(f.name) ? 'video data-show' : 'save'}="${esc(f.name)}"` : 'span'} class="th-doc">${icon('file')}<span>${esc(f.name)}</span></${f.src ? 'a' : 'span'}>`)).join('')}</div>`;
   }
   function sayHtml(s) {
     return `<div class="said"><div class="sl">${speakButton('s:' + s.id)}Said <time>${hhmm(s.ts)}</time><button data-pin="${esc(s.id)}">${icon('pin')}${s.pinned ? 'Unpin' : 'Pin'}</button></div><div class="a">${md(s.text)}</div></div>`;
@@ -380,6 +382,18 @@ export function mount(AM) {
     d.open ? openSet.add(k) : openSet.delete(k);
     if (d.closest('#msgs')) renderChat();
   }, true);
+  // A picture or a video opens over the conversation (lightbox.js), not as a page of its own: an attachment,
+  // and a picture in what the agent wrote. Any other attachment is saved (save.js). A click with a modifier
+  // still follows the link.
+  $('#scroller').addEventListener('click', (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || !e.target.closest('#msgs')) return;
+    const a = e.target.closest('a'), img = e.target.closest('.a img');
+    if (a && a.dataset.show != null) show(a.getAttribute('href'), a.dataset.show, a.dataset.video != null);
+    else if (a && a.dataset.save != null) save(a.getAttribute('href'), a.dataset.save);
+    else if (img && !a) show(img.src, (/^https?:/.test(img.src) && decodeURIComponent(new URL(img.src).pathname.split('/').pop())) || img.alt || 'image');
+    else return;
+    e.preventDefault();
+  });
   $('#scroller').addEventListener('click', async (e) => {
     const b = e.target.closest('button, .bubble.clamp');
     if (!b || !b.closest('#msgs')) return;
@@ -472,6 +486,7 @@ export function mount(AM) {
   // Picked/pasted files wait in the tray; on send each is uploaded (the server `hc put`s it beside the
   // agent) and the message goes out as the text followed by the landed paths, one per line.
   const isImgName = (n) => /\.(png|jpe?g|gif|webp|heic|avif)$/i.test(n || '');
+  const isVideoName = (n) => /\.(mp4|m4v|mov|webm)$/i.test(n || '');
   const atts = new Map(); // terminal -> [{id, file, url, img}] or [{id, ref}]
   let aid = 0;
   const attsOf = () => (cur ? atts.get(cur.t) || [] : []);

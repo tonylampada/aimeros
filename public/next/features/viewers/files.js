@@ -1,6 +1,7 @@
 import { AM } from '../../core.js';
 import { pdf } from './pdf.js';
 import { makeEditor } from './editor.js';
+import { saveLink } from '../../save.js';
 
 const md = new window.marked.Marked({ gfm: true });
 const purify = window.DOMPurify(window);
@@ -286,10 +287,7 @@ export async function showFile(host, p) {
   function fail(message, always) {
     if (signal.aborted && !always) return;
     note.textContent = message + ' ';
-    const link = element('a', 'Download file');
-    link.download = p.path.split('/').pop();
-    link.href = url;
-    note.append(link);
+    note.append(saveLink('Download file', url, p.path.split('/').pop()));
     host.replaceChildren(...(RENDERED.has(p.kind) && !sourceView ? [flip(host, p)] : []), note);
   }
   try {
