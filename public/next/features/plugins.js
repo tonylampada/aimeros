@@ -22,7 +22,7 @@ const SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-s
 const STORE_MAX = 256 * 1024;
 const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // What a view asked of the device in its manifest (views.<name>.permissions) → the frame's `allow`. A view that
-// asked for nothing gets no `allow` at all. "motion" is the tilt of the device: the three sensors an
+// asked for nothing gets no `allow` at all. Full screen needs no asking: every frame may take it, for its videos. "motion" is the tilt of the device: the three sensors an
 // orientation event is made of. `*` because the frame's origin is opaque (the sandbox), and an allowlist of
 // origins never matches an opaque one.
 // "geolocation" and "wake-lock" get the browser's own feature too, for a browser that gives it to a frame with
@@ -140,7 +140,7 @@ export function mount(AM) {
       // frame sends no cookie, and everything it loads beside its page inherits the signature. The first view
       // of a plugin waits a moment for it.
       const scope = 'plugin:' + hit.t.id, prefix = AM.signedNow(scope);
-      n.innerHTML = `<iframe class="plframe" sandbox="${SANDBOX}"${allow ? ` allow="${esc(allow)}"` : ''}${prefix ? ` src="${esc(prefix + path)}"` : ''} title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
+      n.innerHTML = `<iframe class="plframe" allowfullscreen sandbox="${SANDBOX}"${allow ? ` allow="${esc(allow)}"` : ''}${prefix ? ` src="${esc(prefix + path)}"` : ''} title="${esc(p.title)}" referrerpolicy="no-referrer"></iframe>`;
       const frame = n.firstChild;
       if (!prefix) AM.signed(scope).then((pre) => { if (frame.isConnected && !frame.getAttribute('src')) frame.src = pre + path; }, () => { if (frame.isConnected) n.innerHTML = `<div class="ploff">${icon('plug')}<h3>${esc(p.title)}</h3><p>AimerOS did not open this view for this device. Load the page again.</p></div>`; });
     },
