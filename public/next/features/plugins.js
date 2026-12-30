@@ -27,11 +27,13 @@ const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // origins never matches an opaque one.
 // "geolocation" and "wake-lock" get the browser's own feature too, for a browser that gives it to a frame with
 // an opaque origin; the way that always works is the bridge (A.position, A.wakeLock), where this page asks the
-// device and hands the answer on. "speech" is the bridge alone (A.say): the app's own voice.
-const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [] };
+// device and hands the answer on. "speech" is the bridge alone (A.say): the app's own voice. So is "camera"
+// (A.camera): the frame is never given the camera itself, so it is open only while this page says so.
+const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [], camera: [] };
 export const allowFor = (view) => ((view && view.permissions) || []).flatMap((x) => ALLOW[x] || []).map((f) => `${f} *`).join('; ');
-const PERMISSION_WORDS = { motion: "Reads the device's tilt", geolocation: "Reads the device's location", 'wake-lock': 'Keeps the screen on', speech: "Speaks with AimerOS's voice" };
+const PERMISSION_WORDS = { motion: "Reads the device's tilt", geolocation: "Reads the device's location", 'wake-lock': 'Keeps the screen on', speech: "Speaks with AimerOS's voice", camera: "Sees through the device's camera" };
 const SAY_MAX = 400; // characters a view may have read aloud at a time (A.say)
+const CAM_CHARS = 700 * 1024; // a picture as a data: address, at most: it must fit what a view may post to its route
 
 // JSON in, JSON out, and no toast: the view decides what a refusal means.
 async function send(method, path, body) {
@@ -260,7 +262,105 @@ export function mount(AM) {
     }
     tellWake();
   }
-  const deviceSync = () => { geoSync(); wakeSync(); };
+  // The camera, for a view that asked: this page opens it and hands the view a still picture (a JPEG) every so
+  // often, while that view's pane is the one showing. It is closed the moment none is, and the device's own
+  // camera light goes out with it. No sound is asked for, and nothing is kept here: a picture goes to the view
+  // and is forgotten.
+  const camWant = new Map(); // frame -> { facing, size, every, quality }: the views that asked for pictures
+  const camTold = new WeakMap();
+  let cam = null, camOpening = null, camWhy = null; // cam: { stream, video, grab, facing, timer, seen, missed }
+  const CAM_CODES = { NotAllowedError: 'denied', SecurityError: 'denied' }; // anything else: 'unavailable'
+  const within = (v, lo, hi, d) => { const n = v == null ? NaN : Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const camLive = () => [...camWant].filter(([f]) => shown(f));
+  function camClose() {
+    if (!cam) return;
+    const c = cam;
+    cam = null;
+    clearTimeout(c.timer);
+    for (const t of c.stream.getTracks()) t.stop();
+    c.video.srcObject = null;
+    c.video.remove();
+  }
+  const tellCam = () => { for (const f of camWant.keys()) { const on = !!cam && shown(f); if (camTold.get(f) !== on) { camTold.set(f, on); post(f, { event: 'camera', data: on }); } } };
+  // No camera: every view that asked is told why, and none is waiting for one any more.
+  function camFail(code, message) {
+    camWhy = { code, message };
+    camClose();
+    for (const f of [...camWant.keys()]) { camWant.delete(f); camTold.delete(f); post(f, { event: 'cameraError', data: camWhy }); }
+  }
+  async function camOpen(facing, size) {
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: size }, height: { ideal: Math.round(size * 9 / 16) } } }); }
+    catch (e) { camFail(CAM_CODES[e.name] || 'unavailable', e.message || ''); return; }
+    // The stream plays in a video nobody sees: a picture is drawn from it. (On an iPhone a video must be in
+    // the page, inline and silent, to play by itself.)
+    const video = document.createElement('video');
+    Object.assign(video, { muted: true, playsInline: true, autoplay: true, srcObject: stream });
+    video.setAttribute('playsinline', '');
+    video.setAttribute('aria-hidden', 'true');
+    video.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    document.body.appendChild(video);
+    video.play().catch(() => {});
+    const track = stream.getVideoTracks()[0], c = cam = { stream, video, grab: null, facing, timer: 0, seen: -1, missed: 0 };
+    // Where the browser can take a picture straight from the camera it is asked first: it does not depend on
+    // the video playing (the iPhone app holds the page's videos still during a call).
+    try { if (typeof ImageCapture === 'function' && ImageCapture.prototype.grabFrame) c.grab = new ImageCapture(track); } catch {}
+    track.addEventListener('ended', () => { if (cam === c) camFail('unavailable', 'the camera stopped'); });
+    c.timer = setTimeout(camTick, 0);
+  }
+  const camCanvas = document.createElement('canvas');
+  // → { jpeg, width, height, at }, or null when the camera has nothing new: a picture already handed on is
+  // never handed on again as if it were of now.
+  async function camShoot(c, size, quality) {
+    let src = null, w = 0, h = 0;
+    if (c.grab) {
+      try { src = await Promise.race([c.grab.grabFrame(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 3000))]); w = src.width; h = src.height; c.missed = 0; }
+      catch { src = null; if (++c.missed >= 3) c.grab = null; }
+      if (cam !== c) { if (src && src.close) src.close(); return null; }
+    }
+    if (!src) {
+      const v = c.video;
+      if (v.paused) v.play().catch(() => {});
+      if (v.readyState < 2 || !v.videoWidth || v.currentTime === c.seen) return null;
+      c.seen = v.currentTime; src = v; w = v.videoWidth; h = v.videoHeight;
+    }
+    const k = Math.min(1, size / Math.max(w, h));
+    camCanvas.width = Math.max(1, Math.round(w * k)); camCanvas.height = Math.max(1, Math.round(h * k));
+    camCanvas.getContext('2d').drawImage(src, 0, 0, camCanvas.width, camCanvas.height);
+    if (src.close) src.close();
+    let jpeg = camCanvas.toDataURL('image/jpeg', quality);
+    for (let q = quality - 0.15; jpeg.length > CAM_CHARS && q >= 0.25; q -= 0.15) jpeg = camCanvas.toDataURL('image/jpeg', q);
+    return jpeg.length > CAM_CHARS ? null : { jpeg, width: camCanvas.width, height: camCanvas.height, at: Date.now() };
+  }
+  async function camTick() {
+    const c = cam, t0 = Date.now();
+    if (!c) return;
+    const live = camLive();
+    let wait = 1000;
+    if (live.length) {
+      const pic = await camShoot(c, Math.max(...live.map(([, w]) => w.size)), Math.max(...live.map(([, w]) => w.quality)));
+      if (cam !== c) return;
+      if (pic) for (const [f] of camLive()) post(f, { event: 'frame', data: pic });
+      // Until the first picture is there it is looked for a few times a second.
+      wait = pic ? Math.min(...live.map(([, w]) => w.every)) : 250;
+    }
+    c.timer = setTimeout(camTick, Math.max(50, wait - (Date.now() - t0)));
+  }
+  async function camSync() {
+    for (const f of [...camWant.keys()]) if (!f.isConnected) camWant.delete(f);
+    const live = camLive(), facing = live.length ? live[0][1].facing : null;
+    if (cam && cam.facing !== facing) camClose();
+    if (live.length && !cam) {
+      if (!camOpening) camOpening = camOpen(facing, Math.max(...live.map(([, w]) => w.size))).finally(() => { camOpening = null; });
+      await camOpening;
+      // What is wanted may have changed while the device was asked: the pane hidden, the other camera.
+      const now = camLive();
+      if (cam && (!now.length || now[0][1].facing !== cam.facing)) { camClose(); if (now.length) return camSync(); }
+    }
+    tellCam();
+  }
+  addEventListener('pagehide', camClose);
+  const deviceSync = () => { geoSync(); wakeSync(); camSync().catch(() => {}); };
 
   // ---------- the bridge ----------
   const storeOf = (id) => { try { const v = JSON.parse(localStorage.getItem(`aimeros.plugin.${id}`) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
@@ -269,7 +369,7 @@ export function mount(AM) {
     switch (m.type) {
       case 'hello': {
         for (const sid of [...(streams.get(frame) || new Map()).keys()]) dropStream(frame, sid); // a page loaded again
-        if (geoWant.delete(frame) | wakeWant.delete(frame)) deviceSync();
+        if (geoWant.delete(frame) | wakeWant.delete(frame) | camWant.delete(frame)) deviceSync();
         said.add(frame);
         told.set(frame, JSON.stringify(convFor(space)));
         const came = arriving.get(pane.url);
@@ -380,6 +480,18 @@ export function mount(AM) {
         const text = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, SAY_MAX);
         return !!text && !!AM.speech && AM.speech.say(`plugin:${id}`, text, space.id);
       }
+      // The device's camera, as still pictures (`frame` events) while this pane is showing. → whether it is
+      // open now. A refusal throws: 403 when the user or the browser said no, 503 when there is no camera to open.
+      case 'camera.start': {
+        may(hit, 'camera');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('this browser gives no camera (a page needs HTTPS to be given one)'), { status: 501 });
+        camWhy = null;
+        camWant.set(frame, { facing: m.facing === 'user' ? 'user' : 'environment', size: Math.round(within(m.size, 160, 1920, 1280)), every: within(m.every, 250, 60000, 1000), quality: within(m.quality, 0.3, 0.95, 0.7) });
+        await camSync();
+        if (!camWant.has(frame) && camWhy) throw Object.assign(new Error(camWhy.code === 'denied' ? 'the camera was refused' : `no camera: ${camWhy.message || 'the device gave none'}`), { status: camWhy.code === 'denied' ? 403 : 503 });
+        return !!cam && shown(frame);
+      }
+      case 'camera.stop': camWant.delete(frame); camTold.delete(frame); await camSync(); return true;
       default: throw new Error(`the bridge has no "${m.type}"`);
     }
   }
@@ -402,7 +514,7 @@ export function mount(AM) {
   const seen = new WeakMap(); // frame -> the last `visible` it was told
   function tellVisible() {
     for (const f of frames()) { const v = shown(f); if (seen.get(f) !== v) { seen.set(f, v); post(f, { event: 'visible', data: v }); } }
-    if (geoWant.size || wakeWant.size) deviceSync();
+    if (geoWant.size || wakeWant.size || camWant.size || cam) deviceSync();
   }
   const soon = () => setTimeout(tellVisible, 0); // after panes.js drew
   const told = new WeakMap(); // frame -> the conversation it was last told, as text

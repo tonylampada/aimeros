@@ -5,7 +5,8 @@
 //   const A = window.aimeros;
 //   await A.ready;                         // → { plugin, view, params, settings, theme, textScale, space, pane, phone, visible }
 //   A.params, A.settings, A.theme, A.textScale, A.space, A.pane, A.plugin, A.phone, A.visible   // the same, kept current
-//   A.on('theme' | 'textScale' | 'settings' | 'visible' | 'file' | 'link' | 'conv' | 'position' | 'positionError' | 'wakeLock', fn)
+//   A.on('theme' | 'textScale' | 'settings' | 'visible' | 'file' | 'link' | 'conv' | 'position' | 'positionError' | 'wakeLock'
+//        | 'camera' | 'frame' | 'cameraError', fn)
 //   A.conv                                 // { terminal, title }: the conversation on screen in this space, or null
 //   await A.get('/items', { q: 'x' })      // GET  /api/plugins/<this plugin>/items?q=x → the JSON; throws on a refusal
 //   await A.post('/items', { name })       // POST …; A.fetch(path, { method, body }) → { ok, status, data } never throws
@@ -29,6 +30,10 @@
 //   A.on('positionError', ({ code }) => …) // or 'denied' | 'unavailable' | 'timeout'; A.position.stop() ends it
 //   await A.wakeLock.request()             // needs "wake-lock": the screen stays on while this pane shows → held or not
 //   await A.say('In 300 metres, turn left')      // needs "speech": read aloud in the app's voice → false when it is not
+//   await A.camera.start({ facing, size, every })   // needs "camera": the app opens the device's camera ('environment',
+//                                          // the rear one, or 'user') while this pane shows → on or not; throws when refused
+//   A.on('frame', ({ jpeg, width, height, at }) => …)   // a still picture every `every` ms (1000), as a data: address,
+//                                          // its longer side `size` pixels at most (1280); A.camera.stop() ends it
 //   A.refFor = (el) => ({ el, kind, label, text, url })           // yours to set: what a thing is when the user
 //                                          // points at it with the pane's target (pick-in.js reads it; an element
 //                                          // can also carry data-aimeros-ref='{"kind":…,"label":…}')
@@ -150,6 +155,8 @@
     position: { start: (o) => call('position.start', { high: !o || o.highAccuracy !== false }), stop: () => call('position.stop', {}) },
     wakeLock: { request: () => call('wakeLock.request', {}), release: () => call('wakeLock.release', {}) },
     say: (text) => call('say', { text: String(text) }),
+    // The camera, as still pictures (`frame` events) while this pane is the one showing. No sound, no film.
+    camera: { start: (o) => call('camera.start', { facing: o && o.facing, size: o && o.size, every: o && o.every, quality: o && o.quality }), stop: () => call('camera.stop', {}) },
   });
   // A link in the view to an address a plugin takes opens as that plugin's view. Cmd or Ctrl+click, a link
   // inside [data-outside] and a click the view already dealt with are left alone.

@@ -5,10 +5,12 @@ const { boot } = require('../helpers/core');
 
 const PHONE = { width: 390, height: 844 };
 
-// open({spaces, viewport, hasTouch, path, env, fresh}) → everything boot() returns, plus `page`, `browser`, `context`,
+// open({spaces, viewport, hasTouch, path, env, fresh, args}) → everything boot() returns, plus `page`, `browser`, `context`,
 // `newPage(opts)` for a second window on the same server (a phone beside the desk), and `errors`: what the
-// pages logged as errors, so a test can assert the console stayed clean.
-async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/', env, fresh } = {}) {
+// pages logged as errors, so a test can assert the console stayed clean. `args`: more words for Chrome
+// (FAKE_CAMERA: a camera that is a moving test card, given without a question).
+const FAKE_CAMERA = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
+async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch, path = '/', env, fresh, args = [] } = {}) {
   const t = await boot({ spaces, env, fresh });
   // pair(context): the browser becomes a paired device, the way a person's does (a code, then a key in a cookie
   // no script reads). Every page of open() and newPage() is; a test that makes a context of its own calls it.
@@ -22,7 +24,7 @@ async function open({ spaces, viewport = { width: 1440, height: 900 }, hasTouch,
   const errors = [];
   const stop = async () => { try { if (browser) await browser.close(); } finally { await t.stop(); } };
   try {
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await chromium.launch({ channel: 'chrome', headless: true, args });
     // `paired: false`: a browser nobody paired, which gets the pairing page (and is not waited for as the app).
     const newPage = async ({ viewport: vp = viewport, hasTouch: touch, path: at = path, paired = true } = {}) => {
       const phone = vp.width < 900;
@@ -59,4 +61,4 @@ async function pointerIn(page, locator, ms = 8000) {
   throw new Error('never: the frame takes the pointer');
 }
 
-module.exports = { open, pointerIn, PHONE };
+module.exports = { open, pointerIn, PHONE, FAKE_CAMERA };

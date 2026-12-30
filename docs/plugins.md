@@ -25,7 +25,7 @@ Read this before enabling a plugin you did not write.
 - **A backend is code that runs inside the AimerOS server, as you.** It can read your files and run programs. An enabled plugin with a backend is as trusted as any program you start. Settings → Plugins asks before it enables one of your own plugins that has a backend.
 - **A view is boxed in.** It runs in a sandboxed iframe with an origin of its own: it cannot read the app's page, its storage or cookies, and it cannot call the app's API. It reaches AimerOS only through the bridge below, and the app answers each call for the plugin the pane belongs to: a view cannot call another plugin's routes or name another plugin's files.
 - **A view of a file reads and writes that one file**, and nothing else on disk. Which file it is bound to is said by whoever opens the pane: the user, an agent, the CLI or the plugin's backend. A view cannot open a view of a file itself.
-- **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today: `motion`, `geolocation`, `wake-lock` and `speech` (see "Device permissions"). Settings → Plugins says what each view asked for.
+- **A view uses nothing of the device it did not ask for.** No camera, no microphone, no location, no motion sensors, unless its manifest names it under the view's `permissions` and AimerOS knows the name. Today: `motion`, `geolocation`, `wake-lock`, `speech` and `camera` (see "Device permissions"). Settings → Plugins says what each view asked for.
 - A view can still load things from the internet and open links, like any web page. It can put text in your composer, and it can send a message to the agent only after you confirm it in a dialog.
 - **Routes** of a plugin sit behind the same access as the rest of AimerOS: only a paired device reaches them, and a page of another site cannot write through them. A view reaches its own plugin's routes and files by the signature in its address (see "Addresses"), and nothing else.
 - **A backend can type into an agent's conversation** (`ctx.tell`): one line, sent as if the user had typed it. Only into a terminal an agent runs in, and only the agent that called the plugin's verb or opened one of its panes; never into a shell, never over a dialog. A view cannot do it by itself: it asks its backend's route, or uses `A.notifyAgent`, which asks the user first.
@@ -149,6 +149,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `await A.position.start({ highAccuracy })`, `A.position.stop()` | The device's position, read by the app's page and handed to the view as `position` events (`{ lat, lon, accuracy, heading, speed, altitude, at }`; what the device does not say is `null`) while this pane is the one showing; `positionError` says `{ code: 'denied' \| 'unavailable' \| 'timeout' }`. Needs `geolocation`. See "Device permissions". |
 | `await A.wakeLock.request()`, `A.wakeLock.release()` | The screen stays on while this pane is showing → `true` when it is held now. A `wakeLock` event says when that changes. Needs `wake-lock`. |
 | `await A.say(text)` | Reads a short line aloud in the app's own voice (the space's) → `false` when it will not be heard, as during a call. Needs `speech`. |
+| `await A.camera.start({ facing, size, every, quality })`, `A.camera.stop()` | The device's camera, opened by the app's page and handed to the view as still pictures: a `frame` event `{ jpeg, width, height, at }` every `every` ms while this pane is the one showing → `true` when it is open now. A `camera` event says when that changes; `cameraError` says `{ code: 'denied' \| 'unavailable' }`. Needs `camera`. See "Device permissions". |
 | `A.refFor = (el) => …` | Yours to set: what a thing in the view is, when the user points at it. See "What the user points at". |
 | `A.sendToConversation(text)` | Puts text in the composer of the open conversation. The user sends it. |
 | `await A.notifyAgent(text)` | Sends text to the agent after the user confirmed in a dialog → `true` or `false`. |
@@ -199,9 +200,10 @@ A view's frame gets nothing of the device by default. A view that needs somethin
 | `geolocation` | Know where the device is: `A.position.start()` and the `position` events. | `allow="geolocation *"`, and the bridge's `A.position` |
 | `wake-lock` | Keep the screen on while its pane shows: `A.wakeLock.request()`. | `allow="screen-wake-lock *"`, and the bridge's `A.wakeLock` |
 | `speech` | Say a line aloud in the app's voice: `A.say(text)`. | Nothing on the frame; the bridge's `A.say` |
+| `camera` | See through the device's camera, as still pictures: `A.camera.start()` and the `frame` events. | Nothing on the frame; the bridge's `A.camera` |
 
 - A name AimerOS does not know is an error in Settings → Plugins, and the view is not offered. There is no way to ask for "everything".
-- The page in Settings → Plugins shows it beside the view ("Reads the device's tilt"), before the plugin is turned on.
+- The page in Settings → Plugins shows it beside the view ("Reads the device's tilt", "Sees through the device's camera"), before the plugin is turned on.
 - The browser still has the last word. On an iPhone the view must call `DeviceOrientationEvent.requestPermission()` from a tap, and the person answers once; do it on the button that starts the thing (a "Begin"), never on load. Where the call does not exist (Android, a desktop) the events just arrive, or never do: treat silence as "no sensor" and keep another way to steer.
 - The allowance is `*` because a view's origin is opaque (the sandbox) and no list of origins matches an opaque one. It follows the frame, so a view that sends its own frame to another site hands that site the same sensors: do not navigate the frame away.
 - A reading is in the device's axes, not the screen's: turn it by `screen.orientation.angle` (`plugins/fly/views/tilt.js` does, and measures a lean from a neutral hold).
@@ -225,6 +227,27 @@ const heard = await A.say('In 300 metres, turn left.');
 - **The screen lock is the page's, not the view's.** It is taken when a view that asked is showing, let go when none is, and taken again when the page comes back from the background (a browser drops it then). `A.wakeLock.request()` answers `false` where the browser has none or refuses it (low battery, a power-saving mode); the `wakeLock` event says when it changes.
 - **`A.say` is the app's voice, with the app's rules**: the voice and speed of the pane's space, in the app's queue, at most 400 characters. It answers `false` when nothing will be heard: during a call held by the iPhone app the page is mute, so the view should fall back to something else (for example, tell the agent, which is the one speaking then). It is for a line now and then, not for reading a page.
 - **In the iPhone app** the position is not given yet: the app does not declare the use of the location to iOS, so its page gets none (see `docs/native-shell.md`, "What the page cannot do in the app"). Use Safari for a view that needs it.
+
+### The camera comes through the app too
+
+A view never holds the camera. The app's page opens it, draws a still picture from it every so often, and hands that picture to the view. So the camera is open only while the app says so, and the view gets pictures, not a film and never sound.
+
+```js
+const on = await A.camera.start({ facing: 'environment', size: 1280, every: 1000 });   // from a tap: the user turns it on
+A.on('frame', ({ jpeg, width, height, at }) => { img.src = jpeg; });   // a data: address of a JPEG, taken at `at`
+A.on('camera', (on) => light(on));               // open now, or not (the pane went behind another)
+A.on('cameraError', ({ code }) => say(code));    // 'denied' | 'unavailable': it is off, ask again from a tap
+await A.camera.stop();
+```
+
+- **Only for a view that asked**, like the rest: `this view did not ask for "camera" (views.<name>.permissions in plugin.json)`.
+- **Start it from something the user pressed, and show that it is on.** Nothing in AimerOS turns a camera on by itself, and a view should not either: a button, off each time the view loads, with a mark that stays on screen while pictures are taken. The browser shows its own camera mark too.
+- **Only while its pane is the one showing.** With another pane in front, another space, the phone on the chat or the page in the background, the camera is closed (the device's camera light goes out), and the view hears `camera` → `false`. It opens again by itself when the pane shows, for a view that has not called `A.camera.stop()`.
+- **`facing`**: `'environment'` (the rear camera, the default) or `'user'`. A device with one camera gives that one.
+- **`size`** is the picture's longer side in pixels, 160 to 1920 (default 1280); **`every`** is the time between two pictures, 250 ms at least (default 1000); **`quality`** is the JPEG's, 0.3 to 0.95 (default 0.7). A picture is at most 700 KB as a `data:` address, so it fits in what a view may post to its own route (`A.post`, 1 MB of JSON); the quality is lowered to make it fit.
+- **A picture is of now, or it is not sent.** `at` is when it was taken. When the camera gives nothing new (the page's videos are held still, as the iPhone app does during a call on a phone whose browser cannot take a picture straight from the camera), no `frame` comes: a view that needs "now" looks at `at`.
+- **A refusal throws** from `A.camera.start()`: status 403 when the user or the browser said no, 503 when there is no camera to open, 501 when the browser has none to give (a page served over plain HTTP gets none). It is not remembered: the next call asks the device again.
+- **What the view does with a picture is the plugin's to answer for.** Keep the latest one only, where the user expects it, and say so in the plugin's notes. The GPS plugin's camera button is the model: the picture goes to the plugin's backend when an agent asks to look, replaces the one before, and is deleted when the camera goes off.
 
 ## What the user points at
 

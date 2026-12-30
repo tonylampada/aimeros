@@ -37,12 +37,15 @@ test('views.<name>.permissions: asked by name, only the known ones, and absent u
   assert.ok(!('permissions' in withP([]).manifest.views.v));
   assert.deepStrictEqual(withP(['motion']).manifest.views.v.permissions, ['motion']);
   assert.deepStrictEqual(withP(['motion', 'motion']).manifest.views.v.permissions, ['motion']);
-  for (const wrong of [['camera'], ['motion', 'microphone'], 'motion', { motion: true }, [7]]) {
+  for (const wrong of [['bluetooth'], ['motion', 'microphone'], 'motion', { motion: true }, [7]]) {
     const r = withP(wrong);
     assert.match(r.errors.join(' | '), /views\.v\.permissions: a list of "motion"/, JSON.stringify(wrong));
     assert.ok(!r.manifest.views.v, 'a view that asks for what there is not is not a view');
   }
-  assert.match(withP(['camera']).errors.join(), /not "camera"/);
+  assert.match(withP(['bluetooth']).errors.join(), /not "bluetooth"/);
+  // The camera is a name of its own: asked like the rest, and never given to the frame itself (the page hands on pictures).
+  assert.deepStrictEqual(withP(['camera']).manifest.views.v.permissions, ['camera']);
+  assert.match(withP(['microphone']).errors.join(), /a list of "motion", "geolocation", "wake-lock", "speech", "camera", not "microphone"/);
 });
 
 // ---------- tilt ----------
