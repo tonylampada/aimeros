@@ -374,7 +374,8 @@ function make(ctx) {
       const size = Number(body.size), name = nameOf(body.name);
       if (!Number.isSafeInteger(size) || size < 1) throw fail(400, `${name} is empty`);
       if (size > ATTACH_MAX) throw fail(413, tooBig(name, size));
-      const has = ((readLocal().drafts[k] || {}).files || []).length + [...ups.values()].filter((x) => x.k === k).length;
+      // The draft's files and the ones still coming (one whose pieces stopped half a minute ago is not).
+      const has = ((readLocal().drafts[k] || {}).files || []).length + [...ups.values()].filter((x) => x.k === k && now - x.at < 30000).length;
       if (has >= ATTACH_N) throw fail(409, FULL);
       if (ups.size >= 3 * ATTACH_N) throw fail(429, 'too many files are on their way: wait for one to arrive');
       id = crypto.randomBytes(16).toString('hex');
