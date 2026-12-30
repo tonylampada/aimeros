@@ -29,6 +29,17 @@ const WHY = {
   too_many_emoji: [409, 'the message has as many different emoji as Slack allows'],
   user_not_found: [404, 'no such user'],
   file_not_found: [404, 'no such file'],
+  // A file that goes with a message (files.getUploadURLExternal, files.completeUploadExternal).
+  file_uploads_disabled: [403, 'the workspace does not take files'],
+  file_uploads_except_images_disabled: [403, 'the workspace takes only pictures'],
+  file_type_not_allowed: [403, 'the workspace does not take files of this kind'],
+  blocked_file_type: [403, 'the workspace does not take files of this kind'],
+  file_upload_size_restricted: [413, 'the file is larger than the workspace takes'],
+  file_upload_quota_exceeded: [403, 'the user has uploaded as much as Slack lets them this month'],
+  storage_limit_reached: [403, 'the workspace has no room left for files'],
+  user_is_external_guest: [403, 'a guest from another organization cannot share files'],
+  posting_to_channel_denied: [403, 'the workspace does not let this user post there'],
+  invalid_channel: [404, 'no such conversation, or the token\'s user is not in it'],
 };
 
 module.exports = (ctx) => {
@@ -112,6 +123,22 @@ module.exports = (ctx) => {
     return res;
   }
 
+  // The bytes of a file that will go with a message, to the address files.getUploadURLExternal gave for them.
+  // The address is the ticket: no token goes with it, only to Slack's own file host (or the stand-in's), and
+  // never where a redirect leads. Slack answers 200 when it has them.
+  async function upload(url, bytes) {
+    let u = null;
+    try { u = new URL(String(url)); } catch { throw fail(502, 'Slack gave no address for the file', { slack: 'bad_answer' }); }
+    const mine = process.env.AIMEROS_SLACK_API ? new URL(base()).host : null;
+    const ours = (u.protocol === 'https:' && /^files(-[a-z]+)?\.slack\.com$/i.test(u.hostname)) || (mine && u.host === mine);
+    if (!ours) throw fail(502, 'Slack gave an address for the file that is not its own', { slack: 'bad_answer' });
+    let res;
+    try { res = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes, signal: AbortSignal.timeout(120000), redirect: 'error' }); }
+    catch (e) { throw fail(502, e.name === 'TimeoutError' ? 'Slack did not take the file in 2 minutes' : 'could not reach Slack with the file', { slack: 'network' }); }
+    if (res.body) res.body.cancel().catch(() => {});
+    if (res.status !== 200) throw fail(502, `Slack did not take the file (${res.status})`, { slack: 'upload_failed' });
+  }
+
   // A picture Slack gives to anyone who has its address (an emoji of the workspace's own): fetched without the
   // token, only from Slack's hosts for such things (or the stand-in's), never where a redirect leads, and only
   // when it is a picture and a small one. → { type, body }.
@@ -137,5 +164,5 @@ module.exports = (ctx) => {
   // Which token and which Slack the answers kept in memory belong to: when it changes they are let go. A hash,
   // so the token itself sits in no key.
   const key = () => crypto.createHash('sha256').update(`${base()}\n${token()}`).digest('hex').slice(0, 16);
-  return { call, all, download, picture, tokenProblem, key, scopes: () => scopes, forget: () => { scopes = null; wait = 0; }, waiting: () => Math.max(0, wait - Date.now()) };
+  return { call, all, download, upload, picture, tokenProblem, key, scopes: () => scopes, forget: () => { scopes = null; wait = 0; }, waiting: () => Math.max(0, wait - Date.now()) };
 };

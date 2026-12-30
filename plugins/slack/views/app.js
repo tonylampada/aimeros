@@ -89,15 +89,21 @@ const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm:
   // words that is the preview of, and whether the box shows them ('read') or takes typing ('write').
   pv: null, pvOf: null, pvShown: null, pvN: 0, pvTimer: 0, mode: 'write',
   // Who the words notify (names), and each @ in them that stays text and why.
-  pings: [], notes: [] };
+  pings: [], notes: [],
+  // The files that go with the words (the server keeps them with the draft), the ones on their way there
+  // ({ name, size, sent }), what went wrong with one, when the list last changed here, and what a draft takes.
+  files: [], ups: [], fileErr: '', filesAt: 0, lim: { max: 10, size: 20 * 1024 * 1024, part: 700 * 1024 } };
+const withFiles = (n) => (n ? ` <b>with ${n === 1 ? '1 file' : `${n} files`}</b>` : '');
 // What the box under the messages writes: a reply in the thread here, a message to the channel in a channel's
 // pane (CHANNEL_IO). The words it shows, where its draft is kept, and what posts it.
 const THREAD_IO = {
   place: 'Reply in thread…', aria: 'Reply in thread', go: 'Post reply', offer: 'The agent left a new draft for this thread.',
-  ask: (d) => `Post this reply in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the conversation sees it, and it cannot be unsent from here.`,
+  ask: (d, n) => `Post this reply${withFiles(n)} in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the conversation sees it, and it cannot be unsent from here.`,
+  at: () => ({ channel: T.channel, ts: T.data.root }),
   draft: (text) => A.post('/draft', { channel: T.channel, ts: T.data.root, text }),
-  send: (text) => A.post('/send', { channel: T.channel, ts: T.data.root, text, confirm: true }),
-  after: async () => { await loadThread(true); const last = document.querySelector('.msg:last-of-type'); if (last) last.scrollIntoView({ block: 'end' }); },
+  send: (text, files) => A.post('/send', { channel: T.channel, ts: T.data.root, text, files, confirm: true }),
+  // A message with files can reach the thread a moment after Slack took it: it is read once more.
+  after: async (n) => { if (n) setTimeout(() => loadThread(true), 2500); await loadThread(true); const last = document.querySelector('.msg:last-of-type'); if (last) last.scrollIntoView({ block: 'end' }); },
 };
 // What the view on screen shows, for what works the same in a thread and in a channel (a reaction): its
 // messages, the names their words need, how it is drawn again.
@@ -149,10 +155,13 @@ function drawReply() {
     box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div>
       <div class="modes" role="tablist" aria-label="The words, or how Slack will show them" hidden><button type="button" role="tab" data-a="mode" data-m="write">Write</button><button type="button" role="tab" data-a="mode" data-m="read">Preview</button><span class="dim">Written in Markdown</span></div>
       <textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea><div class="pv tx" role="region" aria-label="How Slack will show it" hidden></div><div class="who" hidden></div>
-      <div class="bar"><span class="as dim"></span><button type="button" class="pri" data-a="send">Send…</button></div><div class="confirm" hidden></div>`;
-    const ta = $('textarea', box);
+      <div class="atts" role="list" aria-label="Files that go with it" hidden></div><p class="ferr bad" role="alert" hidden></p>
+      <div class="bar"><button type="button" class="ic" data-a="attach" aria-label="Attach a file" title="Attach a file: pick one, paste a picture, or drop it here">${IC.clip}</button><input type="file" multiple hidden tabindex="-1" aria-label="Files to attach">
+        <span class="as dim"></span><button type="button" class="pri" data-a="send">Send…</button></div><div class="confirm" hidden></div>`;
+    const ta = $('textarea', box), pick = $('input[type=file]', box);
+    pick.addEventListener('change', () => { const list = [...pick.files]; pick.value = ''; attach(list); });
     ta.addEventListener('input', () => {
-      T.by = 'user'; T.confirm = false; T.sendErr = ''; T.mode = 'write'; grow(ta);
+      T.by = 'user'; T.confirm = false; T.sendErr = ''; T.fileErr = ''; T.mode = 'write'; grow(ta);
       clearTimeout(T.saveTimer); T.saveTimer = setTimeout(saveDraft, 700);
       clearTimeout(T.pvTimer); T.pvTimer = setTimeout(preview, 350);
       drawReply();
@@ -162,7 +171,7 @@ function drawReply() {
   const ta = $('textarea', box), text = ta.value.trim();
   $('.as', box).textContent = `Posts as ${d.me.name} in ${d.channel.label}`;
   const from = $('.from', box);
-  from.hidden = !(T.by === 'agent' && text);
+  from.hidden = !((T.by === 'agent' && text) || T.files.some((f) => f.by === 'agent'));
   from.textContent = 'Draft from the agent. Read it, change it, then send it yourself.';
   const offer = $('.offer', box);
   offer.hidden = !T.offer;
@@ -178,11 +187,20 @@ function drawReply() {
   const who = $('.who', box), told = [...(T.pings.length ? [`<p>Notifies ${T.pings.map((p) => `<span class="at">@${esc(p)}</span>`).join(', ')}</p>`] : []), ...T.notes.map((n) => `<p class="warn"><b>${esc(n.text)}</b> stays text and notifies no one: ${n.why === 'ambiguous' ? `more than one person answers to it (${esc((n.who || []).join(', '))}). Write the full name.` : n.why === 'whole' ? 'a whole channel is notified only by typing it in Slack.' : 'nobody here has this name.'}</p>`)].join('');
   who.hidden = !told || !text;
   if (who.dataset.h !== told) { who.innerHTML = told; who.dataset.h = told; }
-  $('[data-a=send]', box).disabled = !text || T.sending || T.confirm;
+  // The files: a picture as itself, small; another kind as its name; one on its way as how far it got.
+  const atts = $('.atts', box), q = new URLSearchParams(T.io.at()), busy = T.sending || T.confirm;
+  const drawn = [...T.files.map((f) => `<span class="af${f.image ? ' img' : ''}" role="listitem" data-id="${esc(f.id)}" title="${esc(f.name)} · ${esc(SL.fileSize(f.size))}${f.by === 'agent' ? ' · from the agent' : ''}">${f.image ? `<img src="${API}/attached?${esc(String(q))}&amp;id=${esc(f.id)}" alt="${esc(f.name)}">` : `${IC.clip}<span class="an">${esc(f.name)}</span><small class="dim">${esc(SL.fileSize(f.size))}</small>`}<button type="button" class="ax" data-a="detach" data-id="${esc(f.id)}" aria-label="Remove ${esc(f.name)}" title="Remove"${busy ? ' disabled' : ''}>${IC.x}</button></span>`),
+    ...T.ups.map((u) => `<span class="af up" role="listitem" title="${esc(u.name)}"><span class="spinner"></span><span class="an">${esc(u.name)}</span><small class="dim">${Math.floor((u.sent / u.size) * 100)}%</small></span>`)].join('');
+  atts.hidden = !drawn;
+  if (atts.dataset.h !== drawn) { atts.innerHTML = drawn; atts.dataset.h = drawn; }
+  const ferr = $('.ferr', box);
+  ferr.hidden = !T.fileErr; ferr.textContent = T.fileErr;
+  $('[data-a=attach]', box).disabled = busy;
+  $('[data-a=send]', box).disabled = (!text && !T.files.length) || T.sending || T.confirm || T.ups.length > 0;
   const c = $('.confirm', box);
   c.hidden = !(T.confirm || T.sendErr);
   c.innerHTML = T.confirm
-    ? `<p>${T.io.ask(d)}</p><div class="acts"><button type="button" class="pri" data-a="post"${T.sending ? ' disabled' : ''}>${T.sending ? 'Posting…' : T.io.go}</button><button type="button" data-a="cancel"${T.sending ? ' disabled' : ''}>Cancel</button></div>`
+    ? `<p>${T.io.ask(d, T.files.length)}</p><div class="acts"><button type="button" class="pri" data-a="post"${T.sending ? ' disabled' : ''}>${T.sending ? 'Posting…' : T.io.go}</button><button type="button" data-a="cancel"${T.sending ? ' disabled' : ''}>Cancel</button></div>`
     : T.sendErr ? `<p class="bad">Not sent: ${esc(T.sendErr)}</p>` : '';
 }
 const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight + 2, Math.round(innerHeight * 0.4))}px`; };
@@ -216,11 +234,73 @@ async function saveDraft() {
   try { const r = await T.io.draft(text); T.kept = text; T.seen = r.draft ? r.draft.at : 0; }
   catch { /* kept in the box; the next change tries again */ }
 }
+/* ---------- the files of a draft ---------- */
+// The list is the server's: it keeps the files, so the phone and the desk show the same. `draft` is what a
+// route answered with (null: there is none).
+function takeFiles(draft, mine) {
+  const list = (draft && draft.files) || [];
+  if (mine) T.filesAt = Date.now();
+  if (JSON.stringify(list) === JSON.stringify(T.files)) return;
+  T.files = list; T.confirm = false;
+  drawReply();
+}
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+// Files the user pasted, dropped or picked: each goes to the server a piece at a time (a request there is
+// small), and is the draft's once the last piece arrived. One that is refused says why and the others still go.
+async function attach(list) {
+  if (!T.data || !list.length || T.sending || T.confirm) return;
+  T.fileErr = '';
+  const errs = [], mb = `${Math.round(T.lim.size / 1048576)} MB`;
+  for (const f of list) {
+    if (T.files.length + T.ups.length >= T.lim.max) { errs.push(`A message takes ${T.lim.max} files at most${list.length > 1 ? ': the rest were left out' : ''}.`); break; }
+    if (!f.size) { errs.push(`${f.name || 'The file'} is empty${f.type ? '' : ', or is a folder'}.`); continue; }
+    if (f.size > T.lim.size) { errs.push(`${f.name} is ${SL.fileSize(f.size)}: a file here is ${mb} at most.`); continue; }
+    const u = { name: f.name || 'file', size: f.size, sent: 0 };
+    T.ups.push(u); drawReply();
+    try {
+      let r = null;
+      while (u.sent < f.size) {
+        const part = new Uint8Array(await f.slice(u.sent, u.sent + T.lim.part).arrayBuffer());
+        if (!part.length) throw new Error('it could not be read');
+        r = await A.post('/attach', { ...T.io.at(), name: u.name, size: f.size, at: u.sent, data: b64(part), ...(r ? { up: r.up } : {}) });
+        u.sent += part.length; drawReply();
+      }
+      T.ups = T.ups.filter((x) => x !== u);
+      takeFiles(r.draft, true);
+    } catch (e) { T.ups = T.ups.filter((x) => x !== u); errs.push(`${u.name} was not attached: ${e.message}`); }
+    drawReply();
+  }
+  T.fileErr = [...new Set(errs)].join(' '); drawReply();
+}
+// A picture in the clipboard (a screenshot) is attached, wherever in the pane it is pasted. Words that were
+// copied with a picture of them (cells of a spreadsheet) are pasted as words.
+document.addEventListener('paste', (e) => {
+  const cd = e.clipboardData, list = cd ? [...cd.files] : [];
+  if (!$('.reply') || !list.length || cd.getData('text/plain')) return;
+  e.preventDefault();
+  attach(list);
+});
+// A file dragged over the pane goes with the draft, wherever it is dropped: the box says so while it is over
+// it. (Left to the browser, a dropped file would take the pane's place.)
+const dragged = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragover', (e) => { if (!dragged(e)) return; e.preventDefault(); const box = $('.reply'); e.dataTransfer.dropEffect = box ? 'copy' : 'none'; if (box) box.classList.add('drop'); });
+document.addEventListener('dragleave', (e) => { const box = $('.reply'); if (box && !e.relatedTarget) box.classList.remove('drop'); });
+document.addEventListener('drop', (e) => {
+  if (!dragged(e)) return;
+  e.preventDefault();
+  const box = $('.reply');
+  if (!box) return;
+  box.classList.remove('drop');
+  attach([...e.dataTransfer.files]);
+});
+
 // What the server holds for this thread now: a draft an agent just left, a reply the poller saw, the follow.
-function takeState(s) {
+// `began`: when it was asked. An answer asked for before a file was attached or removed here does not know of it.
+function takeState(s, began = Date.now()) {
   const ta = $('.reply textarea');
   if (!ta) return;
   if ('following' in s && s.following !== T.following) { T.following = s.following; drawThread(); }
+  if (!T.ups.length && began >= T.filesAt) takeFiles(s.draft);
   const d = s.draft;
   if (d && d.at !== T.seen) {
     if (d.text === ta.value) { T.seen = d.at; T.kept = d.text; T.by = d.by; drawReply(); }
@@ -241,7 +321,7 @@ async function loadThread(fresh) {
     if (first && d.focus) T.focus = d.focus;
     drawThread();
     if (first) {
-      if (d.draft) setText(d.draft.text, d.draft.by, d.draft.at);
+      if (d.draft) { setText(d.draft.text, d.draft.by, d.draft.at); takeFiles(d.draft); }
       const root = d.messages[0];
       T.title = `${d.channel.label} · ${root.name}`.slice(0, 80);
       A.setPane({ title: T.title, link: d.permalink || undefined }).catch(() => {});
@@ -285,9 +365,17 @@ async function replyClick(a, b) {
     if (!read) ta.focus();
     return true;
   }
+  if (a === 'attach') { $('.reply input[type=file]').click(); return true; }
+  if (a === 'detach') {
+    T.fileErr = '';
+    try { takeFiles((await A.post('/detach', { ...T.io.at(), id: b.dataset.id })).draft, true); }
+    catch (err) { T.fileErr = `Not removed: ${err.message}`; }
+    drawReply();
+    return true;
+  }
   if (a === 'send') {
     const text = ta.value;
-    if (!text.trim()) return true;
+    if ((!text.trim() && !T.files.length) || T.ups.length) return true;
     // The question is asked over the words as Slack will show them.
     if (text !== T.pvOf) await preview();
     if (ta.value !== text) return true;   // they changed meanwhile: what is confirmed is what was read
@@ -299,15 +387,20 @@ async function replyClick(a, b) {
   // The user's own words stay, and become what the server holds too.
   if (a === 'drop-offer') { T.seen = T.offer.at; T.offer = null; T.kept = '\u0000'; T.by = 'user'; saveDraft(); drawReply(); return true; }
   if (a !== 'post') return false;
-  const text = ta.value.trim();
-  if (!text || T.sending) return true;
+  const text = ta.value.trim(), n = T.files.length;
+  if ((!text && !n) || T.sending) return true;
   T.sending = true; clearTimeout(T.saveTimer); drawReply();
   try {
-    await T.io.send(text);
-  } catch (err) { T.sending = false; T.confirm = false; T.sendErr = err.message; drawReply(); return true; }
-  T.sending = false; setText('', '', 0);
+    await T.io.send(text, T.files.map((f) => f.id));
+  } catch (err) {
+    T.sending = false; T.confirm = false; T.sendErr = err.message; drawReply();
+    // The files changed on another device meanwhile: the list is read again, to be looked at.
+    if (err.status === 409) { try { takeState(await A.get(T.io.at().ts ? '/thread/state' : '/channel/state', T.io.at())); } catch { /* the next look brings it */ } }
+    return true;
+  }
+  T.sending = false; T.files = []; T.filesAt = Date.now(); T.fileErr = ''; setText('', '', 0);
   toast('Posted');
-  try { await T.io.after(); } catch { /* it was posted; the next look at Slack shows it */ }
+  try { await T.io.after(n); } catch { /* it was posted; the next look at Slack shows it */ }
   return true;
 }
 // "Investigate" on a message of a thread or of a channel: it goes to the agent beside the pane.
@@ -350,8 +443,8 @@ function startThread() {
   async function tickThread() {
     if (!A.visible || !T.data || T.sending) return;
     try {
-      const s = await A.get('/thread/state', { channel: T.channel, ts: T.data.root });
-      takeState(s);
+      const began = Date.now(), s = await A.get('/thread/state', { channel: T.channel, ts: T.data.root });
+      takeState(s, began);
       const last = T.data.messages[T.data.messages.length - 1].ts;
       if ((s.latest && s.latest !== last) || ++n % 15 === 0) await loadThread();
     } catch {}
@@ -437,10 +530,11 @@ function reactClick(b) {
 const C = { channel: '', data: null, msgs: [], names: { users: {}, channels: {} }, more: false, err: null, job: null, older: false, unseen: 0, stick: true };
 const CHANNEL_IO = {
   place: 'Message…', aria: 'Message', go: 'Post message', offer: 'The agent left a new draft for this channel.',
-  ask: (d) => `Post this message in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the ${d.channel.kind === 'channel' || d.channel.kind === 'private' ? 'channel' : 'conversation'} sees it, and it cannot be unsent from here.`,
+  ask: (d, n) => `Post this message${withFiles(n)} in <b>${esc(d.channel.label)}</b> as <b>${esc(d.me.name)}</b>? Everyone in the ${d.channel.kind === 'channel' || d.channel.kind === 'private' ? 'channel' : 'conversation'} sees it, and it cannot be unsent from here.`,
+  at: () => ({ channel: C.channel }),
   draft: (text) => A.post('/channel/draft', { channel: C.channel, text }),
-  send: (text) => A.post('/channel/send', { channel: C.channel, text, confirm: true }),
-  after: () => pollChannel(true, 'bottom'),
+  send: (text, files) => A.post('/channel/send', { channel: C.channel, text, files, confirm: true }),
+  after: (n) => { if (n) setTimeout(() => pollChannel(true).catch(() => {}), 2500); return pollChannel(true, 'bottom'); },
 };
 const SYS = /^(channel|group)_(join|leave|topic|purpose|name|archive|unarchive)$/;   // someone came, left, renamed: one line
 const atEnd = (s) => s.scrollHeight - s.scrollTop - s.clientHeight < 80;
@@ -512,7 +606,7 @@ function pollChannel(fresh, how) {
       const first = !C.data;
       takeChannel(d, first ? 'bottom' : how);
       if (!first) return;
-      if (d.draft) setText(d.draft.text, d.draft.by, d.draft.at);
+      if (d.draft) { setText(d.draft.text, d.draft.by, d.draft.at); takeFiles(d.draft); }
       T.title = d.channel.label.slice(0, 80);
       A.setPane({ title: T.title, link: d.permalink || undefined }).catch(() => {});
       setInterval(() => { if (A.visible && !T.sending) pollChannel().catch(() => {}); }, d.every || 12000);
@@ -562,7 +656,7 @@ async function startChannel() {
   // Often, and cheap: the server's own word on the draft (an agent may have left one). Slack is not asked.
   setInterval(async () => {
     if (!A.visible || !C.data || T.sending) return;
-    try { takeState(await A.get('/channel/state', { channel: C.channel })); } catch {}
+    try { const began = Date.now(); takeState(await A.get('/channel/state', { channel: C.channel }), began); } catch {}
   }, 4000);
 }
 
@@ -668,6 +762,7 @@ async function start() {
     app.addEventListener('click', (e) => { if (e.target.closest('[data-a=retry]')) location.reload(); }, { once: true });
     return;
   }
+  if (s.attach) T.lim = s.attach;
   if (A.view === 'channel') startChannel();
   else if (A.view === 'inbox') startInbox();
   else if (A.view === 'search') startSearch();

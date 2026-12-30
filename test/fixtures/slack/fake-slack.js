@@ -2,13 +2,19 @@
 // that answers the methods the plugin calls from a made-up story and never touches the network. The workspace
 // is "acme"; the people, the channels and every word are invented.
 //
-//   const slack = await start();            // { url, token, calls, posted, reacted, pictures, mode, say(), post(), stop() }
+//   const slack = await start();            // { url, token, calls, posted, reacted, pictures, uploads, mode, say(), post(), stop() }
 //   process.env.AIMEROS_SLACK_API = slack.url;
 //
 //  - calls: every request, { method, params, auth } (auth: whether the right token came with it).
 //  - posted: what chat.postMessage was asked to post, { channel, thread_ts?, text, blocks? }. It also shows in
 //    the thread from then on. `blocks` are held to Slack's reference for a rich_text block (badBlocks): a
 //    shape that is not in it is refused with invalid_blocks, so a test that posts formatting checks its shape.
+//  - uploads: each file handed over the way Slack takes one now (files.getUploadURLExternal, the bytes to the
+//    address it gave, files.completeUploadExternal): { id, name, length, bytes, auth, done }. `auth`: whether a
+//    token came with the bytes (none should: the address is the ticket). A file that is completed is in a
+//    message, which `posted` has too, with `files: [{ id, name, title, size }]`; its bytes come back through
+//    /files/<id>/full like any other file's. The three steps are held to Slack's reference: an argument it
+//    does not list, bytes that are not the length that was said, a file completed twice, are refused.
 //  - mode: { invalid, missing: { <method>: '<scope>' }, limited: { <method>: seconds }, scopes: [...] } to
 //    answer as a token Slack refuses, one that lacks a scope, or a "slow down".
 //  - say(channel, root, { user, text }): someone replies in a thread (what a followed thread is told of).
@@ -20,7 +26,14 @@ const http = require('http');
 const TOKEN = 'xoxp-0000-made-up-for-tests';
 const TEAM = { id: 'T0ACME', name: 'acme', url: 'https://acme.slack.com/' };
 const ME = 'U0ROBIN';
-const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write'];
+const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write'];
+// The scope a method asks of the token, for the ones a token made before them may lack.
+const NEEDS = { 'files.getUploadURLExternal': 'files:write', 'files.completeUploadExternal': 'files:write' };
+// The arguments Slack's reference lists for each step of an upload (docs.slack.dev/reference/methods).
+const ARGS = {
+  'files.getUploadURLExternal': ['filename', 'length', 'alt_txt', 'snippet_type'],
+  'files.completeUploadExternal': ['files', 'channel_id', 'channels', 'thread_ts', 'initial_comment', 'blocks'],
+};
 const USERS = {
   U0ROBIN: { name: 'robin', real: 'Robin Vale', display: 'Robin Vale' },
   U0INES: { name: 'ines', real: 'Ines Calder', display: 'Ines Calder' },
@@ -136,7 +149,7 @@ function badBlocks(json) {
 }
 
 async function start() {
-  const calls = [], posted = [], reacted = [], pictures = [], mode = {};
+  const calls = [], posted = [], reacted = [], pictures = [], uploads = [], mode = {};
   let base = '', S = null, seq = 0;
   const all = () => Object.entries(S.threads).flatMap(([k, list]) => list.map((m) => ({ ...m, channel: k.split('/')[0] }))).sort((a, b) => Number(b.ts) - Number(a.ts));
   const link = (m) => `${TEAM.url}archives/${m.channel}/p${m.ts.replace('.', '')}${m.thread_ts && m.thread_ts !== m.ts ? `?thread_ts=${m.thread_ts}&cid=${m.channel}` : ''}`;
@@ -232,6 +245,52 @@ async function start() {
       list.push(m); posted.push({ channel: p.channel, thread_ts: p.thread_ts, text: m.text, ...blocks });
       return { channel: p.channel, ts: m.ts, message: m };
     },
+    // A file, step one: Slack says where its bytes go and what the file will be called.
+    'files.getUploadURLExternal': (p) => {
+      const n = Number(p.length);
+      if (!p.filename) return { error: 'missing_argument', arg: 'filename' };
+      if (!/^\d+$/.test(String(p.length || '')) || n < 1) return { error: 'missing_argument', arg: 'length' };
+      if (p.alt_txt && p.alt_txt.length > 1000) return { error: 'alt_txt_too_large' };
+      if (mode.noUploads) return { error: 'file_uploads_disabled' };
+      const up = { id: `F0UP${String(uploads.length + 1).padStart(3, '0')}`, ticket: `t${uploads.length + 1}x${Math.random().toString(36).slice(2, 10)}`, name: String(p.filename), length: n, bytes: null, auth: false, done: false };
+      uploads.push(up);
+      return { upload_url: `${base}/upload/v1/${up.ticket}`, file_id: up.id };
+    },
+    // Step three: the files that were uploaded become one message, in a channel or in a thread, with the words
+    // that introduce them (`initial_comment`, or `blocks`, which are ignored when there is a comment).
+    'files.completeUploadExternal': (p) => {
+      let list;
+      try { list = JSON.parse(p.files); } catch { return { error: 'invalid_arguments' }; }
+      if (!Array.isArray(list) || !list.length || list.some((f) => !f || typeof f.id !== 'string' || ('title' in f && typeof f.title !== 'string') || Object.keys(f).some((k) => !['id', 'title'].includes(k)))) return { error: 'invalid_arguments' };
+      const ups = list.map((f) => uploads.find((u) => u.id === f.id));
+      // One that was never asked for, whose bytes never came, or that is in a message already ("can only be called once").
+      if (ups.some((u) => !u || !u.bytes || u.done)) return { error: 'file_not_found' };
+      if (p.channels) return { error: 'invalid_arguments' };   // the plugin shares to one conversation: channel_id
+      const c = p.channel_id ? CHANNELS[p.channel_id] : null;
+      if (p.channel_id && !c) return { error: 'channel_not_found' };
+      if (p.thread_ts && !c) return { error: 'invalid_arguments' };
+      if (c && c.is_archived) return { error: 'is_archived' };
+      if (c && c.is_member === false) return { error: 'not_in_channel' };
+      // "Never use a reply's ts value; use its parent instead."
+      const thread = p.thread_ts ? S.threads[`${p.channel_id}/${p.thread_ts}`] : null;
+      if (p.thread_ts && !thread) return { error: 'thread_not_found' };
+      const bad = p.initial_comment || p.blocks == null ? null : badBlocks(p.blocks);
+      if (bad) return { error: 'invalid_blocks', errors: [bad] };
+      const blocks = p.initial_comment || p.blocks == null ? {} : { blocks: JSON.parse(p.blocks) };
+      const files = ups.map((u, i) => {
+        u.done = true; u.title = list[i].title || u.name;
+        const type = kindOf(u.bytes), image = /^image\//.test(type);
+        return { id: u.id, name: u.name, title: u.title, mimetype: type, filetype: u.name.split('.').pop(), size: u.bytes.length, mode: 'hosted', url_private: `${base}/files/${u.id}/full`, permalink: `${TEAM.url}files/${ME}/${u.id}/${encodeURIComponent(u.name)}`,
+          ...(image ? { thumb_360: `${base}/files/${u.id}/thumb`, thumb_360_w: 360, thumb_360_h: 200 } : {}) };
+      });
+      const out = { files: list.map((f, i) => ({ id: f.id, title: ups[i].title })) };
+      if (!c) return out;   // no conversation: the files stay private, and there is no message
+      const m = { ts: ts(5000 + ++seq, 1), user: ME, text: String(p.initial_comment || ''), ...blocks, files, upload: true };
+      const told = { channel: p.channel_id, ...(p.thread_ts ? { thread_ts: p.thread_ts } : {}), text: m.text, ...blocks, files: files.map((f) => ({ id: f.id, name: f.name, title: f.title, size: f.size })) };
+      if (thread) { m.thread_ts = p.thread_ts; thread.push(m); } else S.threads[`${p.channel_id}/${m.ts}`] = [m];
+      posted.push(told);
+      return out;
+    },
     'emoji.list': () => ({ emoji: Object.fromEntries(Object.entries(EMOJI).map(([k, v]) => [k, v.startsWith('alias:') ? v : `${base}/emoji/${v}.png`])) }),
     'reactions.add': (p) => react(p, true),
     'reactions.remove': (p) => react(p, false),
@@ -256,6 +315,8 @@ async function start() {
     reacted.push({ channel: p.channel, ts: p.timestamp, name, on });
     return {};
   }
+  // What a file's first bytes say it is: enough for the kinds the tests hand over.
+  const kindOf = (b) => (b.subarray(1, 4).toString() === 'PNG' ? 'image/png' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b.subarray(0, 3).toString() === 'GIF' ? 'image/gif' : b.subarray(0, 5).toString() === '%PDF-' ? 'application/pdf' : 'text/plain');
   const kind = (c) => (c.is_im ? 'im' : c.is_mpim ? 'mpim' : c.is_private ? 'private_channel' : 'public_channel');
   const kinds = (types) => String(types || 'public_channel').split(',').map((x) => x.trim());
 
@@ -270,8 +331,25 @@ async function start() {
         calls.push({ method: 'file', params: { id: f[1], v: f[2] }, auth });
         if (!auth) { res.writeHead(302, { location: `${base}/login` }); return res.end(); }
         if (f[1] === 'F0SHOT') { res.writeHead(200, { 'content-type': 'image/png', 'content-length': PNG.length }); return res.end(PNG); }
+        const up = uploads.find((x) => x.id === f[1] && x.done);
+        if (up) { res.writeHead(200, { 'content-type': kindOf(up.bytes), 'content-length': up.bytes.length }); return res.end(up.bytes); }
         if (f[1] === 'F0NOTES') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('<script>alert(1)</script> rollback at 14:05\n'); }
         res.writeHead(404); return res.end();
+      }
+      // The bytes of a file, to the address files.getUploadURLExternal gave: a POST of the bytes themselves, as
+      // many as were said. Slack answers 200 and "OK - <how many>"; anything else is a failure.
+      const up = /^\/upload\/v1\/(\w+)$/.exec(u.pathname);
+      if (up) {
+        const rec = uploads.find((x) => x.ticket === up[1]), bytes = Buffer.concat(chunks);
+        calls.push({ method: 'upload', params: { id: rec ? rec.id : null, length: bytes.length, type: req.headers['content-type'] || '' }, auth: !!req.headers.authorization });
+        const no = (code, why) => { res.writeHead(code, { 'content-type': 'text/plain' }); res.end(why); };
+        if (req.method !== 'POST') return no(405, 'method not allowed');
+        if (!rec || rec.bytes) return no(404, 'no such upload');
+        if (mode.uploadFails) return no(500, 'upload failed');
+        if (String(req.headers['content-type'] || '').split(';')[0] !== 'application/octet-stream') return no(400, 'the stand-in takes the bytes themselves (application/octet-stream)');
+        if (bytes.length !== rec.length) return no(400, `expected ${rec.length} bytes, got ${bytes.length}`);
+        rec.bytes = bytes; rec.auth = !!req.headers.authorization;
+        res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(`OK - ${bytes.length}`);
       }
       // An emoji's picture: Slack gives it to anyone, so no token should come with it.
       const e = /^\/emoji\/([\w+'-]+)\.png$/.exec(u.pathname);
@@ -291,6 +369,9 @@ async function start() {
       if (!auth || mode.invalid) return send(200, { ok: false, error: 'invalid_auth' });
       if (mode.limited && mode.limited[method]) return send(429, { ok: false, error: 'ratelimited' }, { 'retry-after': String(mode.limited[method]) });
       if (mode.missing && mode.missing[method]) return send(200, { ok: false, error: 'missing_scope', needed: mode.missing[method], provided: (mode.scopes || SCOPES).join(',') });
+      if (NEEDS[method] && !(mode.scopes || SCOPES).includes(NEEDS[method])) return send(200, { ok: false, error: 'missing_scope', needed: NEEDS[method], provided: (mode.scopes || SCOPES).join(',') });
+      // An argument Slack's reference does not list for an upload's step.
+      if (ARGS[method] && Object.keys(params).some((k) => !ARGS[method].includes(k))) return send(200, { ok: false, error: 'invalid_arg_name' });
       const out = METHODS[method](params);
       send(200, out.error ? { ok: false, ...out } : { ok: true, ...out });
     });
@@ -299,12 +380,12 @@ async function start() {
   base = `http://127.0.0.1:${server.address().port}`;
   S = story(base);
   return {
-    url: `${base}/api`, base, token: TOKEN, calls, posted, reacted, pictures, mode, ROOT, LONG, ts, ME,
-    reset() { S = story(base); calls.length = 0; posted.length = 0; reacted.length = 0; pictures.length = 0; for (const k of Object.keys(mode)) delete mode[k]; },
+    url: `${base}/api`, base, token: TOKEN, calls, posted, reacted, pictures, uploads, mode, ROOT, LONG, ts, ME, PNG, SCOPES,
+    reset() { S = story(base); calls.length = 0; posted.length = 0; reacted.length = 0; pictures.length = 0; uploads.length = 0; for (const k of Object.keys(mode)) delete mode[k]; },
     say(channel, root, { user = 'U0INES', text }) { const m = { ts: ts(6000 + ++seq, 1), user, thread_ts: root, text }; S.threads[`${channel}/${root}`].push(m); return m; },
     post(channel, { user = 'U0INES', text }) { const m = { ts: ts(7000 + ++seq, 1), user, text }; S.threads[`${channel}/${m.ts}`] = [m]; return m; },
     stop: () => new Promise((ok) => { server.closeAllConnections(); server.close(ok); }),
   };
 }
 
-module.exports = { start, badBlocks, TOKEN, TEAM, ME, ROOT, LONG, ts };
+module.exports = { start, badBlocks, TOKEN, TEAM, ME, ROOT, LONG, ts, PNG, SCOPES };

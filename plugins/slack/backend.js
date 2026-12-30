@@ -8,10 +8,14 @@
 //    a draft (`aimeros slack draft`); it cannot send one, and it cannot react.
 //  - A draft is Markdown. What is posted is Slack's own formatted text (lib/markdown.js), and the pane shows
 //    it that way before it goes (POST /preview).
+//  - A draft can have files (a screenshot pasted in the pane, a picture an agent took): they wait in
+//    ctx.dataDir/files, readable only by the user, and go to Slack with the words as one message when the user
+//    sends it. A browser gets one back only as the picture of its own draft (GET /attached).
 //  - What Slack says is kept in memory for a moment and, for drafts and followed threads, in ctx.dataDir. None
 //    of it is logged.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { Readable } = require('stream');
 const { isChannel, tsOf, pOf, parseLink, parseChannel, permalink } = require('./lib/ref');
 const shape = require('./lib/shape');
@@ -25,15 +29,34 @@ const HIST = 40;                    // messages a page of a channel
 const CH = 'channel';               // where the draft of a message to the conversation itself waits: <id>/channel
 const TEXT_MAX = 12000;             // a reply, a draft
 const FILE_MAX = 30 * 1024 * 1024;  // a file shown or handed over through here
+const ATTACH_MAX = 20 * 1024 * 1024;   // a file that goes with a draft
+const ATTACH_N = 10;                // how many a draft takes
+const PART = 700 * 1024;            // a piece of one, as a pane sends it: a POST here is 1 MB of JSON at most
+const ATTACH_DAYS = 30;             // how long the files of a draft nobody touched are kept
 const DM_MAX = 40;                  // direct conversations asked for what is unread in them
 const FOLLOW_MAX = 50;
 // The user scopes the plugin asks for (SETUP.md has the same list in its manifest).
-const NEEDED = ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write'];
+const NEEDED = ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write'];
+const NO_FILES = 'a file needs the scope files:write, which the token lacks: in the app\'s page (api.slack.com/apps) add it under OAuth & Permissions → User Token Scopes, reinstall the app to the workspace, and paste the token again in Settings → Plugins → Slack if it changed. Everything else works without it';
+const mb = (n) => `${Math.round(n / 1024 / 1024)} MB`;
 const USAGE = {
   thread: 'aimeros slack thread <permalink>',
   channel: 'aimeros slack channel <name | id | link>',
-  draft: 'aimeros slack draft <permalink | channel> "<text>"',
+  draft: 'aimeros slack draft <permalink | channel> "<text>" [--file <path>]…',
 };
+// What a file's first bytes say it is: the pictures a browser shows, a PDF, or anything else. Its name says nothing.
+const OCTET = 'application/octet-stream';
+function kindOf(b) {
+  const at = (i, n) => b.subarray(i, i + n).toString('latin1');
+  if (at(0, 8) === '\x89PNG\r\n\x1a\n') return 'image/png';
+  if (b.length > 2 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (/^GIF8[79]a$/.test(at(0, 6))) return 'image/gif';
+  if (at(0, 4) === 'RIFF' && at(8, 4) === 'WEBP') return 'image/webp';
+  if (at(0, 5) === '%PDF-') return 'application/pdf';
+  return OCTET;
+}
+// A file's name as it is kept and as Slack gets it: its last part, with nothing a terminal or a header would act on.
+const nameOf = (v) => String(v == null ? '' : v).normalize('NFC').replace(/[\u0000-\u001f\u007f]/g, '').split(/[\\/]/).pop().trim().slice(0, 120) || 'file';
 
 // One per server: the plugin's own state, made when it is loaded and gone when it is turned off.
 function make(ctx) {
@@ -172,9 +195,10 @@ function make(ctx) {
     if (!ts) throw fail(400, 'need ts: a message\'s timestamp (p1700000000123456 or 1700000000.123456)');
     return { channel, ts, key: `${channel}/${ts}` };
   }
-  const words = (v, what = 'text') => {
+  // `bare`: there may be none (a message that is its files).
+  const words = (v, what = 'text', bare = false) => {
     const s = typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : '';
-    if (!s) throw fail(400, `need ${what}: what to say`);
+    if (!s && !bare) throw fail(400, `need ${what}: what to say`);
     if (s.length > TEXT_MAX) throw fail(400, `${what} is over ${TEXT_MAX} characters`);
     return s;
   };
@@ -276,23 +300,182 @@ function make(ctx) {
   const localFile = () => path.join(ctx.dataDir, 'local.json');
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   const readLocal = () => { let v = {}; try { v = obj(JSON.parse(fs.readFileSync(localFile(), 'utf8'))); } catch {} return { drafts: obj(v.drafts), follows: obj(v.follows) }; };
+  // When a draft was last written: its words, or a file of it.
+  const age = (d) => Math.max(d.at || 0, ...(d.files || []).map((f) => f.at || 0));
   function writeLocal(v) {
-    const old = (o, n) => Object.keys(o).sort((a, b) => (o[a].at || 0) - (o[b].at || 0)).slice(0, Math.max(0, Object.keys(o).length - n));
-    for (const k of old(v.drafts, 200)) delete v.drafts[k];
+    const old = (o, n) => Object.keys(o).sort((a, b) => age(o[a]) - age(o[b])).slice(0, Math.max(0, Object.keys(o).length - n));
+    for (const k of old(v.drafts, 200)) { unkeep(v.drafts[k].files); delete v.drafts[k]; }
     const tmp = `${localFile()}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(v), { mode: 0o600 });
     fs.renameSync(tmp, localFile());
   }
   const patch = (fn) => { const v = readLocal(); const r = fn(v); writeLocal(v); return r; };
-  // A draft waits under its thread's first message. `by` says who wrote it last: the agent, or the user.
-  function putDraft(channel, root, text, by) {
-    return patch((v) => {
-      const k = `${channel}/${root}`;
-      if (!text) { delete v.drafts[k]; return null; }
-      return (v.drafts[k] = { text: String(text).slice(0, TEXT_MAX), by: by === 'agent' ? 'agent' : 'user', at: Date.now() });
+  // A draft waits under its thread's first message: its words, and the files that go with them. `by` says who
+  // wrote the words last: the agent, or the user. `files` (the agent's verb gives them) are the agent's files of
+  // this draft from now on: the ones it left before are let go, and the user's own stay. With no words and no
+  // file there is no draft.
+  function putDraft(channel, root, text, by, files) {
+    const gone = [];
+    const d = patch((v) => {
+      const k = `${channel}/${root}`, had = (v.drafts[k] && v.drafts[k].files) || [];
+      const keep = files ? [...had.filter((f) => f.by !== 'agent'), ...files] : had;
+      if (files && keep.length > ATTACH_N) throw fail(409, `a message takes ${ATTACH_N} files at most, and ${keep.length - files.length} of the user's own wait in this draft`);
+      if (files) gone.push(...had.filter((f) => f.by === 'agent'));
+      if (!text && !keep.length) { delete v.drafts[k]; return null; }
+      return (v.drafts[k] = { text: String(text).slice(0, TEXT_MAX), by: by === 'agent' ? 'agent' : 'user', at: text ? Date.now() : 0, ...(keep.length ? { files: keep } : {}) });
     });
+    unkeep(gone);
+    return shown(d);
   }
-  const stateOf = (channel, root) => { const v = readLocal(), k = `${channel}/${root}`; return { draft: v.drafts[k] || null, following: !!v.follows[k] }; };
+  // The draft is over (it was sent): its words and its files are let go.
+  function dropDraft(channel, root) { unkeep(patch((v) => { const k = `${channel}/${root}`, d = v.drafts[k]; delete v.drafts[k]; return d ? d.files : []; })); }
+  // A draft as a view gets it: of a file its name, its size, whether it is a picture and who attached it.
+  const shown = (d) => (d ? { text: d.text, by: d.by, at: d.at, ...(d.files && d.files.length ? { files: d.files.map((f) => ({ id: f.id, name: f.name, size: f.size, image: shape.INLINE.test(f.type), by: f.by })) } : {}) } : null);
+  const stateOf = (channel, root) => { const v = readLocal(), k = `${channel}/${root}`; return { draft: shown(v.drafts[k]), following: !!v.follows[k] }; };
+
+  // ---- the files of a draft ----
+  // Each is one file in ctx.dataDir/files, under a name made here (never the user's), readable only by the user.
+  // The draft's record names them: { id, name, size, type, by, at }. `type` is what the bytes are (kindOf).
+  const FID = /^[a-f0-9]{32}$/;
+  const filesDir = () => { const d = path.join(ctx.dataDir, 'files'); fs.mkdirSync(d, { recursive: true, mode: 0o700 }); return d; };
+  const fileAt = (id) => path.join(filesDir(), id);
+  function unkeep(list) { for (const f of list || []) { try { fs.unlinkSync(fileAt(f.id)); } catch {} } }
+  const FULL = `a message takes ${ATTACH_N} files at most`;
+  const tooBig = (name, size) => `${name} is ${mb(size) === mb(ATTACH_MAX) ? 'over ' : ''}${mb(size)}: a file here is ${mb(ATTACH_MAX)} at most`;
+  // Where a draft waits, as a request names it: a conversation and, for a reply, its thread's first message.
+  function spot(q) {
+    const channel = chanOf(q);
+    if (q.ts == null || q.ts === '') return { channel, root: CH, k: `${channel}/${CH}` };
+    const ts = tsOf(q.ts);
+    if (!ts) throw fail(400, 'ts: the timestamp of the thread\'s first message');
+    return { channel, root: ts, k: `${channel}/${ts}` };
+  }
+  // Whether the token may hand a file to Slack: files:write, which a token made before this was not asked for.
+  // Slack is asked again before it is refused: the scope may have been added a moment ago.
+  async function canAttach() {
+    await auth();
+    if (S.scopes() && !S.scopes().includes('files:write')) await auth(true);
+    if (S.scopes() && !S.scopes().includes('files:write')) throw fail(403, NO_FILES, { slack: 'missing_scope', needed: 'files:write' });
+  }
+  // A file on its way from a pane, a piece at a time: id → { k, name, size, got, at }. It is `<id>.part` until
+  // its last piece came; one that stopped coming is let go after ten minutes.
+  const ups = new Map();
+  const partAt = (id) => `${fileAt(id)}.part`;
+  const dropUp = (id) => { ups.delete(id); try { fs.unlinkSync(partAt(id)); } catch {} };
+  // One piece: { name, size, at, data (base64), up? }. The first has no `up` and is answered with one; the last
+  // makes the file one of the draft's → { up, got, draft? }.
+  function attachPart(k, body) {
+    const now = Date.now();
+    for (const [id, u] of ups) if (now - u.at > 600000) dropUp(id);
+    const data = typeof body.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(body.data) ? Buffer.from(body.data, 'base64') : null;
+    if (!data || !data.length || data.length > PART + 20480) throw fail(400, 'need data: a piece of the file, in base64');
+    let id = body.up, u;
+    if (id == null) {
+      const size = Number(body.size), name = nameOf(body.name);
+      if (!Number.isSafeInteger(size) || size < 1) throw fail(400, `${name} is empty`);
+      if (size > ATTACH_MAX) throw fail(413, tooBig(name, size));
+      const has = ((readLocal().drafts[k] || {}).files || []).length + [...ups.values()].filter((x) => x.k === k).length;
+      if (has >= ATTACH_N) throw fail(409, FULL);
+      if (ups.size >= 3 * ATTACH_N) throw fail(429, 'too many files are on their way: wait for one to arrive');
+      id = crypto.randomBytes(16).toString('hex');
+      ups.set(id, u = { k, name, size, got: 0, at: now });
+      fs.writeFileSync(partAt(id), '', { mode: 0o600 });
+    } else {
+      u = FID.test(String(id)) ? ups.get(id) : null;
+      if (!u || u.k !== k) throw fail(409, 'this file is no longer on its way: attach it again');
+    }
+    if (Number(body.at) !== u.got || u.got + data.length > u.size) { dropUp(id); throw fail(409, 'the pieces of the file did not come in order: attach it again'); }
+    fs.appendFileSync(partAt(id), data);
+    u.got += data.length; u.at = now;
+    if (u.got < u.size) return { up: id, got: u.got };
+    ups.delete(id);
+    try {
+      const head = Buffer.alloc(16), fd = fs.openSync(partAt(id), 'r');
+      try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
+      fs.renameSync(partAt(id), fileAt(id));
+      const rec = { id, name: u.name, size: u.size, type: kindOf(head), by: 'user', at: Date.now() };
+      const d = patch((v) => {
+        const cur = v.drafts[k] || (v.drafts[k] = { text: '', by: 'user', at: 0 });
+        if ((cur.files || []).length >= ATTACH_N) throw fail(409, FULL);
+        cur.files = [...(cur.files || []), rec];
+        return cur;
+      });
+      return { up: id, got: u.size, draft: shown(d) };
+    } catch (e) { for (const f of [partAt(id), fileAt(id)]) { try { fs.unlinkSync(f); } catch {} } throw e; }
+  }
+  // A file the agent's verb names, read here: the server runs as the user, on the machine the agent's terminal is
+  // on. Only a picture or a PDF, by its first bytes whatever its name says, and no larger than a pane's.
+  function readFor(cwd, p) {
+    if (!path.isAbsolute(p) && !cwd) throw fail(400, `--file ${p}: not an absolute path`);
+    const file = path.resolve(cwd || '/', p), no = (why) => fail(400, `--file ${p}: ${why}`);
+    let st, bytes;
+    try { st = fs.statSync(file); } catch (e) { throw no(e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'no such file' : 'it cannot be read'); }
+    if (!st.isFile()) throw no('not a file');
+    if (!st.size) throw no('the file is empty');
+    if (st.size > ATTACH_MAX) throw no(`${mb(st.size)}: a file that goes with a draft is ${mb(ATTACH_MAX)} at most`);
+    try { bytes = fs.readFileSync(file); } catch { throw no('it cannot be read'); }
+    const type = kindOf(bytes);
+    if (type === OCTET) throw no('only a picture (png, jpeg, gif, webp) or a PDF goes with a draft');
+    return { name: nameOf(path.basename(file)), bytes, type };
+  }
+  // The agent's draft with its files: they are kept first, and let go again when the draft does not take them.
+  function draftWith(channel, root, text, read) {
+    const recs = read.map((f) => { const id = crypto.randomBytes(16).toString('hex'); fs.writeFileSync(fileAt(id), f.bytes, { mode: 0o600 }); return { id, name: f.name, size: f.bytes.length, type: f.type, by: 'agent', at: Date.now() }; });
+    try { return putDraft(channel, root, text, 'agent', recs); } catch (e) { unkeep(recs); throw e; }
+  }
+  // The files of the draft that waits there, which must be the ones the pane showed when the user confirmed
+  // (`ids`, in order): a file added or taken away meanwhile, on another device, is not sent unseen.
+  function attached(k, ids) {
+    const list = (readLocal().drafts[k] || {}).files || [];
+    if (list.length !== ids.length || list.some((f, i) => f.id !== ids[i])) throw fail(409, 'not sent: the files of this draft changed since it was read. Look at it again, then send it');
+    return list;
+  }
+  const idsOf = (body) => (Array.isArray(body.files) ? body.files.map(String) : []);
+  // The words and the files of a draft as ONE message, in the conversation or (`root`) in a thread. Each file's
+  // bytes go to the address Slack gives for them (files.getUploadURLExternal), and files.completeUploadExternal
+  // makes the message of them, with the words as they would go alone (said): as `blocks` when there is
+  // formatting or a person named in them, else as `initial_comment`. Never both: Slack ignores the blocks when
+  // there is a comment. → the message's ts, when Slack says it (it is in the file's own record, or nowhere).
+  async function sendWith(channel, root, text, list) {
+    await canAttach();
+    const up = [];
+    for (const f of list) {
+      let bytes;
+      try { bytes = fs.readFileSync(fileAt(f.id)); } catch { throw fail(409, `not sent: ${f.name} is no longer kept here. Remove it and attach it again`); }
+      const t = await S.call('files.getUploadURLExternal', { filename: f.name, length: bytes.length });
+      await S.upload(t.upload_url, bytes);
+      up.push({ id: String(t.file_id), title: f.name });
+    }
+    const m = text ? await said(text) : {};
+    const d = await S.call('files.completeUploadExternal', { files: up, channel_id: channel, ...(root ? { thread_ts: root } : {}), ...(m.blocks ? { blocks: m.blocks } : m.text ? { initial_comment: m.text } : {}) });
+    const sh = ((d.files || [])[0] || {}).shares || {}, at = (sh.public && sh.public[channel]) || (sh.private && sh.private[channel]) || [];
+    return { ts: at[0] && at[0].ts ? String(at[0].ts) : null };
+  }
+  // What is kept of files is let go when nothing needs it: a file no draft names (a piece that never became
+  // whole, a server that stopped between two writes) and the files of a draft nobody touched in a month (its
+  // words stay). Looked at when the plugin starts and a few times a day.
+  function sweep() {
+    const now = Date.now(), gone = [];
+    for (const [id, u] of ups) if (now - u.at > 600000) dropUp(id);
+    const v = readLocal();
+    for (const [k, d] of Object.entries(v.drafts)) {
+      if (!d.files || !d.files.length || now - age(d) < ATTACH_DAYS * 86400000) continue;
+      gone.push(...d.files); delete d.files;
+      if (!d.text) delete v.drafts[k];
+    }
+    if (gone.length) { writeLocal(v); unkeep(gone); }
+    const named = new Set(Object.values(v.drafts).flatMap((d) => (d.files || []).map((f) => f.id)));
+    let names = [];
+    try { names = fs.readdirSync(path.join(ctx.dataDir, 'files')); } catch { return; }
+    for (const n of names) {
+      if (named.has(n) || ups.has(n.replace(/\.part$/, ''))) continue;
+      // One written a moment ago is about to be named (the agent's verb keeps the file, then the draft).
+      try { const f = path.join(ctx.dataDir, 'files', n); if (now - fs.statSync(f).mtimeMs > 60000) fs.unlinkSync(f); } catch {}
+    }
+  }
+  try { sweep(); } catch (e) { ctx.log.warn(`files of drafts: not tidied (${e.code || 'failed'})`); }
+  const sweeper = setInterval(() => { try { sweep(); } catch {} }, 6 * 3600000);
+  if (sweeper.unref) sweeper.unref();
 
   // ---- lists: search hits, dressed with who wrote them and where ----
   async function dress(rows) {
@@ -391,13 +574,14 @@ function make(ctx) {
     try {
       const me = await auth(fresh);
       const p = await person(me.id).catch(() => null), have = S.scopes();
-      return { ok: true, user: (p && p.name !== me.id && p.name) || me.user, team: me.team, url: me.url, missing: have ? NEEDED.filter((x) => !have.includes(x)) : [] };
+      // `attach`: what a draft takes of files, for the pane to say before it sends one.
+      return { ok: true, user: (p && p.name !== me.id && p.name) || me.user, team: me.team, url: me.url, missing: have ? NEEDED.filter((x) => !have.includes(x)) : [], attach: { max: ATTACH_N, size: ATTACH_MAX, part: PART } };
     } catch (e) { return { ok: false, reason: e.slack || 'error', error: e.message }; }
   }
 
   return {
-    health, getThread, putDraft, channelId, convFull, naming,
-    stop() { stopped = true; clearTimeout(timer); },
+    health, getThread, putDraft, channelId, convFull, naming, canAttach, readFor, draftWith,
+    stop() { stopped = true; clearTimeout(timer); clearInterval(sweeper); },
     routes(router) {
       // The views ask first, and say what to do when there is no token or Slack refuses it.
       router.get('/status', ({ query }) => health(!!query.fresh));
@@ -425,16 +609,53 @@ function make(ctx) {
         return { draft: putDraft(t.channel, t.ts, text.trim() ? text : '', 'user') };
       });
       // A reply in the thread, as the user. It needs the view's word that the user confirmed it, and a browser
-      // behind the request (fromPane).
+      // behind the request (fromPane). `files`: the ids of the draft's files, as the pane showed them: they go
+      // with the words as one message (sendWith), and the words may then be none.
       router.post('/send', async ({ body, req }) => {
-        const t = target(body), text = words(body.text);
+        const t = target(body), ids = idsOf(body), text = words(body.text, 'text', ids.length > 0);
         if (body.confirm !== true) throw fail(428, 'not sent: a reply is posted only after the user confirmed it');
         fromPane(req, 'a reply is posted');
-        const th = await getThread(t.channel, t.ts);
-        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, ...(await said(text)) });
-        putDraft(t.channel, th.root, '', 'user');
+        const th = await getThread(t.channel, t.ts), list = attached(`${t.channel}/${th.root}`, ids);
+        const d = list.length ? await sendWith(t.channel, th.root, text, list) : await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, ...(await said(text)) });
+        dropDraft(t.channel, th.root);
         threads.drop(`${t.channel}/`); chans.drop(`${t.channel}/`);
-        return { ok: true, ts: d.ts || null };
+        return { ok: true, ts: d.ts || null, ...(list.length ? { files: list.length } : {}) };
+      });
+
+      // A file for the draft of a reply ({ channel, ts }) or of a message to the channel ({ channel }), from the
+      // pane: pasted, dropped or picked there, and sent a piece at a time (attachPart). Only a browser attaches
+      // this way; an agent names a file with its verb (`--file`), and only a picture or a PDF. A token that
+      // may not hand files to Slack is told so here, before anything is kept.
+      router.post('/attach', async ({ body, req }) => {
+        const s = spot(body);
+        fromPane(req, 'a file is attached');
+        if (body.up == null) await canAttach();
+        return attachPart(s.k, body);
+      });
+      // { channel, ts?, id }: the file is taken off the draft and let go.
+      router.post('/detach', ({ body }) => {
+        const s = spot(body), id = String(body.id || '');
+        const out = patch((v) => {
+          const d = v.drafts[s.k], f = d && (d.files || []).find((x) => x.id === id);
+          if (!f) return { gone: [], d };
+          d.files = d.files.filter((x) => x !== f);
+          if (!d.files.length) delete d.files;
+          if (!d.text && !d.files) delete v.drafts[s.k];
+          return { gone: [f], d: v.drafts[s.k] };
+        });
+        unkeep(out.gone);
+        return { draft: shown(out.d) };
+      });
+      // A picture of the draft, for the pane that shows the draft: ?channel=…&ts=…&id=…. Only a picture, and
+      // only as one: a file of another kind is a name in the pane and its bytes go nowhere but to Slack.
+      router.get('/attached', ({ query, res }) => {
+        const s = spot(query), id = String(query.id || ''), f = FID.test(id) && ((readLocal().drafts[s.k] || {}).files || []).find((x) => x.id === id);
+        if (!f) throw fail(404, 'this draft has no such file');
+        if (!shape.INLINE.test(f.type)) throw fail(415, 'not a picture');
+        let size;
+        try { size = fs.statSync(fileAt(id)).size; } catch { throw fail(404, 'the file is no longer kept here'); }
+        res.writeHead(200, { 'content-type': f.type, 'content-length': size, 'content-disposition': 'inline', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600' });
+        fs.createReadStream(fileAt(id)).on('error', () => res.destroy()).pipe(res);
       });
 
       // How the words of a draft will look in Slack: the blocks /send and /channel/send would post for them, and
@@ -472,13 +693,14 @@ function make(ctx) {
       });
       // A message to the channel itself, as the user: the same two guards as a reply.
       router.post('/channel/send', async ({ body, req }) => {
-        const channel = chanOf(body), text = words(body.text);
+        const channel = chanOf(body), ids = idsOf(body), text = words(body.text, 'text', ids.length > 0);
         if (body.confirm !== true) throw fail(428, 'not sent: a message is posted only after the user confirmed it');
         fromPane(req, 'a message is posted');
-        const d = await S.call('chat.postMessage', { channel, ...(await said(text)) });
-        putDraft(channel, CH, '', 'user');
+        const list = attached(`${channel}/${CH}`, ids);
+        const d = list.length ? await sendWith(channel, null, text, list) : await S.call('chat.postMessage', { channel, ...(await said(text)) });
+        dropDraft(channel, CH);
         chans.drop(`${channel}/`);
-        return { ok: true, ts: d.ts || null };
+        return { ok: true, ts: d.ts || null, ...(list.length ? { files: list.length } : {}) };
       });
 
       // A reaction of the user's on a message: { channel, ts, name, on }. Put or taken back by a tap in the
@@ -621,11 +843,25 @@ let live = null;
 exports.routes = (router, ctx) => { live = make(ctx); live.routes(router); };
 exports.dispose = () => { if (live) live.stop(); live = null; };
 
-// aimeros slack thread <permalink> | channel <name | id | link> | draft <permalink | channel> "<text>" | inbox |
-// search <words>. A draft is left in the pane of the thread, or of the channel, for the user to read, change and
-// send: this command never posts, and it has no verb that reacts. Its text is Markdown, kept as it was given.
+// aimeros slack thread <permalink> | channel <name | id | link> | draft <permalink | channel> "<text>" [--file
+// <path>]… | inbox | search <words>. A draft is left in the pane of the thread, or of the channel, for the user to
+// read, change and send: this command never posts, and it has no verb that reacts. Its text is Markdown, kept
+// as it was given. Each --file is a picture or a PDF that goes with it: read here, kept with the draft.
 const CHANNEL_HELP = '  the channel: its name (deploys, or "#deploys" in quotes), its id (C…, D… for a direct message), or its link in Slack';
-exports.cli = async (verb, { args }, ctx) => {
+exports.cli = async (verb, { args, cwd }, ctx) => {
+  // --file <path> (or --file=<path>), as often as there are files: taken out of a draft's words.
+  const paths = [];
+  if (verb === 'draft') {
+    const rest = [];
+    for (let i = 0; i < args.length; i++) {
+      const m = /^--file(?:=(.*))?$/.exec(args[i]);
+      if (!m) { rest.push(args[i]); continue; }
+      const p = m[1] != null ? m[1] : args[++i];
+      if (!p) throw ctx.fail(400, `${USAGE.draft}\n  --file needs a path: a picture or a PDF that goes with the draft`);
+      paths.push(p);
+    }
+    args = rest;
+  }
   if (verb === 'inbox') {
     if (args.length) throw ctx.fail(400, 'aimeros slack inbox');
     return { open: { view: 'inbox', params: {} } };
@@ -646,7 +882,14 @@ exports.cli = async (verb, { args }, ctx) => {
   if (verb === 'thread' && args.length !== 1) throw ctx.fail(400, `${USAGE.thread}\n${PERMALINK}`);
   if (verb === 'thread') return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(link.ts) } } };
   const text = args.slice(1).join(' ').replace(/\r\n?/g, '\n').trim();
-  if (!text) throw ctx.fail(400, `${USAGE.draft}\n  the text is the ${link ? 'reply' : 'message'} to propose, in Markdown`);
+  if (!text && !paths.length) throw ctx.fail(400, `${USAGE.draft}\n  the text is the ${link ? 'reply' : 'message'} to propose, in Markdown`);
+  if (paths.length > ATTACH_N) throw ctx.fail(400, `a message takes ${ATTACH_N} files at most`);
+  // The files are read before anything is kept: one that is not there, or not a picture, leaves no draft.
+  const read = paths.map((p) => live.readFor(cwd, p));
+  if (read.length) await live.canAttach();
+  // The agent's files of the draft are these from now on, none included.
+  const put = (channel, root) => live.draftWith(channel, root, text, read);
+  const withFiles = read.length ? ` with ${read.length === 1 ? 'a file' : `${read.length} files`} (${read.map((f) => f.name).join(', ')})` : '';
   if (text.length > TEXT_MAX) throw ctx.fail(400, `the draft is over ${TEXT_MAX} characters`);
   // What the draft will do when the user sends it: who it notifies, and each @ that stays text.
   const n = await live.naming(text), pings = Object.values(n.users);
@@ -654,12 +897,12 @@ exports.cli = async (verb, { args }, ctx) => {
   const told = [...(pings.length ? [`It names ${pings.map((p) => `@${p}`).join(', ')}: they are notified when the user sends it.`] : []), ...n.notes.map((x) => `${x.text} stays text and notifies no one: ${WHY[x.why](x)}.`)];
   if (chan) {
     const id = chan.id || await live.channelId(chan.name), c = await live.convFull(id);   // a conversation that is not there has no draft
-    live.putDraft(id, CH, text, 'agent');
-    return { open: { view: 'channel', params: { channel: id } }, out: [`Draft left in the pane of ${c.label}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
+    put(id, CH);
+    return { open: { view: 'channel', params: { channel: id } }, out: [`Draft left in the pane of ${c.label}${withFiles}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
   }
   const th = await live.getThread(link.channel, link.thread || link.ts);
-  live.putDraft(link.channel, th.root, text, 'agent');
-  return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(th.root) } }, out: [`Draft left in the pane of the thread in ${th.channel.label}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
+  put(link.channel, th.root);
+  return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(th.root) } }, out: [`Draft left in the pane of the thread in ${th.channel.label}${withFiles}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
 };
 
 // Settings → Plugins: whose token it is, or what is wrong with it.

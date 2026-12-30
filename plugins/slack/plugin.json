@@ -117,8 +117,8 @@
           "description": "Open a channel (or a direct message) as a conversation, the newest messages at the bottom"
         },
         "draft": {
-          "usage": "aimeros slack draft <permalink | channel> \"<text>\"",
-          "description": "Leave a reply in a thread's pane, or a message in a channel's, for the user to edit and send. The text is Markdown. It never posts."
+          "usage": "aimeros slack draft <permalink | channel> \"<text>\" [--file <path>]…",
+          "description": "Leave a reply in a thread's pane, or a message in a channel's, for the user to edit and send. The text is Markdown; each --file is a picture or a PDF that goes with it. It never posts."
         },
         "inbox": {
           "usage": "aimeros slack inbox",

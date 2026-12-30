@@ -13,6 +13,7 @@ aimeros slack thread https://acme.slack.com/archives/C0123ABCD/p1700000000123456
 aimeros slack draft  https://acme.slack.com/archives/C0123ABCD/p1700000000123456 "Thanks, fixed in #482."   # a reply in that thread
 aimeros slack draft  deploys "Shipping v2.4.3 at noon."            # a message to the channel
 aimeros slack draft  deploys "$(cat update.md)"                    # a longer one, written in Markdown in a file
+aimeros slack draft  deploys "The graph after the fix:" --file p95.png   # with a picture; --file may repeat
 aimeros slack inbox                                 # mentions, unread direct messages, bookmarked messages
 aimeros slack search "from:@ines after:2031-03-01 timeout"
 ```
@@ -22,6 +23,11 @@ aimeros slack search "from:@ines after:2031-03-01 timeout"
 - **`draft` never posts.** It leaves your text in the box of the pane (the thread's for a permalink, the channel's for a channel) and opens the pane. The user reads it, changes it and sends it themselves, after a confirmation. You cannot send a reply or a message, and there is no way around that: do not look for one. Say in the chat that a draft is waiting.
 - **You cannot react.** Reactions are the user's own taps in the pane; there is no verb for them.
 - A draft replaces the one that was waiting there. Write it as the user would say it, in their language.
+- **A picture with a draft: `--file <path>`**, once per file (`--file a.png --file b.pdf`), ten at most. It goes with the text as one message when the user sends it, and the pane shows it beside the text, with a ✕ to take it off.
+  - Only a picture (png, jpeg, gif, webp) or a PDF, 20 MB at most each. It is read when you run the verb, from the path as your terminal sees it (relative to where you are), and a copy waits with the draft: the file can change or go afterwards.
+  - Your next draft there replaces your files as it replaces your text: name again the ones that should stay. Files the user attached themselves stay.
+  - A draft can be files alone: `aimeros slack draft deploys --file shot.png`.
+  - "the token lacks the scope files:write": the user adds that scope to their Slack app (Settings → Plugins → Slack says how). Leave the draft without the file and tell them.
 - **Write a draft in Markdown.** It is posted as Slack's own formatted text, and the pane shows the user how it will look before they send it.
   - `**bold**`, `*italic*` or `_italic_`, `~~strike~~`, `` `code` ``, a block of code between two ` ``` ` lines, a quote (`> ` at the start of a line).
   - A link with a name is `[the runbook](https://…)`. A bare address is a link too, and a `:shortcode:` is its emoji, the workspace's own included.

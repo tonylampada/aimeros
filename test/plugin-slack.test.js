@@ -1,7 +1,7 @@
 // The Slack plugin (plugins/slack): what names a message and a channel, Slack's mrkdwn made HTML, its emoji,
 // its formatted text (a draft's Markdown as it is posted and as it is shown; plugin-slack-markdown.test.js has
 // the conversion itself), Slack's answers made plain, and its routes (a thread, a channel, reactions), CLI
-// verbs, drafts, followed threads and health against a stand-in for Slack's Web API
+// verbs, drafts and the files that go with them, followed threads and health against a stand-in for Slack's Web API
 // (test/fixtures/slack/fake-slack.js). The workspace, the people and every word are made up; nothing reaches
 // the network, and nothing is ever posted to a real Slack.
 const test = require('node:test');
@@ -274,11 +274,11 @@ test('shape: a conversation and a search hit', () => {
 
 // ---------- the backend, in this process: its routes, its verbs, its poller ----------
 const url = (q = '') => new URL('http://x/' + q);
-function manager({ token = true } = {}) {
+// `state`: a folder that is already there (what an earlier run of the server left).
+function manager({ token = true, state = null } = {}) {
   for (const old of managers.splice(0)) old.close();   // a test that failed left its poller running
   slack.reset();
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-'));
-  made.push(state);
+  if (!state) { state = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-')); made.push(state); }
   const store = require('../lib/store').open(state);
   const pushed = [], told = [], logged = [];
   const log = (...a) => logged.push(a.join(' '));
@@ -297,8 +297,19 @@ function manager({ token = true } = {}) {
   const get = (rest, q = '') => P.handle('slack', 'GET', rest, { url: url(q), body: {} });
   const post = (rest, body, origin = 'http://x') => P.handle('slack', 'POST', rest, { url: url(), body, req: { headers: origin ? { origin } : {} } });
   const local = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'plugins', 'slack', 'local.json'), 'utf8')); } catch { return {}; } };
-  return { P, get, post, pushed, told, logged, state, local };
+  // The files this machine keeps for drafts: their names in ctx.dataDir/files.
+  const kept = () => { try { return fs.readdirSync(path.join(state, 'plugins', 'slack', 'files')).sort(); } catch { return []; } };
+  return { P, get, post, pushed, told, logged, state, local, kept };
 }
+// A file handed over the way a pane does it: in pieces, each in base64, the first answered with what names the rest.
+async function attach(post, where, name, bytes, part = 700 * 1024) {
+  let r = null;
+  for (let at = 0; at < bytes.length; at += part) r = await post('attach', { ...where, name, size: bytes.length, at, data: bytes.subarray(at, at + part).toString('base64'), ...(r ? { up: r.up } : {}) });
+  return r;
+}
+// Made-up files: a picture of `n` bytes (the stand-in's pixel, then filler), a page, and words.
+const png = (n = fake.PNG.length) => Buffer.concat([fake.PNG, Buffer.alloc(n - fake.PNG.length, 7)]);
+const PDF = Buffer.from('%PDF-1.4\n% a made-up page\n%%EOF\n'), TXT = Buffer.from('rollback at 14:05\n');
 const called = (method) => slack.calls.filter((c) => c.method === method);
 const THREAD = `?channel=C0DEPLOYS&ts=p1900000000000100`;
 
@@ -321,7 +332,7 @@ test('the manifest holds: settings, views, the link it takes, its verbs, its set
   for (const no of ['https://slack.com/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/archives/x-files', 'https://acme.slack.com/archives/C0DEPLOYS/1900000000', 'https://app.slack.com/client/T0ACME', 'https://app.slack.com/client/T0ACME/browse-channels', 'https://acme.slack.com.evil.example/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/files/U0/F0/x.png']) assert.strictEqual(hit(no), null, no);
   // The setup notes carry a manifest with exactly the scopes the plugin uses.
   const setup = fs.readFileSync(path.join(dir, 'SETUP.md'), 'utf8'), scopes = [...setup.matchAll(/^ {6}- ([a-z:]+)$/gm)].map((x) => x[1]);
-  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write']);
+  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write']);
   for (const sc of scopes) assert.ok(setup.includes(`\`${sc}\``), `${sc} is in the table of what each scope is for`);
   assert.match(fs.readFileSync(path.join(dir, 'backend.js'), 'utf8'), new RegExp(`NEEDED = \\[${scopes.map((s) => `'${s}'`).join(', ')}\\]`), 'the same list the health check asks for');
 });
@@ -344,18 +355,22 @@ test('health: no token, a bot token, a token Slack refuses, a missing scope, and
   P.setSettings('slack', { token: slack.token });
   h = await P.health('slack');
   assert.deepStrictEqual(h, { ok: true, text: 'Connected as Robin Vale in acme', hint: null, detail: 'acme.slack.com · the token is kept on this machine and never sent to a browser' });
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read', 'emoji:read', 'reactions:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read', 'emoji:read', 'reactions:write', 'files:write'];
   h = await P.health('slack');
   assert.strictEqual(h.ok, false);
   assert.strictEqual(h.title, 'The token lacks the scopes search:read, chat:write');
   assert.match(h.detail, /^Connected as Robin Vale in acme\. .*User Token Scopes, reinstall/);
   // A token made before the plugin showed the workspace's emoji and took reactions: it says which to add.
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write', 'files:write'];
   h = await P.health('slack');
   assert.deepStrictEqual([h.ok, h.text, h.title], [false, 'Connected as Robin Vale in acme, but the token lacks 2 scopes', 'The token lacks the scopes emoji:read, reactions:write']);
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'reactions:write', 'chat:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'reactions:write', 'chat:write', 'files:write'];
   h = await P.health('slack');
   assert.deepStrictEqual([h.text, h.title], ['Connected as Robin Vale in acme, but the token lacks a scope', 'The token lacks the scope emoji:read']);
+  // A token made before a draft could carry a file.
+  slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'files:write');
+  h = await P.health('slack');
+  assert.deepStrictEqual([h.ok, h.title], [false, 'The token lacks the scope files:write']);
   slack.mode.scopes = null; slack.mode.invalid = true;
   assert.match((await P.health('slack')).title, /Slack does not know this token/);
   P.close();
@@ -934,6 +949,307 @@ test('investigate from a channel: the reference names the channel\'s pane', asyn
 });
 
 // ---------- on a real server: over HTTP, with the `aimeros` command ----------
+// ---------- the files of a draft ----------
+const HERE = { channel: 'C0DEPLOYS', ts: fake.ROOT }, DRAFT = `C0DEPLOYS/${fake.ROOT}`;
+test('a draft takes files: pieces from the pane become a file kept on this machine for the user alone; taken off, it is gone', async () => {
+  const { P, get, post, local, kept, state } = manager();
+  const shot = png(1600 * 1024);   // three pieces
+  let r = await post('attach', { ...HERE, name: 'shot.png', size: shot.length, at: 0, data: shot.subarray(0, 700 * 1024).toString('base64') });
+  assert.deepStrictEqual([/^[a-f0-9]{32}$/.test(r.up), r.got, r.draft], [true, 700 * 1024, undefined], 'not the draft\'s until its last piece came');
+  assert.deepStrictEqual([kept(), local().drafts], [[`${r.up}.part`], undefined]);
+  r = await attach(post, HERE, '../../etc/Deploy log\n.png', shot);
+  assert.deepStrictEqual(r.draft, { text: '', by: 'user', at: 0, files: [{ id: r.up, name: 'Deploy log.png', size: shot.length, image: true, by: 'user' }] }, 'a name is its last part, with nothing in it that acts');
+  const dir = path.join(state, 'plugins', 'slack', 'files'), file = path.join(dir, r.up);
+  assert.ok(fs.readFileSync(file).equals(shot), 'the bytes as they were sent');
+  assert.deepStrictEqual([fs.statSync(file).mode & 0o777, fs.statSync(dir).mode & 0o777, fs.statSync(path.join(state, 'plugins', 'slack', 'local.json')).mode & 0o777], [0o600, 0o700, 0o600]);
+  assert.ok(!path.resolve(dir).startsWith(ROOT + path.sep) && !fs.existsSync(path.join(ROOT, 'plugins', 'slack', 'files')), 'under the server\'s state, never in the repo');
+  // The words and the files are one draft: both are what a pane is told, on any device.
+  await post('draft', { ...HERE, text: 'Look at this.' });
+  await attach(post, HERE, 'page.pdf', PDF);
+  const notes = await attach(post, HERE, 'notes.txt', TXT);
+  let s = await get('thread/state', `?channel=C0DEPLOYS&ts=${slack.ROOT}`);
+  assert.deepStrictEqual([s.draft.text, s.draft.by, s.draft.files.map((f) => [f.name, f.size, f.image, f.by])], ['Look at this.', 'user', [['Deploy log.png', shot.length, true, 'user'], ['page.pdf', PDF.length, false, 'user'], ['notes.txt', TXT.length, false, 'user']]]);
+  assert.deepStrictEqual((await get('thread', THREAD)).draft.files.length, 3);
+  assert.ok(!JSON.stringify(s).includes(state) && !('type' in s.draft.files[0]), 'a view learns no path');
+  assert.deepStrictEqual(local().drafts[DRAFT].files.map((f) => f.type), ['image/png', 'application/pdf', 'application/octet-stream'], 'what a file is, by its first bytes');
+  // The words emptied: the files still wait. A file's kind is not its name's word.
+  assert.deepStrictEqual((await post('draft', { ...HERE, text: ' ' })).draft.files.length, 3);
+  const liar = await attach(post, HERE, 'innocent.png', Buffer.from('<script>alert(1)</script>'));
+  assert.strictEqual(liar.draft.files[3].image, false);
+  // Taken off: gone from the draft and from the disk. The last one takes the draft with it.
+  r = await post('detach', { ...HERE, id: notes.up });
+  assert.deepStrictEqual([r.draft.files.length, kept().includes(notes.up)], [3, false]);
+  assert.deepStrictEqual((await post('detach', { ...HERE, id: 'nope' })).draft.files.length, 3, 'one that is not there changes nothing');
+  for (const f of r.draft.files) r = await post('detach', { ...HERE, id: f.id });
+  assert.deepStrictEqual([r.draft, local().drafts, kept().filter((n) => !n.endsWith('.part'))], [null, {}, []]);
+  // The channel's own draft has its files too, apart from a thread's.
+  r = await attach(post, { channel: 'C0DEPLOYS' }, 'shot.png', png());
+  assert.deepStrictEqual([(await get('channel/state', '?channel=C0DEPLOYS')).draft.files.length, (await get('channel', '?channel=C0DEPLOYS')).draft.files[0].id, (await get('thread/state', `?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft], [1, r.up, null]);
+  assert.deepStrictEqual(slack.uploads, [], 'nothing went to Slack');
+  P.close();
+});
+
+test('a draft\'s files have limits, said when they are hit: how many, how large, whole and in order, and only from the pane', async () => {
+  const { P, post, local, kept } = manager();
+  await assert.rejects(() => post('attach', { ...HERE, name: 'shot.png', size: 9, at: 0, data: png().subarray(0, 9).toString('base64') }, null), { status: 403, message: 'not sent: a file is attached from the pane, by the user' });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'huge.png', size: 20 * 1024 * 1024 + 1, at: 0, data: 'AAAA' }), { status: 413, message: 'huge.png is over 20 MB: a file here is 20 MB at most' });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'big.mov', size: 64 * 1024 * 1024, at: 0, data: 'AAAA' }), { status: 413, message: 'big.mov is 64 MB: a file here is 20 MB at most' });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'nothing.png', size: 0, at: 0, data: 'AAAA' }), { status: 400, message: 'nothing.png is empty' });
+  for (const data of [undefined, '', 'not base64!', png(760 * 1024).toString('base64')]) await assert.rejects(() => post('attach', { ...HERE, name: 'x.png', size: 800 * 1024, at: 0, data }), { status: 400, message: /need data/ });
+  await assert.rejects(() => post('attach', { channel: 'nope', name: 'x.png', size: 3, at: 0, data: 'AAAA' }), { status: 400 });
+  await assert.rejects(() => post('attach', { ...HERE, ts: 'soon', name: 'x.png', size: 3, at: 0, data: 'AAAA' }), { status: 400 });
+  // Pieces out of order, more than was said, or of a file that is not on its way: it is let go, to be sent again.
+  const a = await post('attach', { ...HERE, name: 'a.png', size: 12, at: 0, data: png().subarray(0, 6).toString('base64') });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'a.png', size: 12, at: 9, up: a.up, data: 'AAAA' }), { status: 409, message: /did not come in order/ });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'a.png', size: 12, at: 6, up: a.up, data: 'AAAA' }), { status: 409, message: /no longer on its way/ });
+  const b = await post('attach', { ...HERE, name: 'b.png', size: 8, at: 0, data: png().subarray(0, 6).toString('base64') });
+  await assert.rejects(() => post('attach', { channel: 'C0GEN', name: 'b.png', size: 8, at: 6, up: b.up, data: 'AAAA' }), { status: 409 }, 'a piece goes where its file was going');
+  await assert.rejects(() => post('attach', { ...HERE, name: 'b.png', size: 8, at: 6, up: b.up, data: 'AAAAAAAA' }), { status: 409 });
+  await assert.rejects(() => post('attach', { ...HERE, name: 'c.png', size: 8, at: 0, up: '../../x', data: 'AAAA' }), { status: 409 });
+  assert.deepStrictEqual([kept(), local().drafts], [[], undefined], 'and nothing of them is kept');
+  // Ten files a draft.
+  for (let i = 0; i < 10; i++) await attach(post, HERE, `shot-${i}.png`, png());
+  await assert.rejects(() => attach(post, HERE, 'one-more.png', png()), { status: 409, message: 'a message takes 10 files at most' });
+  assert.deepStrictEqual([local().drafts[DRAFT].files.length, kept().length], [10, 10]);
+  assert.strictEqual((await attach(post, { channel: 'C0GEN' }, 'elsewhere.png', png())).draft.files.length, 1, 'another draft has its own ten');
+  P.close();
+});
+
+test('send with files: the words and the files are ONE message, in the thread, with the formatting and the mention; then the draft and its files are gone', async () => {
+  const { P, get, post, local, kept } = manager();
+  const shot = png(900 * 1024), text = '**Fixed** in [the PR](https://x.example/482), @Ines Calder:\n- the queue\n  - its timeout';
+  await post('draft', { ...HERE, text });
+  const ids = [(await attach(post, HERE, 'after the fix.png', shot)).up, (await attach(post, HERE, 'report.pdf', PDF)).up];
+  const body = { ...HERE, text, files: ids };
+  // The same two guards, and the files the pane showed must be the draft's.
+  await assert.rejects(() => post('send', body), { status: 428 });
+  await assert.rejects(() => post('send', { ...body, confirm: true }, null), { status: 403, message: 'not sent: a reply is posted from the pane, by the user' });
+  for (const files of [undefined, [], [ids[0]], [ids[1], ids[0]], [...ids, 'x']]) await assert.rejects(() => post('send', { ...body, files, confirm: true }), { status: 409, message: 'not sent: the files of this draft changed since it was read. Look at it again, then send it' });
+  assert.deepStrictEqual([slack.uploads, slack.posted, kept().length], [[], [], 2], 'a refusal sends nothing and keeps everything');
+
+  const r = await post('send', { ...body, confirm: true });
+  assert.deepStrictEqual([r.ok, r.files], [true, 2]);
+  assert.strictEqual(slack.posted.length, 1, 'one message');
+  const m = slack.posted[0];
+  assert.deepStrictEqual([m.channel, m.thread_ts, m.text, m.files], ['C0DEPLOYS', slack.ROOT, '', [{ id: 'F0UP001', name: 'after the fix.png', title: 'after the fix.png', size: shot.length }, { id: 'F0UP002', name: 'report.pdf', title: 'report.pdf', size: PDF.length }]]);
+  // The words are the blocks they would be alone: what the preview showed, the mention a real one.
+  assert.deepStrictEqual(m.blocks, (await post('preview', { text })).blocks);
+  assert.deepStrictEqual(m.blocks[0].elements[0].elements.slice(0, 2), [{ type: 'text', text: 'Fixed', style: { bold: true } }, { type: 'text', text: ' in ' }]);
+  assert.ok(JSON.stringify(m.blocks).includes('{"type":"user","user_id":"U0INES"}') && JSON.stringify(m.blocks).includes('"indent":1'));
+  // Slack's three steps, as its reference has them: no comment beside the blocks (it would win), no token with the bytes.
+  assert.deepStrictEqual(called('files.getUploadURLExternal').map((c) => c.params), [{ filename: 'after the fix.png', length: String(shot.length) }, { filename: 'report.pdf', length: String(PDF.length) }]);
+  const done = called('files.completeUploadExternal');
+  assert.deepStrictEqual([done.length, Object.keys(done[0].params).sort(), JSON.parse(done[0].params.files)], [1, ['blocks', 'channel_id', 'files', 'thread_ts'], [{ id: 'F0UP001', title: 'after the fix.png' }, { id: 'F0UP002', title: 'report.pdf' }]]);
+  assert.deepStrictEqual(called('upload').map((c) => [c.auth, c.params.type, c.params.length]), [[false, 'application/octet-stream', shot.length], [false, 'application/octet-stream', PDF.length]]);
+  assert.ok(slack.uploads[0].bytes.equals(shot) && slack.uploads[1].bytes.equals(PDF) && slack.uploads.every((u) => !u.auth && u.done), 'the bytes Slack has are the ones that were attached');
+  assert.strictEqual(called('chat.postMessage').length, 0);
+  assert.deepStrictEqual([local().drafts, kept()], [{}, []], 'sent: the draft and its files are gone from this machine');
+  // The thread, read again, has it: the picture a picture, the page a file.
+  const th = await get('thread', THREAD), last = th.messages[5];
+  assert.deepStrictEqual([th.messages.length, last.mine, last.files.map((f) => [f.id, f.name, f.image]), !!last.rich, th.draft], [6, true, [['F0UP001', 'after the fix.png', true], ['F0UP002', 'report.pdf', false]], true, null]);
+
+  // Words with no formatting go as the comment, escaped as they are alone; a reply's ts still means its thread.
+  slack.calls.length = 0;
+  let one = (await attach(post, HERE, 'x.png', png())).up;
+  await post('send', { channel: 'C0DEPLOYS', ts: '1900000000.000200', text: 'a < b & done', files: [one], confirm: true });
+  assert.deepStrictEqual([slack.posted[1].thread_ts, slack.posted[1].text, slack.posted[1].blocks, slack.posted[1].files.length], [slack.ROOT, 'a &lt; b &amp; done', undefined, 1]);
+  assert.deepStrictEqual(Object.keys(called('files.completeUploadExternal')[0].params).sort(), ['channel_id', 'files', 'initial_comment', 'thread_ts']);
+  // No words at all: the files are the message.
+  one = (await attach(post, HERE, 'y.png', png())).up;
+  await post('send', { ...HERE, text: '', files: [one], confirm: true });
+  assert.deepStrictEqual([slack.posted[2].text, slack.posted[2].blocks, Object.keys(called('files.completeUploadExternal')[1].params).sort()], ['', undefined, ['channel_id', 'files', 'thread_ts']]);
+  await assert.rejects(() => post('send', { ...HERE, text: '', confirm: true }), { status: 400, message: /need text/ }, 'no words and no file is nothing to send');
+  P.close();
+});
+
+test('send with files to a channel; and what Slack refuses keeps the draft and its files for another try', async () => {
+  const { P, post, local, kept, state } = manager();
+  const where = { channel: 'C0DEPLOYS' }, text = 'Shipping at noon, <@U0PRIYA>.';
+  await post('channel/draft', { ...where, text });
+  const id = (await attach(post, where, 'plan.png', png())).up, body = { ...where, text, files: [id], confirm: true };
+  await assert.rejects(() => post('channel/send', { ...body, confirm: false }), { status: 428 });
+  await assert.rejects(() => post('channel/send', body, null), { status: 403, message: 'not sent: a message is posted from the pane, by the user' });
+  await assert.rejects(() => post('channel/send', { ...body, files: [] }), { status: 409 });
+  // Slack does not take the bytes; the workspace takes no files; the formatting is refused: nothing is posted.
+  slack.mode.uploadFails = true;
+  await assert.rejects(() => post('channel/send', body), { status: 502, message: 'Slack did not take the file (500)' });
+  slack.mode.uploadFails = false; slack.mode.noUploads = true;
+  await assert.rejects(() => post('channel/send', body), { status: 403, message: 'the workspace does not take files' });
+  slack.mode.noUploads = false; slack.mode.limited = { 'files.completeUploadExternal': 1 };
+  await assert.rejects(() => post('channel/send', body), { status: 429 });
+  slack.mode.limited = null;
+  assert.deepStrictEqual([slack.posted, local().drafts['C0DEPLOYS/channel'].text, local().drafts['C0DEPLOYS/channel'].files.length, kept()], [[], text, 1, [id]]);
+  await sleep(1100);   // Slack said "not before"
+  const r = await post('channel/send', body);
+  assert.deepStrictEqual([r.ok, slack.posted.length, slack.posted[0].channel, slack.posted[0].thread_ts, slack.posted[0].files.map((f) => f.name)], [true, 1, 'C0DEPLOYS', undefined, ['plan.png']]);
+  assert.ok(JSON.stringify(slack.posted[0].blocks).includes('{"type":"user","user_id":"U0PRIYA"}'), 'a person named by id is a mention with a file too');
+  assert.deepStrictEqual([local().drafts, kept()], [{}, []]);
+  // A file whose bytes are no longer here (the folder was emptied by hand): said, and nothing is posted.
+  const lost = (await attach(post, where, 'lost.png', png())).up;
+  fs.unlinkSync(path.join(state, 'plugins', 'slack', 'files', lost));
+  await assert.rejects(() => post('channel/send', { ...where, text: '', files: [lost], confirm: true }), { status: 409, message: 'not sent: lost.png is no longer kept here. Remove it and attach it again' });
+  assert.strictEqual(slack.posted.length, 1);
+  P.close();
+});
+
+test('files without the scope: everything else works; attaching says which scope is missing and how to add it, and keeps nothing', async () => {
+  const { P, get, post, local, kept } = manager();
+  slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'files:write');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-files-')); made.push(dir);
+  fs.writeFileSync(path.join(dir, 'shot.png'), png());
+  assert.strictEqual((await get('thread', THREAD)).messages.length, 5);
+  assert.strictEqual((await get('channel', '?channel=C0DEPLOYS')).channel.label, '#deploys');
+  await post('draft', { ...HERE, text: 'On it.' });
+  const NO = /^a file needs the scope files:write, which the token lacks: .*User Token Scopes, reinstall the app to the workspace, and paste the token again in Settings → Plugins → Slack if it changed\. Everything else works without it$/;
+  await assert.rejects(() => attach(post, HERE, 'shot.png', png()), (e) => e.status === 403 && NO.test(e.message) && e.needed === 'files:write');
+  await assert.rejects(() => P.cli({ command: 'slack', verb: 'draft', args: ['deploys', 'Look:', '--file', 'shot.png'], cwd: dir, who: {} }), (e) => e.status === 403 && NO.test(e.message));
+  assert.deepStrictEqual([kept(), local().drafts[DRAFT].files, local().drafts['C0DEPLOYS/channel'], slack.uploads], [[], undefined, undefined, []], 'nothing was kept, and no draft was left without its picture');
+  // Words alone still go, and a reaction, as before.
+  assert.strictEqual((await post('send', { ...HERE, text: 'On it.', confirm: true })).ok, true);
+  assert.strictEqual((await post('react', { ...HERE, name: 'tada', on: true })).ok, true);
+  assert.deepStrictEqual([slack.posted.length, slack.reacted.length], [1, 1]);
+  // The scope is added in the app's page: the next file goes, with nothing restarted and no token pasted.
+  slack.mode.scopes = null;
+  const id = (await attach(post, HERE, 'shot.png', png())).up;
+  assert.strictEqual((await post('send', { ...HERE, text: 'Here.', files: [id], confirm: true })).files, 1);
+  // A draft with a file that waited while the scope was taken away: sending says it, and keeps the draft.
+  const again = (await attach(post, HERE, 'again.png', png())).up;
+  slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'files:write');
+  await assert.rejects(() => post('send', { ...HERE, text: '', files: [again], confirm: true }), (e) => e.status === 403 && NO.test(e.message));
+  assert.deepStrictEqual([slack.posted.length, kept()], [2, [again]]);
+  P.close();
+});
+
+test('the verb: --file leaves a picture or a PDF with the draft, read where the agent is; it never posts, and the user\'s own files stay', async () => {
+  const { P, get, post, local, kept, state } = manager();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-files-')); made.push(dir);
+  fs.mkdirSync(path.join(dir, 'out'));
+  fs.writeFileSync(path.join(dir, 'out', 'p95 after.png'), png(3000));
+  fs.writeFileSync(path.join(dir, 'report.pdf'), PDF);
+  fs.writeFileSync(path.join(dir, 'notes.txt'), TXT);
+  fs.writeFileSync(path.join(dir, 'secret.png'), 'ssh-ed25519 made-up-key\n');
+  fs.writeFileSync(path.join(dir, 'empty.png'), '');
+  fs.closeSync(fs.openSync(path.join(dir, 'huge.png'), 'w')); fs.truncateSync(path.join(dir, 'huge.png'), 21 * 1024 * 1024);
+  const draft = (args, cwd = dir) => P.cli({ command: 'slack', verb: 'draft', args, cwd, who: { terminal: 't7' } });
+  let r = await draft(['deploys', 'The graph', '--file', 'out/p95 after.png', 'after the fix:', `--file=${path.join(dir, 'report.pdf')}`]);
+  assert.deepStrictEqual(r.open, { view: 'channel', params: { channel: 'C0DEPLOYS' }, title: null });
+  assert.deepStrictEqual(r.out, ['Draft left in the pane of #deploys with 2 files (p95 after.png, report.pdf). Nothing was posted: the user reads it, changes it and sends it.']);
+  let d = (await get('channel/state', '?channel=C0DEPLOYS')).draft;
+  assert.deepStrictEqual([d.text, d.by, d.files.map((f) => [f.name, f.size, f.image, f.by])], ['The graph after the fix:', 'agent', [['p95 after.png', 3000, true, 'agent'], ['report.pdf', PDF.length, false, 'agent']]]);
+  assert.ok(fs.readFileSync(path.join(state, 'plugins', 'slack', 'files', d.files[0].id)).equals(png(3000)), 'a copy waits with the draft');
+  assert.strictEqual(fs.statSync(path.join(state, 'plugins', 'slack', 'files', d.files[0].id)).mode & 0o777, 0o600);
+  assert.deepStrictEqual([slack.posted, slack.uploads], [[], []], 'nothing went to Slack');
+  // What is not a picture or a PDF by its bytes, what is not there, what is too large: said, and no draft is touched.
+  for (const [args, re] of [
+    [['deploys', 'x', '--file', 'notes.txt'], /^--file notes\.txt: only a picture \(png, jpeg, gif, webp\) or a PDF goes with a draft$/],
+    [['deploys', 'x', '--file', 'secret.png'], /only a picture/],
+    [['deploys', 'x', '--file', 'nope.png'], /^--file nope\.png: no such file$/],
+    [['deploys', 'x', '--file', 'out'], /^--file out: not a file$/],
+    [['deploys', 'x', '--file', 'empty.png'], /the file is empty/],
+    [['deploys', 'x', '--file', 'huge.png'], /^--file huge\.png: 21 MB: a file that goes with a draft is 20 MB at most$/],
+    [['deploys', 'x', '--file'], /--file needs a path/],
+    [['deploys', 'x', ...Array.from({ length: 11 }, () => ['--file', 'report.pdf']).flat()], /a message takes 10 files at most/],
+    [['deploys'], /the text is the message to propose/],
+  ]) await assert.rejects(() => draft(args), (e) => e.status === 400 && re.test(e.message), args.join(' '));
+  await assert.rejects(() => draft(['deploys', 'x', '--file', 'report.pdf'], null), { status: 400, message: '--file report.pdf: not an absolute path' });
+  assert.deepStrictEqual([(await get('channel/state', '?channel=C0DEPLOYS')).draft.text, kept().length], ['The graph after the fix:', 2]);
+  // The user adds one of their own; the agent's next draft replaces the agent's files and words, and keeps the user's.
+  const mine = (await attach(post, { channel: 'C0DEPLOYS' }, 'mine.png', png())).up;
+  r = await draft(['#deploys', 'Take two.', '--file', 'report.pdf']);
+  d = (await get('channel/state', '?channel=C0DEPLOYS')).draft;
+  assert.deepStrictEqual([d.text, d.files.map((f) => [f.name, f.by]), d.files[0].id, kept().length], ['Take two.', [['mine.png', 'user'], ['report.pdf', 'agent']], mine, 2]);
+  await draft(['deploys', 'Take three, words alone.']);
+  d = (await get('channel/state', '?channel=C0DEPLOYS')).draft;
+  assert.deepStrictEqual([d.text, d.files.map((f) => f.name), kept()], ['Take three, words alone.', ['mine.png'], [mine]]);
+  for (let i = 0; i < 8; i++) await attach(post, { channel: 'C0DEPLOYS' }, `mine-${i}.png`, png());
+  await assert.rejects(() => draft(['deploys', 'x', '--file', 'report.pdf', '--file', 'report.pdf']), { status: 409, message: 'a message takes 10 files at most, and 9 of the user\'s own wait in this draft' });
+  assert.deepStrictEqual([(await get('channel/state', '?channel=C0DEPLOYS')).draft.text, kept().length], ['Take three, words alone.', 9], 'refused whole: the draft is as it was');
+  // A reply, with a picture and no words: a draft of its own, in the thread's pane.
+  r = await draft(['https://acme.slack.com/archives/C0DEPLOYS/p1900000000000200?thread_ts=1900000000.000100&cid=C0DEPLOYS', '--file', 'out/p95 after.png']);
+  assert.deepStrictEqual([r.open.view, r.out], ['thread', ['Draft left in the pane of the thread in #deploys with a file (p95 after.png). Nothing was posted: the user reads it, changes it and sends it.']]);
+  d = (await get('thread/state', `?channel=C0DEPLOYS&ts=${slack.ROOT}`)).draft;
+  assert.deepStrictEqual([d.text, d.at, d.files.map((f) => f.name)], ['', 0, ['p95 after.png']]);
+  assert.deepStrictEqual([slack.posted, slack.uploads, called('chat.postMessage').length], [[], [], 0]);
+  // Only the user sends it, from the pane, and it goes with the agent's picture.
+  await assert.rejects(() => post('send', { ...HERE, text: '', files: d.files.map((f) => f.id), confirm: true }, null), { status: 403 });
+  await post('send', { ...HERE, text: '', files: d.files.map((f) => f.id), confirm: true });
+  assert.ok(slack.uploads[0].bytes.equals(png(3000)));
+  P.close();
+});
+
+test('files do not pile up: one no draft names, a piece that never became whole, and the files of a draft nobody touched in a month are let go', async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'am-slack-')); made.push(state);
+  const dir = path.join(state, 'plugins', 'slack', 'files'), id = (c) => c.repeat(32), day = 86400000, now = Date.now();
+  fs.mkdirSync(dir, { recursive: true });
+  const put = (name, ageMs) => { fs.writeFileSync(path.join(dir, name), png()); const t = new Date(now - ageMs); fs.utimesSync(path.join(dir, name), t, t); };
+  const rec = (c, at, by = 'user') => ({ id: id(c), name: `${c}.png`, size: png().length, type: 'image/png', by, at });
+  for (const [c, age] of [['a', 2 * day], ['b', 40 * day], ['c', 40 * day], ['d', 40 * day]]) put(id(c), age);
+  put(id('e'), 3600000);              // no draft names it
+  put(`${id('f')}.part`, 3600000);    // a piece of a file that never became whole
+  put(id('9'), 1000);                 // written a second ago: about to be named
+  fs.writeFileSync(path.join(state, 'plugins', 'slack', 'local.json'), JSON.stringify({ follows: {}, drafts: {
+    'C0DEPLOYS/channel': { text: 'fresh', by: 'user', at: now - 2 * day, files: [rec('a', now - 2 * day)] },
+    'C0GEN/channel': { text: 'old words, old picture', by: 'agent', at: now - 40 * day, files: [rec('b', now - 40 * day, 'agent')] },
+    [`C0DEPLOYS/${fake.ROOT}`]: { text: '', by: 'user', at: 0, files: [rec('c', now - 40 * day)] },
+    'G0INFRA/channel': { text: 'old words, a picture added yesterday', by: 'user', at: now - 40 * day, files: [rec('d', now - day)] },
+  } }));
+  const { P, post, local, kept } = manager({ state });
+  await P.health('slack');   // the plugin is on: it tidied when it started
+  assert.deepStrictEqual(kept(), [id('9'), id('a'), id('d')].sort());
+  const d = local().drafts;
+  assert.deepStrictEqual(Object.keys(d).sort(), ['C0DEPLOYS/channel', 'C0GEN/channel', 'G0INFRA/channel'], 'a draft that was only its old files is gone');
+  assert.deepStrictEqual([d['C0GEN/channel'].text, d['C0GEN/channel'].files, d['C0DEPLOYS/channel'].files.length, d['G0INFRA/channel'].files.length], ['old words, old picture', undefined, 1, 1], 'old words stay, without their old files');
+  // More drafts than are kept: the oldest go, and their files with them.
+  const v = local();
+  for (let i = 0; i < 205; i++) v.drafts[`C0GEN/19000${String(i).padStart(5, '0')}.000001`] = { text: `draft ${i}`, by: 'user', at: now - 1000 + i };
+  v.drafts['C0DEPLOYS/channel'].at = 1; v.drafts['C0DEPLOYS/channel'].files[0].at = 1;
+  fs.writeFileSync(path.join(state, 'plugins', 'slack', 'local.json'), JSON.stringify(v));
+  await post('draft', { ...HERE, text: 'one more' });
+  assert.deepStrictEqual([Object.keys(local().drafts).length, local().drafts['C0DEPLOYS/channel'], kept().includes(id('a'))], [200, undefined, false]);
+  P.close();
+});
+
+test('the stand-in takes a file as Slack\'s reference says, and refuses what it does not have', async () => {
+  slack.reset();
+  const api = async (method, params, token = slack.token) => (await fetch(`${slack.url}/${method}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) })).json();
+  const send = (url, bytes, headers = { 'content-type': 'application/octet-stream' }) => fetch(url, { method: 'POST', headers, body: bytes }).then(async (r) => [r.status, await r.text()]);
+  const blocks = JSON.stringify([{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text: 'hi' }] }] }]);
+  assert.deepStrictEqual(await api('files.getUploadURLExternal', { filename: 'a.png' }), { ok: false, error: 'missing_argument', arg: 'length' });
+  assert.deepStrictEqual(await api('files.getUploadURLExternal', { filename: 'a.png', length: '0' }), { ok: false, error: 'missing_argument', arg: 'length' });
+  assert.deepStrictEqual(await api('files.getUploadURLExternal', { length: '4' }), { ok: false, error: 'missing_argument', arg: 'filename' });
+  assert.deepStrictEqual(await api('files.getUploadURLExternal', { filename: 'a.png', length: '4', channel: 'C0DEPLOYS' }), { ok: false, error: 'invalid_arg_name' });
+  assert.strictEqual((await api('files.getUploadURLExternal', { filename: 'a.png', length: '4', alt_txt: 'x'.repeat(1001) })).error, 'alt_txt_too_large');
+  const t = await api('files.getUploadURLExternal', { filename: 'a.png', length: String(fake.PNG.length), alt_txt: 'a made-up pixel' });
+  assert.deepStrictEqual([t.ok, t.file_id, t.upload_url.startsWith(`${slack.base}/upload/v1/`)], [true, 'F0UP001', true]);
+  const files = JSON.stringify([{ id: t.file_id, title: 'A pixel' }]);
+  assert.strictEqual((await api('files.completeUploadExternal', { files, channel_id: 'C0DEPLOYS' })).error, 'file_not_found', 'its bytes have not come');
+  assert.deepStrictEqual(await send(t.upload_url, fake.PNG.subarray(0, 9)), [400, `expected ${fake.PNG.length} bytes, got 9`]);
+  assert.strictEqual((await send(t.upload_url, fake.PNG, { 'content-type': 'application/json' }))[0], 400);
+  assert.strictEqual((await send(`${slack.base}/upload/v1/nope`, fake.PNG))[0], 404);
+  assert.deepStrictEqual(await send(t.upload_url, fake.PNG), [200, `OK - ${fake.PNG.length}`]);
+  assert.strictEqual((await send(t.upload_url, fake.PNG))[0], 404, 'an address takes its bytes once');
+  for (const [params, error] of [
+    [{ channel_id: 'C0DEPLOYS' }, 'invalid_arguments'], [{ files: 'F0UP001', channel_id: 'C0DEPLOYS' }, 'invalid_arguments'], [{ files: '[]' }, 'invalid_arguments'],
+    [{ files: JSON.stringify([{ id: t.file_id, name: 'x' }]) }, 'invalid_arguments'], [{ files: JSON.stringify([{ id: 'F0NOPE' }]) }, 'file_not_found'],
+    [{ files, channel: 'C0DEPLOYS' }, 'invalid_arg_name'], [{ files, channel_id: 'C0DEPLOYS', text: 'hi' }, 'invalid_arg_name'],
+    [{ files, channel_id: 'C0NOPE' }, 'channel_not_found'], [{ files, channel_id: 'C0OLD' }, 'is_archived'], [{ files, channel_id: 'C0WATER' }, 'not_in_channel'],
+    [{ files, channel_id: 'C0DEPLOYS', thread_ts: fake.ts(0, 200) }, 'thread_not_found'], [{ files, thread_ts: fake.ROOT }, 'invalid_arguments'],
+    [{ files, channel_id: 'C0DEPLOYS', blocks: '[{"type":"section","text":{"type":"mrkdwn","text":"hi"}}]' }, 'invalid_blocks'],
+    [{ files, channel_id: 'C0DEPLOYS', blocks: JSON.stringify([{ type: 'rich_text', elements: [{ type: 'rich_text_section', elements: [{ type: 'user', id: 'U0INES' }] }] }]) }, 'invalid_blocks'],
+  ]) assert.strictEqual((await api('files.completeUploadExternal', params)).error, error, JSON.stringify(params));
+  assert.strictEqual((await api('files.completeUploadExternal', { files, channel_id: 'C0DEPLOYS' }, 'xoxp-0000-not-the-one')).error, 'invalid_auth');
+  slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'files:write');
+  assert.deepStrictEqual([(await api('files.completeUploadExternal', { files, channel_id: 'C0DEPLOYS' })).needed, (await api('files.getUploadURLExternal', { filename: 'a.png', length: '4' })).error], ['files:write', 'missing_scope']);
+  slack.mode.scopes = null;
+  assert.deepStrictEqual(slack.posted, [], 'a refusal posts nothing');
+  // A comment wins over blocks, as the reference says; the answer names the files; a file is in a message once.
+  assert.deepStrictEqual(await api('files.completeUploadExternal', { files, channel_id: 'C0DEPLOYS', thread_ts: fake.ROOT, initial_comment: 'see <@U0INES>', blocks }), { ok: true, files: [{ id: 'F0UP001', title: 'A pixel' }] });
+  assert.deepStrictEqual(slack.posted, [{ channel: 'C0DEPLOYS', thread_ts: fake.ROOT, text: 'see <@U0INES>', files: [{ id: 'F0UP001', name: 'a.png', title: 'A pixel', size: fake.PNG.length }] }]);
+  assert.strictEqual((await api('files.completeUploadExternal', { files, channel_id: 'C0DEPLOYS' })).error, 'file_not_found');
+  const got = await fetch(`${slack.base}/files/F0UP001/full`, { headers: { authorization: `Bearer ${slack.token}` } });
+  assert.deepStrictEqual([got.status, got.headers.get('content-type'), Buffer.from(await got.arrayBuffer()).equals(fake.PNG)], [200, 'image/png', true]);
+});
+
 test('a real server: the token stays out of every answer, a reply needs a browser, files come through without the token, the verbs work', async (h) => {
   slack.reset();
   const pushes = [];
@@ -1050,6 +1366,36 @@ test('a real server: the token stays out of every answer, a reply needs a browse
   assert.strictEqual(slack.pictures.length, 2);
   for (const at of [`${G}/channel?channel=C0DEPLOYS`, `${G}/emojis`, `${G}/channel/state?channel=C0DEPLOYS`]) { const text = await (await fetch(t.url + at)).text(); assert.ok(!text.includes(slack.token) && !text.includes('xoxp-0000') && !text.includes(`${slack.base}/emoji/`), at); }
 
+  // A file for a draft: from the pane only, and back to a browser only as the picture of the draft it is in.
+  const att = (body, headers = {}) => fetch(`${t.url}${G}/attach`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (x) => [x.status, await x.json()]);
+  const piece = { channel: 'C0GEN', name: 'shot.png', size: fake.PNG.length, at: 0, data: fake.PNG.toString('base64') };
+  assert.deepStrictEqual(await att(piece), [403, { error: 'not sent: a file is attached from the pane, by the user' }]);
+  assert.deepStrictEqual(await att(piece, { origin: 'https://evil.example' }), [403, { error: 'foreign origin' }]);
+  const [code, a] = await att(piece, { origin: t.url });
+  assert.deepStrictEqual([code, a.draft.files.map((f) => [f.name, f.image, f.by])], [200, [['shot.png', true, 'user']]]);
+  r = await fetch(`${t.url}${G}/attached?channel=C0GEN&id=${a.up}`);
+  assert.deepStrictEqual([r.status, r.headers.get('content-type'), r.headers.get('content-disposition'), r.headers.get('x-content-type-options'), r.headers.get('content-security-policy'), r.headers.get('cache-control')], [200, 'image/png', 'inline', 'nosniff', "default-src 'none'; sandbox", 'private, max-age=3600']);
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(fake.PNG));
+  // The agent's verb, from its terminal: a page it made, by a path as it sees it. Never anything but a picture or a PDF.
+  fs.writeFileSync(path.join(t.folder, 'report.pdf'), PDF);
+  fs.writeFileSync(path.join(t.folder, 'notes.txt'), TXT);
+  const left = await cli('slack', 'draft', 'general', 'The report.', '--file', 'report.pdf');
+  assert.strictEqual(left.code, 0, left.err);
+  assert.match(left.out, /^Draft left in the pane of #general with a file \(report\.pdf\)\. Nothing was posted/);
+  const no = await cli('slack', 'draft', 'general', 'x', '--file', 'notes.txt');
+  assert.deepStrictEqual([no.code, no.err], [1, 'aimeros: --file notes.txt: only a picture (png, jpeg, gif, webp) or a PDF goes with a draft']);
+  const gd = (await t.get(`${G}/channel/state?channel=C0GEN`)).draft;
+  assert.deepStrictEqual([gd.text, gd.files.map((f) => [f.name, f.by, f.image])], ['The report.', [['shot.png', 'user', true], ['report.pdf', 'agent', false]]]);
+  for (const [q, status] of [[`channel=C0GEN&id=${gd.files[1].id}`, 415], [`channel=C0DEPLOYS&id=${a.up}`, 404], [`channel=C0GEN&ts=${slack.ROOT}&id=${a.up}`, 404], ['channel=C0GEN&id=../local.json', 404], ['channel=C0GEN', 404], [`id=${a.up}`, 400]]) assert.strictEqual((await fetch(`${t.url}${G}/attached?${q}`)).status, status, q);
+  // Sent by the user from the pane: one message, and nothing of it is kept here after.
+  const n1 = slack.posted.length, both = { channel: 'C0GEN', text: 'The report.', files: gd.files.map((f) => f.id), confirm: true };
+  assert.deepStrictEqual(await say(both), [403, 'not sent: a message is posted from the pane, by the user']);
+  assert.deepStrictEqual(await say(both, { origin: t.url }), [200, 'ok']);
+  assert.deepStrictEqual([slack.posted.length, slack.posted[n1].channel, slack.posted[n1].text, slack.posted[n1].files.map((f) => f.name)], [n1 + 1, 'C0GEN', 'The report.', ['shot.png', 'report.pdf']]);
+  assert.ok(slack.uploads.every((u) => !u.auth) && slack.calls.filter((c) => c.method === 'upload').every((c) => !c.auth), 'the token did not go with the bytes');
+  assert.strictEqual((await fetch(`${t.url}${G}/attached?channel=C0GEN&id=${a.up}`)).status, 404);
+  assert.deepStrictEqual(fs.readdirSync(path.join(t.env.AIMEROS_STATE, 'plugins', 'slack', 'files')), []);
+
   // Nothing Slack said, and no token, in the server's log.
-  assert.ok(!t.log().includes(slack.token) && !/rolled back|Rolling back|courier|Shipping|v2\.4/.test(t.log()), t.log());
+  assert.ok(!t.log().includes(slack.token) && !/rolled back|Rolling back|courier|Shipping|v2\.4|report|shot\.png/.test(t.log()), t.log());
 });
