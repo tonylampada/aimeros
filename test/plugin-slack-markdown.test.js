@@ -74,9 +74,9 @@ test('words with no Markdown in them are not formatted: they go as they were typ
     assert.strictEqual(m.rich, false, plain);
     assert.strictEqual(badBlocks(JSON.stringify(m.blocks)), null, plain);
   }
-  assert.deepStrictEqual(toSlack(''), { rich: false, blocks: [], text: '', users: [], notes: [] });
-  assert.deepStrictEqual(toSlack(' \n\n '), { rich: false, blocks: [], text: '', users: [], notes: [] });
-  assert.deepStrictEqual(toSlack(null), { rich: false, blocks: [], text: '', users: [], notes: [] });
+  assert.deepStrictEqual(toSlack(''), { rich: false, blocks: [], text: '', users: [], groups: [], notes: [] });
+  assert.deepStrictEqual(toSlack(' \n\n '), { rich: false, blocks: [], text: '', users: [], groups: [], notes: [] });
+  assert.deepStrictEqual(toSlack(null), { rich: false, blocks: [], text: '', users: [], groups: [], notes: [] });
   // What they would be as blocks says the same: text, an address as a link with no name, an emoji by its name.
   assert.deepStrictEqual(line('see https://x.example/a_b. :tada: ok'), [text('see '), { type: 'link', url: 'https://x.example/a_b' }, text('. '), { type: 'emoji', name: 'tada' }, text(' ok')]);
 });

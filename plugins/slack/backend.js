@@ -36,7 +36,7 @@ const ATTACH_DAYS = 30;             // how long the files of a draft nobody touc
 const DM_MAX = 40;                  // direct conversations asked for what is unread in them
 const FOLLOW_MAX = 50;
 // The user scopes the plugin asks for (SETUP.md has the same list in its manifest).
-const NEEDED = ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write'];
+const NEEDED = ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write', 'usergroups:read'];
 const NO_FILES = 'a file needs the scope files:write, which the token lacks: in the app\'s page (api.slack.com/apps) add it under OAuth & Permissions → User Token Scopes, reinstall the app to the workspace, and paste the token again in Settings → Plugins → Slack if it changed. Everything else works without it';
 const mb = (n) => `${Math.round(n / 1024 / 1024)} MB`;
 const USAGE = {
@@ -85,7 +85,7 @@ function make(ctx) {
   // phone and a desk on the same channel are one call to Slack.
   const chanEvery = () => Math.max(200, Number(process.env.AIMEROS_SLACK_CHANNEL_MS) || 12000);
   const threads = cache(40, TTL), people = cache(3000, 3600000), convs = cache(600, 600000), lists = cache(60, 30000), dms = cache(1, 120000);
-  const chans = cache(80, Math.min(8000, Math.round(chanEvery() * 0.6))), byName = cache(2, 300000), roster = cache(1, 600000);
+  const chans = cache(80, Math.min(8000, Math.round(chanEvery() * 0.6))), byName = cache(2, 300000), roster = cache(1, 600000), teams = cache(1, 600000);
   const files = new Map(); // a file's id → where Slack has it. Never sent to a view.
   const keepFile = (id, src) => { files.delete(id); files.set(id, src); while (files.size > 3000) files.delete(files.keys().next().value); };
   // A few at a time: a thread of two hundred people is not two hundred calls at once.
@@ -103,7 +103,7 @@ function make(ctx) {
   let who = null;
   async function auth(fresh) {
     const key = S.key();
-    if (who && who.key !== key) { who = null; S.forget(); for (const c of [threads, people, convs, lists, dms, chans, byName, roster]) c.drop(); files.clear(); emo = null; pics.clear(); }
+    if (who && who.key !== key) { who = null; S.forget(); for (const c of [threads, people, convs, lists, dms, chans, byName, roster, teams]) c.drop(); files.clear(); emo = null; pics.clear(); }
     if (who && !fresh && Date.now() - who.at < 300000) return who.value;
     const d = await S.call('auth.test');
     who = { key, at: Date.now(), value: { id: String(d.user_id), user: String(d.user || ''), team: String(d.team || ''), teamId: String(d.team_id || ''), url: String(d.url || '').replace(/\/+$/, '') } };
@@ -277,10 +277,10 @@ function make(ctx) {
   // With formatting in them they go as a rich_text block, and `text` says the same in Slack's mrkdwn, for a
   // notification. With none they go as they were typed, as they always did: Slack reads &, < and > as markup
   // unless they are escaped.
-  const said = async (text) => { const m = toSlack(text, await whoIs(text)); return m.rich ? { text: m.text, blocks: m.blocks } : { text: slackText(text) }; };
+  const said = async (text) => { const m = toSlack(text, await whoIs(text), await teamsIn(text)); return m.rich ? { text: m.text, blocks: m.blocks } : { text: slackText(text) }; };
   // The workspace's people, for the words that name one (@name, <@U…>): asked only when there is an @ in them,
   // and kept for ten minutes. When Slack does not give the list, nobody is named and the words go as text.
-  const NAMES = /(^|[^\w@/.:<-])@\S|<@[UW]/;
+  const NAMES = /(^|[^\w@/.:<-])@\S|<@[UW]|<!subteam\^/;
   async function whoIs(text) {
     if (!NAMES.test(text)) return undefined;
     try { return await everyone(); } catch (e) { if (hard(e)) throw e; return []; }
@@ -289,24 +289,36 @@ function make(ctx) {
     const p = u.profile || {};
     return { id: String(u.id), names: [p.display_name, u.real_name || p.real_name, u.name], name: String(p.display_name || u.real_name || p.real_name || u.name || u.id), avatar: https(p.image_72) || https(p.image_48), bot: !!u.is_bot };
   }));
+  // The workspace's groups of people (@handle), which a draft names as it names a person: everyone in the group
+  // is notified. A token that may not read them (no usergroups:read) names none, and the status says so.
+  const everyTeam = () => teams.get('all', false, async () => {
+    try {
+      return ((await S.call('usergroups.list', { include_count: true })).usergroups || []).filter((g) => g && g.id && g.handle && !g.date_delete).map((g) => ({ id: String(g.id), names: [g.handle, g.name], name: String(g.handle), title: String(g.name || ''), count: Number(g.user_count) || 0, group: true }));
+    } catch (e) { if (e.status === 401) throw e; return []; }
+  });
+  const teamsIn = async (text) => (NAMES.test(text) ? everyTeam() : undefined);
   // The people a draft may name, for the box that completes an @ as it is typed: the ones a name of whom (or a
   // word of it) starts with `q`, at most eight, people before bots. `insert` is what the box writes for the
   // one picked: "@" and the first of their names that only they answer to, or <@id> when none is theirs alone.
   const flat = (x) => String(x || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
   async function suggest(q) {
-    const all = await everyone(), k = flat(q);
+    const ppl = await everyone(), grp = await everyTeam(), all = [...ppl, ...grp], k = flat(q);
     const rank = (p) => { const ns = p.names.map(flat).filter(Boolean); return !k || ns.some((n) => n.startsWith(k)) ? 0 : ns.some((n) => n.split(/\s+/).some((w) => w.startsWith(k))) ? 1 : -1; };
-    const hit = all.map((p) => ({ p, r: rank(p) })).filter((x) => x.r >= 0).sort((x, y) => (x.p.bot - y.p.bot) || (x.r - y.r) || x.p.name.localeCompare(y.p.name)).slice(0, 8);
-    const only = (text, id) => { const u = toSlack(text, all).users; return u.length === 1 && u[0] === id; };
+    const hit = all.map((p) => ({ p, r: rank(p) })).filter((x) => x.r >= 0).sort((x, y) => ((x.p.bot || false) - (y.p.bot || false)) || (x.r - y.r) || x.p.name.localeCompare(y.p.name)).slice(0, 8);
+    const only = (text, id) => { const m = toSlack(text, ppl, grp), u = [...m.users, ...m.groups]; return u.length === 1 && u[0] === id; };
     return hit.map(({ p }) => {
       const names = [...new Set(p.names.map((n) => String(n || '').normalize('NFC').trim()).filter(Boolean))], n = names.find((x) => only(`@${x}`, p.id) && only(`@${x} and`, p.id));
+      if (p.group) return { id: p.id, name: p.name, also: [p.title, p.count ? `${p.count} ${p.count === 1 ? 'person' : 'people'}` : 'group'].filter(Boolean).join(' · '), avatar: null, group: true, insert: n ? `@${n}` : `<!subteam^${p.id}>` };
       return { id: p.id, name: p.name, also: names.find((x) => x !== p.name && /\s/.test(x)) || names.find((x) => x !== p.name) || '', avatar: p.avatar, insert: n ? `@${n}` : `<@${p.id}>` };
     });
   }
   // Who the words of a draft notify, and each @ in them that stays text and why: for the pane and the verb.
   async function naming(text) {
-    const ppl = await whoIs(text), m = toSlack(text, ppl), by = Object.fromEntries((ppl || []).map((p) => [p.id, p.name]));
-    return { m, users: Object.fromEntries(m.users.map((id) => [id, by[id]])), notes: m.notes.map((n) => ({ text: n.text, why: n.why, ...(n.ids ? { who: n.ids.slice(0, 5).map((id) => by[id]) } : {}) })) };
+    const ppl = await whoIs(text), grp = await teamsIn(text), m = toSlack(text, ppl, grp), by = Object.fromEntries([...(ppl || []), ...(grp || [])].map((p) => [p.id, p.name]));
+    const size = Object.fromEntries((grp || []).map((g) => [g.id, g.count]));
+    // `pings`: who is notified, as the pane and the verb say it; a group with how many it is.
+    const pings = [...m.users.map((id) => by[id]), ...m.groups.map((id) => `${by[id]} (a group${size[id] ? ` of ${size[id]}` : ''})`)];
+    return { m, pings, users: Object.fromEntries(m.users.map((id) => [id, by[id]])), groups: Object.fromEntries(m.groups.map((id) => [id, by[id]])), notes: m.notes.map((n) => ({ text: n.text, why: n.why, ...(n.ids ? { who: n.ids.slice(0, 5).map((id) => by[id]) } : {}) })) };
   }
 
   // ---- what this machine keeps: the drafts of replies, the threads that are followed ----
@@ -680,10 +692,10 @@ function make(ctx) {
       router.post('/preview', async ({ body }) => {
         const text = typeof body.text === 'string' ? body.text.replace(/\r\n?/g, '\n').trim() : '';
         if (text.length > TEXT_MAX) throw fail(400, `text is over ${TEXT_MAX} characters`);
-        const { m, users, notes } = await naming(text), pings = Object.values(users);
+        const { m, users, groups, pings, notes } = await naming(text);
         if (!m.rich) return { rich: false, pings, notes };
         const emoji = await emojiFor(text).catch(() => ({}));   // without them the names stay as text
-        return { rich: true, blocks: m.blocks, names: { users, ...(Object.keys(emoji).length ? { emoji } : {}) }, pings, notes };
+        return { rich: true, blocks: m.blocks, names: { users, ...(Object.keys(groups).length ? { groups } : {}), ...(Object.keys(emoji).length ? { emoji } : {}) }, pings, notes };
       });
 
       // A channel (or a direct message, a group message): ?channel=C…, the newest page; &before=<ts> the page
@@ -908,7 +920,7 @@ exports.cli = async (verb, { args, cwd }, ctx) => {
   const withFiles = read.length ? ` with ${read.length === 1 ? 'a file' : `${read.length} files`} (${read.map((f) => f.name).join(', ')})` : '';
   if (text.length > TEXT_MAX) throw ctx.fail(400, `the draft is over ${TEXT_MAX} characters`);
   // What the draft will do when the user sends it: who it notifies, and each @ that stays text.
-  const n = await live.naming(text), pings = Object.values(n.users);
+  const n = await live.naming(text), pings = n.pings;
   const WHY = { ambiguous: (x) => `more than one person answers to it (${x.who.join(', ')}): write the full name`, unknown: () => 'nobody in the workspace has this name', whole: () => 'a draft does not notify a whole channel' };
   const told = [...(pings.length ? [`It names ${pings.map((p) => `@${p}`).join(', ')}: they are notified when the user sends it.`] : []), ...n.notes.map((x) => `${x.text} stays text and notifies no one: ${WHY[x.why](x)}.`)];
   if (chan) {

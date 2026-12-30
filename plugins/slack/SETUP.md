@@ -28,6 +28,7 @@ oauth_config:
       - reactions:write
       - chat:write
       - files:write
+      - usergroups:read
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
@@ -58,6 +59,7 @@ settings:
 | `reactions:write` | Adding a reaction to a message, or taking yours back, when you tap one |
 | `chat:write` | Posting a reply or a message, as you, when you press Send and confirm |
 | `files:write` | A picture or a file that goes with a reply or a message you send. Without it everything else works; attaching one says the scope is missing |
+| `usergroups:read` | The workspace's groups of people (`@team`), so a draft can name one and the box lists them when you type `@`. Without it everything else works, and a group's name stays text |
 
 ### Good to know
 

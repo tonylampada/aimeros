@@ -248,7 +248,7 @@ function drawSuggest(ta) {
     el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-i]'); if (b) takeSuggest(ta, Number(b.dataset.i)); });
     box.appendChild(el);
   }
-  el.innerHTML = AC.list.map((p, i) => `<div class="ao${i === AC.i ? ' on' : ''}" role="option" aria-selected="${i === AC.i}" data-i="${i}">${avatar(p)}<b>${esc(p.name)}</b><span class="dim">${esc(p.also)}</span></div>`).join('');
+  el.innerHTML = AC.list.map((p, i) => `<div class="ao${i === AC.i ? ' on' : ''}" role="option" aria-selected="${i === AC.i}" data-i="${i}">${p.group ? `<span class="av none">@</span>` : avatar(p)}<b>${esc(p.name)}</b><span class="dim">${esc(p.also)}</span></div>`).join('');
   const on = $('.ao.on', el); if (on) on.scrollIntoView({ block: 'nearest' });
 }
 function takeSuggest(ta, i) {

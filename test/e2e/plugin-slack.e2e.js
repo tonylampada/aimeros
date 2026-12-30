@@ -107,7 +107,7 @@ test('Settings: the plugin is off and says how to set it up; with no token it sa
   assert.match(await help.locator('.phelpb a[href^="https://api.slack.com/apps"]').first().getAttribute('target'), /_blank/);
   await help.locator('.pcode [data-help-copy]').first().click();
   const copied = (await until(() => page.evaluate(() => window.__copied[0]), 'the manifest is copied'));
-  assert.match(copied, /^display_information:\n  name: AimerOS\n[\s\S]*oauth_config:\n  scopes:\n    user:\n      - channels:history\n[\s\S]*      - chat:write\n      - files:write\nsettings:/);
+  assert.match(copied, /^display_information:\n  name: AimerOS\n[\s\S]*oauth_config:\n  scopes:\n    user:\n      - channels:history\n[\s\S]*      - chat:write\n      - files:write\n      - usergroups:read\nsettings:/);
   assert.doesNotMatch(copied, /bot:|xox/);
   await shot('settings-help');
   // On, with no token: what is wrong, and where to go.
@@ -697,6 +697,17 @@ test('typing @ in the box lists the people it may be; the keys or a press write 
   await ta.press('Escape');
   assert.strictEqual(await ac.count(), 0, 'Esc puts the list away');
   assert.strictEqual(await ta.inputValue(), 'hi @Noor - Field and @Noor Haddad @pri', 'and the words stay');
+  // A group of people is in the list too, and is said to be one.
+  await ta.fill('');
+  await ta.pressSequentially('**all** of @cour');
+  await until(async () => (await ac.locator('.ao').count()) === 1, 'the group is listed');
+  assert.strictEqual(await ac.locator('.ao').innerText().then((x) => x.replace(/\s+/g, ' ').trim()), '@ courier-team Courier team · 3 people');
+  await ta.press('Tab');
+  assert.strictEqual(await ta.inputValue(), '**all** of @courier-team ');
+  await until(async () => (await who.innerText()).trim() === 'Notifies @courier-team (a group of 3)', 'the pane says a group is notified');
+  await box.locator('[data-a=mode][data-m=read]').click();
+  assert.deepStrictEqual(await box.locator('.pv .at').allInnerTexts(), ['@courier-team']);
+  await box.locator('[data-a=mode][data-m=write]').click();
   await ta.fill('');
 });
 

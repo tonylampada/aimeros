@@ -332,7 +332,7 @@ test('the manifest holds: settings, views, the link it takes, its verbs, its set
   for (const no of ['https://slack.com/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/archives/x-files', 'https://acme.slack.com/archives/C0DEPLOYS/1900000000', 'https://app.slack.com/client/T0ACME', 'https://app.slack.com/client/T0ACME/browse-channels', 'https://acme.slack.com.evil.example/archives/C0DEPLOYS/p1900000000000100', 'https://acme.slack.com/files/U0/F0/x.png']) assert.strictEqual(hit(no), null, no);
   // The setup notes carry a manifest with exactly the scopes the plugin uses.
   const setup = fs.readFileSync(path.join(dir, 'SETUP.md'), 'utf8'), scopes = [...setup.matchAll(/^ {6}- ([a-z:]+)$/gm)].map((x) => x[1]);
-  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write']);
+  assert.deepStrictEqual(scopes, ['channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write', 'usergroups:read']);
   for (const sc of scopes) assert.ok(setup.includes(`\`${sc}\``), `${sc} is in the table of what each scope is for`);
   assert.match(fs.readFileSync(path.join(dir, 'backend.js'), 'utf8'), new RegExp(`NEEDED = \\[${scopes.map((s) => `'${s}'`).join(', ')}\\]`), 'the same list the health check asks for');
 });
@@ -355,16 +355,16 @@ test('health: no token, a bot token, a token Slack refuses, a missing scope, and
   P.setSettings('slack', { token: slack.token });
   h = await P.health('slack');
   assert.deepStrictEqual(h, { ok: true, text: 'Connected as Robin Vale in acme', hint: null, detail: 'acme.slack.com · the token is kept on this machine and never sent to a browser' });
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read', 'emoji:read', 'reactions:write', 'files:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'files:read', 'emoji:read', 'reactions:write', 'files:write', 'usergroups:read'];
   h = await P.health('slack');
   assert.strictEqual(h.ok, false);
   assert.strictEqual(h.title, 'The token lacks the scopes search:read, chat:write');
   assert.match(h.detail, /^Connected as Robin Vale in acme\. .*User Token Scopes, reinstall/);
   // A token made before the plugin showed the workspace's emoji and took reactions: it says which to add.
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write', 'files:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'chat:write', 'files:write', 'usergroups:read'];
   h = await P.health('slack');
   assert.deepStrictEqual([h.ok, h.text, h.title], [false, 'Connected as Robin Vale in acme, but the token lacks 2 scopes', 'The token lacks the scopes emoji:read, reactions:write']);
-  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'reactions:write', 'chat:write', 'files:write'];
+  slack.mode.scopes = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'reactions:write', 'chat:write', 'files:write', 'usergroups:read'];
   h = await P.health('slack');
   assert.deepStrictEqual([h.text, h.title], ['Connected as Robin Vale in acme, but the token lacks a scope', 'The token lacks the scope emoji:read']);
   // A token made before a draft could carry a file.
@@ -515,11 +515,36 @@ test('the people an @ may be: by the start of a name or of a word of it, and wha
   assert.deepStrictEqual(await of('PRI'), [['U0PRIYA', 'Priya', '@Priya']]);
   assert.deepStrictEqual(await of('cald'), [['U0INES', 'Ines Calder', '@Ines Calder']], 'a word of the name');
   assert.deepStrictEqual(await of('zzz'), []);
-  assert.strictEqual((await of('')).length, 6, 'with no letters yet, the first of them');
+  assert.strictEqual((await of('')).length, 7, 'with no letters yet, the first of them: six people and a group');
   for (const [id, , insert] of [...await of('noo'), ...await of('i')]) assert.deepStrictEqual(Object.keys((await post('preview', { text: `${insert} look` }, null)).names?.users || {}), [id], `${insert} names ${id}`);
   const one = (await get('people', '?q=ines')).people[0];
   assert.deepStrictEqual(Object.keys(one).sort(), ['also', 'avatar', 'id', 'insert', 'name']);
   P.close();
+});
+
+test('a group of people is named as a person is: a mention of the group, said as one, listed under @; without the scope it stays text', async () => {
+  const { P, get, post } = manager();
+  const pv = await post('preview', { text: 'ping @courier-team and @Priya, not @launch-crew' }, null);
+  const els = pv.blocks[0].elements[0].elements;
+  assert.deepStrictEqual(els.filter((e) => e.type !== 'text'), [{ type: 'usergroup', usergroup_id: 'S0COURIER' }, { type: 'user', user_id: 'U0PRIYA' }]);
+  assert.deepStrictEqual(pv.names, { users: { U0PRIYA: 'Priya' }, groups: { S0COURIER: 'courier-team' } });
+  assert.deepStrictEqual(pv.pings, ['Priya', 'courier-team (a group of 3)']);
+  assert.deepStrictEqual(pv.notes, [{ text: '@launch-crew', why: 'unknown' }], 'a group that was deleted is nobody');
+  assert.deepStrictEqual((await get('people', '?q=cour')).people, [{ id: 'S0COURIER', name: 'courier-team', also: 'Courier team · 3 people', avatar: null, group: true, insert: '@courier-team' }]);
+  await post('send', { channel: 'C0DEPLOYS', ts: slack.ROOT, text: 'hey @courier-team', confirm: true });
+  const sent = slack.posted[slack.posted.length - 1];
+  assert.strictEqual(sent.text, 'hey <!subteam^S0COURIER>');
+  assert.deepStrictEqual(sent.blocks[0].elements[0].elements[1], { type: 'usergroup', usergroup_id: 'S0COURIER' });
+  P.close();
+  try {
+    const { P: Q, get: g2, post: p2 } = manager();
+    slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'usergroups:read');
+    const no = await p2('preview', { text: 'ping @courier-team and @Priya' }, null);
+    assert.deepStrictEqual([no.pings, no.notes], [['Priya'], [{ text: '@courier-team', why: 'unknown' }]]);
+    assert.deepStrictEqual((await g2('people', '?q=cour')).people, []);
+    assert.ok((await g2('status')).missing.includes('usergroups:read'));
+    Q.close();
+  } finally { slack.mode.scopes = null; }
 });
 
 test('formatting: a draft in Markdown is posted as Slack\'s own formatted text, and the pane is told how it will look', async () => {

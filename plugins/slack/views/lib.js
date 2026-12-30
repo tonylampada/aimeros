@@ -144,7 +144,7 @@
     if (e.type === 'user') return token(`@${e.user_id}`, names, false);
     if (e.type === 'channel') return token(`#${e.channel_id}`, names, false);
     if (e.type === 'broadcast') return ['here', 'channel', 'everyone'].includes(e.range) ? token(`!${e.range}`, names, false) : null;
-    if (e.type === 'usergroup') return token('!subteam^', names, false);
+    if (e.type === 'usergroup') { const g = (names.groups || {})[e.usergroup_id]; return token(`!subteam^${g ? `|@${g}` : ''}`, names, false); }
     if (e.type === 'date') return esc(typeof e.fallback === 'string' && e.fallback ? e.fallback : stamp(e.timestamp));
     if (e.type === 'color') return typeof e.value === 'string' ? esc(e.value) : null;
     return null;

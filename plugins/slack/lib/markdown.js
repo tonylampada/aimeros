@@ -42,6 +42,7 @@ const INLINE = new RegExp([
   String.raw`(?<![\w~])~~(?=\S)(?<s1>[^\n]*?\S)~~(?![\w~])`,
   String.raw`(?<![\w~])~(?=[^\s~])(?<s2>[^~\n]*?[^\s~])~(?![\w~])`,
   '<@(?<uid>[UW][A-Z0-9]{2,20})>',                                                         // a person, by id
+  String.raw`<!subteam\^(?<gid>S[A-Z0-9]{2,20})(?:\|[^>\n]*)?>`,                            // a group of people, by id
   String.raw`(?<![\w@/.:<-])(?<at>@)(?=\S)`,                                              // a person, by name
   String.raw`(?<![\w:])(?<emo>(?::[a-z0-9_+'-]{1,100}:)+)(?![\w:])`,                       // :emoji:, :more::of-them:
 ].join('|'), 'g');
@@ -83,7 +84,11 @@ const note = (text, why, ids) => { if (!naming.notes.some((n) => n.text === text
 function inline(s, style = {}, url = '') {
   const out = [];
   const say = (text, st = style) => { if (text) out.push(url ? { type: 'link', url, text, ...styled(st, LINKED) } : { type: 'text', text, ...styled(st) }); };
-  const person = (id, st) => { naming.users.add(id); out.push({ type: 'user', user_id: id, ...styled(st, LINKED) }); };
+  // A person, or a group of them (the workspace's user groups answer to their names as people do).
+  const person = (id, st) => {
+    if (naming.teams.has(id)) { naming.groups.add(id); out.push({ type: 'usergroup', usergroup_id: id, ...styled(st, LINKED) }); }
+    else { naming.users.add(id); out.push({ type: 'user', user_id: id, ...styled(st, LINKED) }); }
+  };
   const re = new RegExp(INLINE.source, 'g');
   let at = 0;
   for (let m; (m = re.exec(s));) {
@@ -101,6 +106,9 @@ function inline(s, style = {}, url = '') {
     else if (strike != null) out.push(...inline(strike, { ...style, strike: true }, url));
     else if (g.uid != null) {
       if (naming && !url && naming.dir.ids.has(g.uid)) person(g.uid, style);
+      else { say(m[0]); if (naming && !url) note(m[0], 'unknown'); }
+    } else if (g.gid != null) {
+      if (naming && !url && naming.teams.has(g.gid)) person(g.gid, style);
       else { say(m[0]); if (naming && !url) note(m[0], 'unknown'); }
     } else if (g.at != null) {
       const rest = s.slice(at), hit = naming && !url && !WHOLE.test(rest) ? named(s, at, naming.dir) : null;
@@ -219,7 +227,7 @@ function marked(t, st = {}) {
   if (st.strike) t = `~${t}~`;
   return t;
 }
-const flat = (els) => els.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'user' ? marked(`<@${e.user_id}>`, e.style) : e.type === 'link' ? marked(`<${escaped(e.url)}${e.text ? `|${escaped(e.text)}` : ''}>`, e.style) : marked(escaped(e.text), e.style))).join('');
+const flat = (els) => els.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'user' ? marked(`<@${e.user_id}>`, e.style) : e.type === 'usergroup' ? marked(`<!subteam^${e.usergroup_id}>`, e.style) : e.type === 'link' ? marked(`<${escaped(e.url)}${e.text ? `|${escaped(e.text)}` : ''}>`, e.style) : marked(escaped(e.text), e.style))).join('');
 function mrkdwn(els) {
   return els.map((el, i) => {
     if (el.type === 'rich_text_section') return flat(el.elements);
@@ -235,15 +243,17 @@ function mrkdwn(els) {
 // a person. When it is not, the words mean to Slack what they always did, and the caller posts them as they
 // are, with no blocks. `people` is the workspace's ([{ id, names }]): without it nobody is named. `users` is
 // who the words notify; `notes`, each @ that stays text: { text, why: 'ambiguous' | 'unknown' | 'whole', ids }.
-function toSlack(source, people) {
+// `groups` is the workspace's groups of people, given as people are: one named goes as a mention of the group
+// and is in `groups`.
+function toSlack(source, people, groups) {
   const src = String(source == null ? '' : source).replace(/\r\n?/g, '\n').replace(/\u0000/g, '').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
-  naming = people ? { dir: directory(people), notes: [], users: new Set() } : null;
+  naming = people ? { dir: directory([...people, ...(groups || [])]), teams: new Set((groups || []).map((g) => g.id)), notes: [], users: new Set(), groups: new Set() } : null;
   let els, told;
   try { els = elements(src); } finally { told = naming; naming = null; }
   // Nothing but text, addresses and emoji, said as they were typed.
-  const typed = els.length === 1 && els[0].type === 'rich_text_section' && els[0].elements.every((e) => !e.style && e.type !== 'user' && !(e.type === 'link' && e.text))
+  const typed = els.length === 1 && els[0].type === 'rich_text_section' && els[0].elements.every((e) => !e.style && e.type !== 'user' && e.type !== 'usergroup' && !(e.type === 'link' && e.text))
     && els[0].elements.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'link' ? e.url : e.text)).join('') === src;
-  return { rich: els.length > 0 && !typed, blocks: els.length ? [{ type: 'rich_text', elements: els }] : [], text: mrkdwn(els), users: told ? [...told.users] : [], notes: told ? told.notes : [] };
+  return { rich: els.length > 0 && !typed, blocks: els.length ? [{ type: 'rich_text', elements: els }] : [], text: mrkdwn(els), users: told ? [...told.users] : [], groups: told ? [...told.groups] : [], notes: told ? told.notes : [] };
 }
 
 module.exports = { toSlack };

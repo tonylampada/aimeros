@@ -26,9 +26,11 @@ const http = require('http');
 const TOKEN = 'xoxp-0000-made-up-for-tests';
 const TEAM = { id: 'T0ACME', name: 'acme', url: 'https://acme.slack.com/' };
 const ME = 'U0ROBIN';
-const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write'];
+const SCOPES = ['identify', 'channels:history', 'groups:history', 'im:history', 'mpim:history', 'channels:read', 'groups:read', 'im:read', 'mpim:read', 'users:read', 'search:read', 'files:read', 'emoji:read', 'reactions:write', 'chat:write', 'files:write', 'usergroups:read'];
+// The workspace's groups of people.
+const GROUPS = [{ id: 'S0COURIER', handle: 'courier-team', name: 'Courier team', user_count: 3 }, { id: 'S0OLD', handle: 'launch-crew', name: 'Launch crew', user_count: 2, date_delete: 1900000000 }];
 // The scope a method asks of the token, for the ones a token made before them may lack.
-const NEEDS = { 'files.getUploadURLExternal': 'files:write', 'files.completeUploadExternal': 'files:write' };
+const NEEDS = { 'files.getUploadURLExternal': 'files:write', 'files.completeUploadExternal': 'files:write', 'usergroups.list': 'usergroups:read' };
 // The arguments Slack's reference lists for each step of an upload (docs.slack.dev/reference/methods).
 const ARGS = {
   'files.getUploadURLExternal': ['filename', 'length', 'alt_txt', 'snippet_type'],
@@ -193,6 +195,7 @@ async function start() {
   const METHODS = {
     'auth.test': () => ({ url: TEAM.url, team: TEAM.name, user: USERS[ME].name, team_id: TEAM.id, user_id: ME }),
     'users.list': () => ({ members: Object.keys(USERS).map(userOf), response_metadata: { next_cursor: '' } }),
+    'usergroups.list': () => ({ usergroups: GROUPS.map((g) => ({ ...g })) }),
     'users.info': (p) => { const u = userOf(p.user); return u ? { user: u } : { error: 'user_not_found' }; },
     'conversations.info': (p) => { const c = info(p.channel); return c ? { channel: c } : { error: 'channel_not_found' }; },
     // The conversations the user is in, of the kinds asked for (as Slack: public channels when none is said).
