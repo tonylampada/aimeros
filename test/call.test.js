@@ -160,6 +160,29 @@ test('a dropped phone comes back to the same call and hears what it missed', asy
   await until(() => back.bytes === 4800, 'the missed answer');
 });
 
+test('a phone that drops while the person talks: what was said goes to the agent, marked as cut, and the call goes on', async (t) => {
+  const a = await setup(t), p = await a.phone();
+  await p.press(1, 'open');
+  p.ws.send(Buffer.alloc(32000));
+  await sleep(100);
+  p.ws.terminate();
+  await until(() => a.sent.length === 1, 'the cut message');
+  assert.match(a.sent[0].text, /oi\n\n\[The message was cut here: the phone lost its connection/);
+  // The phone comes back to a call that waits for the agent's answer, and hears it.
+  const ws = new WebSocket(a.url);
+  await once(ws, 'open');
+  let bytes = 0;
+  ws.on('message', (data, binary) => { if (binary) bytes += data.length; });
+  ws.send(JSON.stringify({ type: 'hello', call: p.call, terminal: 't1', title: 'Selma', version: 'test' }));
+  await sleep(100);
+  a.answer('pode terminar');
+  await until(() => bytes === 4800, 'the answer, on the phone that came back');
+  // A drop with nothing said sends nothing.
+  ws.terminate();
+  await sleep(300);
+  assert.equal(a.sent.length, 1);
+});
+
 test('the agent hangs up after its goodbye is heard, unless the person presses', async (t) => {
   const a = await setup(t), p = await a.phone();
   a.answer('Uso 📴 para desligar.');
