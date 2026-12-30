@@ -124,6 +124,21 @@ test('without ImageCapture the picture comes from the video, and a video that st
   assert.strictEqual((await seen()).frames.length, still, 'nothing new, so nothing sent');
   await inView(() => window.stop());
   await page.evaluate(() => { window.ImageCapture = window.__IC; });
+  // The same with a browser that can take a picture straight from the camera: while it can, the pictures
+  // keep coming though the video stands still; when it cannot, the still video is not used in its place.
+  assert.strictEqual(await inView(() => window.start({ size: 200, every: 250 })), true);
+  const m = (await seen()).frames.length;
+  await until(async () => (await seen()).frames.length > m, 'pictures arrive');
+  await page.evaluate(() => { const v = document.querySelector('body > video'); v.play = () => Promise.reject(new DOMException('held', 'NotAllowedError')); v.pause(); });
+  const held0 = (await seen()).frames.length;
+  await until(async () => (await seen()).frames.length >= held0 + 2, 'pictures keep coming straight from the camera');
+  await page.evaluate(() => { window.__grab = ImageCapture.prototype.grabFrame; ImageCapture.prototype.grabFrame = () => Promise.reject(new Error('no picture')); });
+  await new Promise((r) => setTimeout(r, 500));
+  const none = (await seen()).frames.length;
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.strictEqual((await seen()).frames.length, none, 'no picture of now: none sent');
+  await page.evaluate(() => { ImageCapture.prototype.grabFrame = window.__grab; });
+  await inView(() => window.stop());
 });
 
 test('a refusal is told as one: the user said no, or there is no camera', async () => {

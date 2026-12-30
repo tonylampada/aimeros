@@ -319,8 +319,10 @@ export function mount(AM) {
       if (cam !== c) { if (src && src.close) src.close(); return null; }
     }
     if (!src) {
+      // A video that stands still shows its last picture, however old (the iPhone app holds every video of
+      // the page during a call, and refuses its play()): nothing is taken from it until it moves again.
       const v = c.video;
-      if (v.paused) v.play().catch(() => {});
+      if (v.paused) { v.play().catch(() => {}); return null; }
       if (v.readyState < 2 || !v.videoWidth || v.currentTime === c.seen) return null;
       c.seen = v.currentTime; src = v; w = v.videoWidth; h = v.videoHeight;
     }
