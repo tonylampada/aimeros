@@ -5,7 +5,8 @@
 // conversation beside the pane (a stand-in agent that keeps what it was told), a followed thread, a channel as
 // a conversation (by its link, its name, older messages, new ones by themselves, a message to it), reactions
 // and the workspace's own emoji, a draft written in Markdown (shown as Slack will show it, posted as Slack's
-// formatted text), and a phone.
+// formatted text), the files of a draft (a picture pasted, a file dropped or picked, each with its ✕; sent with
+// the words as one message; an agent's picture; the limits; a token without the scope), and a phone.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -51,6 +52,26 @@ const shot = async (name, p = page) => { if (SHOTS) { fs.mkdirSync(SHOTS, { recu
 const posts = () => slack.calls.filter((c) => c.method === 'chat.postMessage').length;
 // Where a channel's pane is scrolled: at the newest, and how far from the top.
 const scroll = (p = page) => frame(p).locator('.scr').evaluate((s) => ({ top: s.scrollTop, end: s.scrollHeight - s.scrollTop - s.clientHeight < 80 }));
+// Files handed to the view the way a browser does it, made in the view's own page: [{ name, type, b64 | size }].
+// how: 'paste' (the clipboard, on what has the focus) or 'drop' (dragged over `sel`, then dropped) → for a drop,
+// whether the box said it would take them while they were over the pane.
+const give = (how, files, sel = '.reply textarea', p = page) => frame(p).locator(sel).evaluate((el, a) => {
+  const dt = new DataTransfer();
+  for (const f of a.files) dt.items.add(new File([f.b64 ? Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0)) : new Uint8Array(f.size)], f.name, { type: f.type || '' }));
+  if (a.how === 'paste') return el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  const over = !!document.querySelector('.reply.drop');
+  el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  return over;
+}, { how, files });
+// Made-up files: the stand-in's pixel as a screenshot, and a page.
+const PIC = { name: 'image.png', type: 'image/png', b64: fake.PNG.toString('base64') };
+const PDF = Buffer.from('%PDF-1.4\n% a made-up page\n%%EOF\n');
+// A longer one: more than a view sends in one request, so it goes in three pieces.
+const LONG_PDF = Buffer.concat([PDF, Buffer.alloc(1536 * 1024, 32)]), LONG_SIZE = `${(LONG_PDF.length / 1048576).toFixed(1)} MB`;
+const chips = (p = page) => frame(p).locator('.reply .atts .af').evaluateAll((els) => els.map((e) => (e.classList.contains('img') ? `[${e.querySelector('img').alt}]` : `${e.querySelector('.an').textContent} ${e.querySelector('small').textContent}`)));
+const keptFiles = () => { try { return fs.readdirSync(path.join(t.env.AIMEROS_STATE, 'plugins', 'slack', 'files')); } catch { return []; } };
+const draftOf = async (q) => (await t.get(`/api/plugins/slack/${q.includes('ts=') ? 'thread' : 'channel'}/state?${q}`)).draft;
 const rx = (msg) => msg.locator('.rx').evaluateAll((els) => els.map((e) => [e.dataset.name, e.textContent.replace(/\s+/g, ' ').trim(), e.classList.contains('mine')]));
 
 test.before(async () => {
@@ -86,7 +107,7 @@ test('Settings: the plugin is off and says how to set it up; with no token it sa
   assert.match(await help.locator('.phelpb a[href^="https://api.slack.com/apps"]').first().getAttribute('target'), /_blank/);
   await help.locator('.pcode [data-help-copy]').first().click();
   const copied = (await until(() => page.evaluate(() => window.__copied[0]), 'the manifest is copied'));
-  assert.match(copied, /^display_information:\n  name: AimerOS\n[\s\S]*oauth_config:\n  scopes:\n    user:\n      - channels:history\n[\s\S]*      - chat:write\nsettings:/);
+  assert.match(copied, /^display_information:\n  name: AimerOS\n[\s\S]*oauth_config:\n  scopes:\n    user:\n      - channels:history\n[\s\S]*      - chat:write\n      - files:write\nsettings:/);
   assert.doesNotMatch(copied, /bot:|xox/);
   await shot('settings-help');
   // On, with no token: what is wrong, and where to go.
@@ -695,6 +716,141 @@ test('a formatted draft on a narrow pane, at the largest text: the preview and t
   await p.close();
 });
 
+test('files with a reply: a pasted picture, a dropped file and a picked one wait beside the words, each with its ✕; Send says how many, and they go as one message', async () => {
+  await closeAll();
+  await t.api('/api/plugins/slack/draft', { channel: 'C0DEPLOYS', ts: slack.ROOT, text: '' });
+  await openPane(THREAD);
+  const ta = frame().locator('.reply textarea'), Q = `channel=C0DEPLOYS&ts=${slack.ROOT}`;
+  await ta.waitFor();
+  assert.deepStrictEqual([await frame().locator('.reply .atts').isHidden(), await frame().locator('[data-a=send]').isDisabled()], [true, true]);
+  // Pasted: a screenshot in the clipboard, with the cursor in the box.
+  await ta.click();
+  await give('paste', [PIC]);
+  await until(async () => (await chips()).join() === '[image.png]', 'the pasted picture is in the box');
+  await until(() => frame().locator('.reply .af.img img').evaluate((i) => i.complete && i.naturalWidth > 0), 'and is shown as itself, from the draft kept on the server');
+  assert.strictEqual(await frame().locator('[data-a=send]').isDisabled(), false, 'a picture alone can be sent');
+  // Dropped: anywhere on the pane, and the box says it takes it.
+  assert.strictEqual(await give('drop', [{ name: 'notes.txt', type: 'text/plain', b64: Buffer.from('rollback at 14:05').toString('base64') }], '.msgs'), true);
+  await until(async () => (await chips()).join() === '[image.png],notes.txt 17 B', 'the dropped file is in the box, by its name');
+  assert.strictEqual(await frame().locator('.reply.drop').count(), 0);
+  // Picked: the paperclip opens the device's own chooser.
+  fs.writeFileSync(path.join(tmp, 'report.pdf'), LONG_PDF);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), frame().locator('.reply [data-a=attach]').click()]);
+  assert.strictEqual(chooser.isMultiple(), true);
+  await chooser.setFiles(path.join(tmp, 'report.pdf'));
+  await until(async () => (await chips()).length === 3 && !(await frame().locator('.reply .af.up').count()), 'the picked file is in the box');
+  assert.deepStrictEqual(await chips(), ['[image.png]', 'notes.txt 17 B', `report.pdf ${LONG_SIZE}`]);
+  assert.deepStrictEqual([(await draftOf(Q)).files.map((f) => [f.name, f.image]), keptFiles().length], [[['image.png', true], ['notes.txt', false], ['report.pdf', false]], 3], 'kept with the draft, on the server');
+  await shot('reply-files');
+  // ✕ takes one off: gone from the box, the draft and the disk.
+  await frame().locator('.reply .af', { hasText: 'notes.txt' }).locator('[data-a=detach]').click();
+  await until(async () => (await chips()).length === 2, 'the file is taken off');
+  assert.deepStrictEqual([await chips(), (await draftOf(Q)).files.length, keptFiles().length], [['[image.png]', `report.pdf ${LONG_SIZE}`], 2, 2]);
+  // One that is too large says so, and nothing of it is sent.
+  const asked = slack.calls.length;
+  await give('drop', [{ name: 'recording.mov', type: 'video/quicktime', size: 21 * 1024 * 1024 }]);
+  await until(async () => (await frame().locator('.reply .ferr').innerText()) === 'recording.mov is 21.0 MB: a file here is 20 MB at most.', 'the limit is said');
+  assert.deepStrictEqual([(await chips()).length, keptFiles().length], [2, 2]);
+  await shot('reply-file-too-large');
+  // The words, with formatting and a person named; Send asks over what will go, and says how many files.
+  await ta.fill('**Done**, @Ines Calder: the graph and the report.');
+  assert.strictEqual(await frame().locator('.reply .ferr').isHidden(), true, 'typing takes the complaint away');
+  const before = slack.posted.length, said = posts();
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').waitFor();
+  assert.match(await frame().locator('.confirm p').innerText(), /^Post this reply with 2 files in #deploys as Robin Vale\? Everyone in the conversation sees it/);
+  assert.deepStrictEqual([await frame().locator('.reply [data-a=attach]').isDisabled(), await frame().locator('.reply [data-a=detach]').first().isDisabled(), await frame().locator('.reply .pv').innerText()], [true, true, 'Done, @Ines Calder: the graph and the report.'], 'what is confirmed is what was read');
+  assert.deepStrictEqual([slack.posted.length, slack.uploads.length], [before, 0], 'Send alone sends nothing, not even the files');   // (the first files of this run)
+  await shot('reply-files-confirm');
+  await frame().locator('.confirm [data-a=cancel]').click();
+  assert.strictEqual(await frame().locator('.reply [data-a=attach]').isDisabled(), false);
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').click();
+  await until(() => slack.posted.length === before + 1, 'the reply is posted');
+  const m = slack.posted[before];
+  assert.deepStrictEqual([m.channel, m.thread_ts, m.files.map((f) => [f.name, f.size])], ['C0DEPLOYS', slack.ROOT, [['image.png', fake.PNG.length], ['report.pdf', LONG_PDF.length]]]);
+  assert.ok(JSON.stringify(m.blocks).includes('{"type":"user","user_id":"U0INES"}') && JSON.stringify(m.blocks).includes('"bold":true'), 'the mention and the formatting went with the files');
+  assert.ok(slack.uploads.filter((u) => u.done).length === 2 && slack.uploads[0].bytes.equals(fake.PNG) && slack.uploads[1].bytes.equals(LONG_PDF), 'the bytes Slack got are the ones that were attached, the pieces in their order');
+  assert.strictEqual(posts(), said, 'one message: nothing was posted beside it');
+  // The thread shows it, with its picture and its file; the box and this machine keep nothing of it.
+  const last = frame().locator('.msg').last();
+  await until(async () => (await last.locator('.files .pic img').count()) === 1 && (await last.locator('.files a.file').count()) === 1, 'the reply shows in the thread with its files');
+  await until(() => last.locator('.pic img').evaluate((i) => i.complete && i.naturalWidth > 0), 'its picture comes through the backend');
+  assert.deepStrictEqual([await ta.inputValue(), await frame().locator('.reply .atts').isHidden(), await draftOf(Q), keptFiles()], ['', true, null, []]);
+  await shot('reply-files-posted');
+  await new Promise((r) => setTimeout(r, 3200));   // the second look at the thread, a moment later
+  assert.deepStrictEqual([slack.posted.length, await frame().locator('.msg').last().locator('.files .pic img').count()], [before + 1, 1], 'once');
+});
+
+test('files with a message to a channel: the agent leaves a picture with its draft; ten files at most, said when it is hit; they go as one message', async () => {
+  await closeAll();
+  await t.api('/api/plugins/slack/channel/draft', { channel: 'C0DEPLOYS', text: '' });
+  await openPane(CHANNEL);
+  await frame().locator('.reply textarea').waitFor();
+  fs.writeFileSync(path.join(t.folder, 'p95.png'), fake.PNG);
+  const sent = slack.uploads.length;
+  assert.match(await cli('slack', 'draft', 'deploys', 'The graph after the fix:', '--file', 'p95.png'), /^Draft left in the pane of #deploys with a file \(p95\.png\)\. Nothing was posted/);
+  const ta = frame().locator('.reply textarea'), Q = 'channel=C0DEPLOYS';
+  await until(async () => (await ta.inputValue()) === 'The graph after the fix:' && (await chips()).join() === '[p95.png]', 'the agent\'s draft shows, with its picture');
+  assert.deepStrictEqual([await frame().locator('.reply .from').innerText(), await frame().locator('.reply .af').getAttribute('title')], ['Draft from the agent. Read it, change it, then send it yourself.', `p95.png · ${fake.PNG.length} B · from the agent`]);
+  assert.deepStrictEqual([slack.uploads.length, (await panes()).filter((u) => u === CHANNEL).length], [sent, 1], 'nothing went to Slack');
+  await shot('channel-draft-file-from-agent');
+  // Ten files a message: eleven more are dropped, nine go and the box says why the rest did not.
+  await give('drop', Array.from({ length: 11 }, (_, i) => ({ ...PIC, name: `shot-${i + 1}.png` })), '.scr');
+  await until(async () => (await chips()).length === 10 && !(await frame().locator('.reply .af.up').count()), 'nine more are attached');
+  assert.strictEqual(await frame().locator('.reply .ferr').innerText(), 'A message takes 10 files at most: the rest were left out.');
+  assert.deepStrictEqual([(await draftOf(Q)).files.length, keptFiles().length], [10, 10]);
+  await give('paste', [PIC]);
+  await until(async () => (await frame().locator('.reply .ferr').innerText()) === 'A message takes 10 files at most.', 'one more is refused');
+  await shot('channel-files-limit');
+  // The agent's picture and one more are taken off; the rest go with the words.
+  for (const name of ['p95.png', 'shot-9.png']) await frame().locator(`.reply .af[title^="${name}"] [data-a=detach]`).click();
+  await until(async () => (await chips()).length === 8, 'two are taken off');
+  assert.strictEqual(await frame().locator('.reply .from').isVisible(), true, 'the words are still the agent\'s');
+  const before = slack.posted.length, said = posts();
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').waitFor();
+  assert.match(await frame().locator('.confirm p').innerText(), /^Post this message with 8 files in #deploys as Robin Vale\? Everyone in the channel sees it/);
+  await frame().locator('.confirm [data-a=post]').click();
+  await until(() => slack.posted.length === before + 1, 'the message is posted');
+  const m = slack.posted[before];
+  assert.deepStrictEqual([m.channel, m.thread_ts, m.text, m.blocks, m.files.map((f) => f.name)], ['C0DEPLOYS', undefined, 'The graph after the fix:', undefined, [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `shot-${i}.png`)], 'to the channel, the words as its comment');
+  assert.strictEqual(posts(), said);
+  const last = frame().locator('.msg').last();
+  await until(async () => (await last.locator('.files .pic').count()) === 8, 'it shows at the bottom with its pictures');
+  assert.deepStrictEqual([await last.locator('.tx').innerText(), await ta.inputValue(), await chips(), await draftOf(Q), keptFiles(), (await scroll()).end], ['The graph after the fix:', '', [], null, [], true]);
+});
+
+test('files without the scope: the pane works as before; attaching says which scope to add and where, and goes once it is added', async () => {
+  await closeAll();
+  slack.mode.scopes = fake.SCOPES.filter((x) => x !== 'files:write');
+  await openPane(GENERAL);
+  const ta = frame().locator('.reply textarea');
+  await ta.waitFor();
+  assert.ok((await texts('.msg .tx')).length > 5, 'the channel reads');
+  await ta.click();
+  await give('paste', [PIC]);
+  const why = /^image\.png was not attached: a file needs the scope files:write, which the token lacks: in the app's page \(api\.slack\.com\/apps\) add it under OAuth & Permissions → User Token Scopes, reinstall the app to the workspace, and paste the token again in Settings → Plugins → Slack if it changed\. Everything else works without it$/;
+  await until(async () => why.test(await frame().locator('.reply .ferr').innerText()), 'the missing scope is said, and how to add it');
+  assert.deepStrictEqual([await chips(), keptFiles(), await draftOf('channel=C0GEN')], [[], [], null], 'nothing was kept');
+  await shot('files-missing-scope');
+  // Words alone still go.
+  const said = posts();
+  await ta.fill('No picture, then.');
+  await frame().locator('[data-a=send]').click();
+  await frame().locator('.confirm [data-a=post]').click();
+  await until(() => posts() === said + 1, 'a message with no file is posted as before');
+  // Settings names the scope. Once it is added in Slack, a file goes: nothing is restarted.
+  const h = (await t.get('/api/plugins?health=1')).plugins.find((x) => x.id === 'slack').health;
+  assert.deepStrictEqual([h.ok, h.title], [false, 'The token lacks the scope files:write']);
+  slack.mode.scopes = null;
+  await give('paste', [PIC]);
+  await until(async () => (await chips()).join() === '[image.png]', 'the picture is attached');
+  assert.strictEqual(await frame().locator('.reply .ferr').isHidden(), true);
+  await frame().locator('.reply [data-a=detach]').click();
+  await until(async () => (await chips()).length === 0 && !keptFiles().length, 'and taken off again');
+});
+
 test('Slack refuses the token later: the view says so, and nothing else breaks', async () => {
   slack.mode.invalid = true;
   await openPane('plugin:slack/thread?channel=G0INFRA&ts=p1900000500000001');
@@ -763,9 +919,53 @@ test('a phone: a channel reads in a narrow pane, a reaction and a message take t
   await p.close();
 });
 
+test('a phone: the draft\'s files are the ones the desk attached; one is picked, one taken off, and they go with the same two presses', async () => {
+  await closeAll();
+  slack.mode.scopes = null;
+  await t.api('/api/plugins/slack/channel/draft', { channel: 'C0GEN', text: 'From the desk.' });
+  // The desk attaches a picture (a pane's request: a browser is behind it).
+  const r = await page.evaluate((body) => fetch('/api/plugins/slack/attach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((x) => x.status), { channel: 'C0GEN', name: 'desk.png', size: fake.PNG.length, at: 0, data: fake.PNG.toString('base64') });
+  assert.strictEqual(r, 200);
+  const p = await t.newPage({ viewport: harness.PHONE });
+  await p.evaluate(() => window.AM.phone('panes'));
+  await t.api('/api/pane/open', { space: S, target: GENERAL });
+  await frame(p).locator('.msg').first().waitFor();
+  await until(async () => (await chips(p)).join() === '[desk.png]', 'the phone shows the file the desk attached');
+  await until(async () => (await scroll(p)).end, 'and the channel is still at its newest message, over a taller box');
+  await until(() => frame(p).locator('.reply .af.img img').evaluate((i) => i.complete && i.naturalWidth > 0), 'as a picture');
+  // Picked: a phone has no paste and no drag.
+  await frame(p).locator('.reply input[type=file]').setInputFiles([{ name: 'photo.png', mimeType: 'image/png', buffer: fake.PNG }, { name: 'report.pdf', mimeType: 'application/pdf', buffer: PDF }]);
+  await until(async () => (await chips(p)).length === 3 && !(await frame(p).locator('.reply .af.up').count()), 'the picked files are in the box');
+  assert.deepStrictEqual(await chips(p), ['[desk.png]', '[photo.png]', `report.pdf ${PDF.length} B`]);
+  const wide = await frame(p).locator('html').evaluate((e) => [e.scrollWidth, e.clientWidth]);
+  assert.ok(wide[0] <= wide[1] + 1, `nothing wider than the pane (${wide})`);
+  const small = await frame(p).locator('.reply [data-a=attach], .reply [data-a=send]').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((b) => b.width < 32 || b.height < 32).length);
+  assert.strictEqual(small, 0, 'the paperclip is big enough for a finger');
+  // The ✕ is small on its picture, and takes a finger around it.
+  const reach = await frame(p).locator('.reply .af .ax').evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2; return [[cx - 17, cy], [cx, cy + 17], [cx + 6, cy - 6]].every(([x, y]) => document.elementFromPoint(x, y) === e); }));
+  assert.deepStrictEqual(reach, [true, true, true]);
+  const inside = await frame(p).locator('.reply .af').evaluateAll((els) => els.every((e) => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; }));
+  assert.strictEqual(inside, true);
+  await shot('files-phone', p);
+  await frame(p).locator('.reply .af[title^="photo.png"] [data-a=detach]').evaluate((b) => b.click());
+  await until(async () => (await chips(p)).length === 2, 'one is taken off');
+  const before = slack.posted.length;
+  await frame(p).locator('[data-a=send]').evaluate((b) => b.click());
+  await until(() => frame(p).locator('.confirm [data-a=post]').count(), 'the question');
+  assert.match(await frame(p).locator('.confirm p').innerText(), /^Post this message with 2 files in #general as Robin Vale\?/);
+  await shot('files-confirm-phone', p);
+  await frame(p).locator('.confirm [data-a=post]').evaluate((b) => b.click());
+  await until(() => slack.posted.length === before + 1, 'posted from the phone');
+  assert.deepStrictEqual([slack.posted[before].channel, slack.posted[before].text, slack.posted[before].files.map((f) => f.name)], ['C0GEN', 'From the desk.', ['desk.png', 'report.pdf']]);
+  await until(async () => (await chips(p)).length === 0 && !keptFiles().length, 'and nothing of it is kept');
+  await p.close();
+});
+
 test('the console stayed clean, and the token never reached a browser', async () => {
   assert.deepStrictEqual(t.errors.filter((e) => !/sandbox|Blocked a frame|Failed to load resource|net::ERR/i.test(e)), []);
-  assert.ok(slack.calls.every((c) => c.auth), 'every call to Slack carried the token, from the server');
+  // (The bytes of a file go to the address Slack gave for them, which is their ticket: no token goes with them.)
+  assert.ok(slack.calls.every((c) => (c.method === 'upload' ? !c.auth : c.auth)), 'every call to Slack carried the token, from the server');
+  assert.ok(slack.uploads.length > 0 && slack.uploads.every((u) => !u.auth), 'the bytes of a file went without it');
   assert.ok(slack.pictures.every((x) => !x.auth), 'and a picture anyone may have was fetched without it');
   assert.ok(!t.log().includes(slack.token), 'and the server\'s log does not have it');
 });
