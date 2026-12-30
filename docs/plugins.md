@@ -146,7 +146,7 @@ A view is an HTML page in `views/`. Pages, scripts, styles and images beside it 
 | `A.toast(text)` | A short notice in the app. |
 | `await A.store.get(key)`, `A.store.set(key, value)` | Small values kept in this browser, per plugin (a view has no `localStorage` of its own). |
 | `await A.file.read()`, `A.file.write(text, version)` | A view of a file. See below. |
-| `await A.position.start({ highAccuracy })`, `A.position.stop()` | The device's position, read by the app's page and handed to the view as `position` events (`{ lat, lon, accuracy, heading, speed, altitude, at }`; what the device does not say is `null`) while this pane is the one showing; `positionError` says `{ code: 'denied' \| 'unavailable' \| 'timeout' }`. Needs `geolocation`. See "Device permissions". |
+| `await A.position.start({ highAccuracy })`, `A.position.stop()` | The device's position, read by the app's page and handed to the view as `position` events (`{ lat, lon, accuracy, heading, speed, altitude, at }`; what the device does not say is `null`) while this pane is the one showing; `positionError` says `{ code: 'denied' \| 'unavailable' \| 'timeout' }`. Needs `geolocation`. See "Device permissions". In the iPhone app the reading goes on with the screen locked, for the backend: see "The position behind the screen". |
 | `await A.wakeLock.request()`, `A.wakeLock.release()` | The screen stays on while this pane is showing → `true` when it is held now. A `wakeLock` event says when that changes. Needs `wake-lock`. |
 | `await A.say(text)` | Reads a short line aloud in the app's own voice (the space's) → `false` when it will not be heard, as during a call. Needs `speech`. |
 | `await A.camera.start({ facing, size, every, quality })`, `A.camera.stop()` | The device's camera, opened by the app's page and handed to the view as still pictures: a `frame` event `{ jpeg, width, height, at }` every `every` ms while this pane is the one showing → `true` when it is open now. A `camera` event says when that changes; `cameraError` says `{ code: 'denied' \| 'unavailable' }`. Needs `camera`. See "Device permissions". |
@@ -221,12 +221,35 @@ const heard = await A.say('In 300 metres, turn left.');
 ```
 
 - **Only for a view that asked.** A call from a view without the name in its `permissions` throws: `this view did not ask for "geolocation" (views.<name>.permissions in plugin.json)`.
-- **Only while its pane is the one showing.** The app keeps one `watchPosition` for all the views that asked and drops it the moment none of them is on screen (another pane in front, another space, the phone on the chat, the tab in the background); it starts again when one shows. Nothing is read for a pane nobody sees, and there is no reading in the background: a locked phone sends no position.
+- **Only while its pane is the one showing.** The app keeps one `watchPosition` for all the views that asked and drops it the moment none of them is on screen (another pane in front, another space, the phone on the chat, the tab in the background); it starts again when one shows. Nothing is read for a pane nobody sees, and there is no reading in the background: a locked phone sends no position. The iPhone app is the exception, on purpose: see "The position behind the screen".
 - **A fix is the device's own words.** `heading` and `speed` are `null` on most desktops and while standing still; a view that needs them works them out from two fixes.
 - **The position needs HTTPS** (or `localhost`): a browser gives none to a page served over plain HTTP, and `A.position.start()` throws with status 501 when the browser has no geolocation at all.
 - **The screen lock is the page's, not the view's.** It is taken when a view that asked is showing, let go when none is, and taken again when the page comes back from the background (a browser drops it then). `A.wakeLock.request()` answers `false` where the browser has none or refuses it (low battery, a power-saving mode); the `wakeLock` event says when it changes.
 - **`A.say` is the app's voice, with the app's rules**: the voice and speed of the pane's space, in the app's queue, at most 400 characters. It answers `false` when nothing will be heard: during a call held by the iPhone app the page is mute, so the view should fall back to something else (for example, tell the agent, which is the one speaking then). It is for a line now and then, not for reading a page.
-- **In the iPhone app** the position is not given yet: the app does not declare the use of the location to iOS, so its page gets none (see `docs/native-shell.md`, "What the page cannot do in the app"). Use Safari for a view that needs it.
+- **In the iPhone app** the app reads the position, not the page, and `A.position` is the same for the view: see the next section.
+
+### The position behind the screen
+
+A page stops when the phone's screen locks, and a browser gives a hidden page no position. So in a browser a map knows where the phone is only while it is looked at. The iPhone app does better (`docs/native-shell.md`, "The position"): when a view calls `A.position.start()` there, the app itself reads the position, and goes on reading it with the screen locked or another app in front. A view needs no change for it:
+
+- **The view** hears `position` events as in a browser, while its pane is the one showing. It hears nothing while it is hidden, and nothing at all while the screen is locked: its page is frozen then.
+- **The backend** is what gets the position behind the screen. The app posts each fix to AimerOS (one a second at most, the latest only), and AimerOS hands it to the backend of the plugin whose view asked, as a call to `exports.position`:
+
+  ```js
+  // position(fix, ctx): a fix the iPhone app sent, because a view of this plugin asked for the position on that
+  // phone. fix: { lat, lon, accuracy, heading, speed, altitude, at, device: { id, name } }; what the phone did not
+  // say is null. Return false when the plugin has no use for the next one: see "When it stops".
+  exports.position = (fix, ctx) => {
+    latest = fix;                 // in memory. Never write a position to a file or to the log.
+    return following();           // false: nobody is being guided, so the phone may stop reading
+  };
+  ```
+
+  So what must happen while nobody looks (a turn told to the agent, an arrival) is the backend's to do, from these fixes, and not the view's. It may return a promise.
+- **Only a plugin that may.** A fix goes to the plugins whose views asked on that phone, and of those only to one that is on, has a view with `geolocation` in its `permissions`, and exports `position`. AimerOS keeps no fix itself: none is stored, written to disk or logged.
+- **When it stops.** The phone stops reading when the view says so (`A.position.stop()`), when its pane is closed or its plugin turned off, and when the user takes the permission away. Behind the screen it also stops as soon as no backend wants the position: every `exports.position` that was called returned `false`. And it stops by itself 8 hours after the page last asked, whatever the backends say, so a pane somebody forgot does not empty the battery. With the app in front it reads for as long as a view wants it, as a browser does. It starts again when the app is in front and a view still wants it; a backend cannot start it, and nothing can while the phone is locked. So return `false` only when you really are done, and say so to whoever relies on it.
+- **A view that also posts the fixes it hears to its backend** (a map that works in a browser too) gets the same position twice while its pane shows in the app: let the backend prefer the app's while it is fresh.
+- Anywhere else (a browser, a phone's Safari, the Home Screen icon) there is no app: `exports.position` is never called, and the position is the view's while its pane shows.
 
 ### The camera comes through the app too
 
@@ -355,6 +378,10 @@ exports.status = async (ctx) => ({ ok: true, text: 'Ready' });
 
 // options(key, ctx): the choices of a `dynamic` select, asked each time Settings shows it: [{ value, label }].
 exports.options = (key, ctx) => (key === 'board' ? boards().map((b) => ({ value: b.id, label: b.name })) : null);
+
+// position(fix, ctx): the user's position, from the iPhone app, while a view of this plugin wants it there.
+// Return false when the next one is not needed. See "The position behind the screen".
+exports.position = (fix, ctx) => {};
 
 // configured(ctx): a setting was changed. For a backend that holds something a setting decides (a connection,
 // a program it started): act on it now. Most backends just read ctx.settings() at their next call.

@@ -9,6 +9,7 @@
 // The enabled plugins ride on the state (AM.state.plugins), so a switch thrown anywhere redraws every page.
 import { row, group, note } from './settings-kit.js';
 import { matchLink } from '../links.js';
+import { shell, onShell } from '../shell.js';
 
 const TARGET = /^plugin:([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)(?:\?(.*))?$/;
 export const parseTarget = (s) => { const m = TARGET.exec(String(s || '')); return m ? { id: m[1], view: m[2], query: m[3] || '', params: Object.fromEntries(new URLSearchParams(m[3] || '')) } : null; };
@@ -27,7 +28,8 @@ const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // origins never matches an opaque one.
 // "geolocation" and "wake-lock" get the browser's own feature too, for a browser that gives it to a frame with
 // an opaque origin; the way that always works is the bridge (A.position, A.wakeLock), where this page asks the
-// device and hands the answer on. "speech" is the bridge alone (A.say): the app's own voice. So is "camera"
+// device and hands the answer on (inside the native app, the app reads the position: `geoNative`).
+// "speech" is the bridge alone (A.say): the app's own voice. So is "camera"
 // (A.camera): the frame is never given the camera itself, so it is open only while this page says so.
 const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [], camera: [] };
 export const allowFor = (view) => ((view && view.permissions) || []).flatMap((x) => ALLOW[x] || []).map((f) => `${f} *`).join('; ');
@@ -224,12 +226,46 @@ export function mount(AM) {
   // asks the device and hands the answer to the view: only to a view whose manifest names the permission, and
   // only while its pane is the one showing. Nothing is asked of the device while no such view is on screen.
   const may = (hit, name) => { if (!((hit.v.permissions || []).includes(name))) throw new Error(`this view did not ask for "${name}" (views.${hit.t.view}.permissions in plugin.json)`); };
-  const geoWant = new Map(); // frame -> { high }: the views that asked to be told the position
+  const geoWant = new Map(); // frame -> { high, id }: the views that asked to be told the position, and their plugin
   let geoWatch = null, geoHigh = false;
   const GEO_CODES = { 1: 'denied', 2: 'unavailable', 3: 'timeout' };
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  // Inside the native app (docs/native-shell.md, "The position") the app reads the position, not this page:
+  // a page is frozen when the screen locks, the app is not. It is told to start when a view asks and to stop
+  // when none wants it any more (the view said so, its pane was closed, its plugin turned off), and with the
+  // start it is given the plugins that asked, which it sends back with every fix it posts to the server
+  // (lib/routes/position.js). So here the reading does not stop when the pane is hidden: that is the point.
+  // The views themselves still hear a fix only while their pane shows, as in a browser.
+  const geoApp = !!(shell && shell.position);
+  let geoSaid = ''; // what the app was last told: '' is "stop", or that nothing was ever asked
+  function geoNative() {
+    const ids = [...new Set([...geoWant.values()].map((w) => w.id))].sort();
+    const said = ids.length ? JSON.stringify({ high: [...geoWant.values()].some((w) => w.high), for: ids }) : '';
+    if (said === geoSaid) return;
+    geoSaid = said;
+    shell.post(said ? { type: 'position.start', ...JSON.parse(said) } : { type: 'position.stop' });
+  }
+  if (geoApp) {
+    onShell('position', (m) => {
+      const c = m.fix || {}, fix = { lat: num(c.lat), lon: num(c.lon), accuracy: num(c.accuracy), heading: num(c.heading), speed: num(c.speed), altitude: num(c.altitude), at: num(c.at) || Date.now() };
+      if (fix.lat == null || fix.lon == null) return;
+      for (const f of geoWant.keys()) if (shown(f)) post(f, { event: 'position', data: fix });
+    });
+    onShell('position.error', (m) => {
+      const err = { code: ['denied', 'unavailable', 'timeout'].includes(m.code) ? m.code : 'unavailable', message: String(m.message || '').slice(0, 200) };
+      for (const f of geoWant.keys()) if (shown(f)) post(f, { event: 'positionError', data: err });
+    });
+    // The page is in front again: the app is told once more. It may have stopped by itself meanwhile (nobody
+    // wanted the position behind the screen, or it had been reading for hours), and it counts its hours from
+    // the last time it was told.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { geoSaid = null; geoSync(); } });
+    // A page loaded again knows nothing of what the page before it asked: once its views had time to ask,
+    // an app still reading for nobody is told to stop.
+    setTimeout(() => { if (!document.hidden && !geoWant.size) { geoSaid = null; geoSync(); } }, 20000);
+  }
   function geoSync() {
     for (const f of [...geoWant.keys()]) if (!f.isConnected) geoWant.delete(f);
+    if (geoApp) return geoNative();
     const live = [...geoWant].filter(([f]) => shown(f)), high = live.some(([, w]) => w.high);
     if (geoWatch != null && (!live.length || high !== geoHigh)) { navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
     if (!live.length || geoWatch != null) return;
@@ -463,8 +499,8 @@ export function mount(AM) {
       // The device's position, told as it changes (`position` events) while this pane is showing.
       case 'position.start':
         may(hit, 'geolocation');
-        if (!navigator.geolocation) throw Object.assign(new Error('this browser gives no location'), { status: 501 });
-        geoWant.set(frame, { high: m.high !== false });
+        if (!geoApp && !navigator.geolocation) throw Object.assign(new Error('this browser gives no location'), { status: 501 });
+        geoWant.set(frame, { high: m.high !== false, id });
         geoSync();
         return true;
       case 'position.stop': geoWant.delete(frame); geoSync(); return true;

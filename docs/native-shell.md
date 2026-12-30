@@ -1,6 +1,6 @@
 # Native shell
 
-AimerOS can run inside a native app that does what a page cannot: hold a voice call with a conversation while the screen is locked. The app has the microphone, the headphones and the sound. AimerOS draws everything the user sees of the call (`public/next/features/call.js`, `css/call.css`), so the app never has to know the page. In a plain browser there is no shell and none of it exists.
+AimerOS can run inside a native app that does what a page cannot: hold a voice call with a conversation while the screen is locked, and know where the phone is while it is. The app has the microphone, the headphones, the sound and the position. AimerOS draws everything the user sees of the call (`public/next/features/call.js`, `css/call.css`), so the app never has to know the page. In a plain browser there is no shell and none of it exists.
 
 The app defines `window.aimerosShell` before the page's scripts run:
 
@@ -8,10 +8,13 @@ The app defines `window.aimerosShell` before the page's scripts run:
 window.aimerosShell = {
   call: true,          // it can hold a call
   save: true,          // it can save a file to the phone
+  position: true,      // it reads the position itself, also with the screen locked
   post(message) {},    // page to app
   receive(message) {}, // app to page: the page puts its own function here, then posts `ready`
 }
 ```
+
+The page's side of it is `public/next/shell.js`: `shell` (or `null` in a browser) and `onShell(type, fn)`, which hands each message of the app to the features that listen for its `type`.
 
 ## Page to app
 
@@ -27,17 +30,28 @@ window.aimerosShell = {
 | `call.unref` | | forget what was pointed at |
 | `call.read` | | the user dismissed `message` |
 | `settings` | | a long press on the call button: show the app's own settings |
+| `position.start` | `high`, `for` | a view wants the position: start reading it, or go on. `high`: as exact as the phone can. `for`: a list of names that is the page's business; the app sends it back with every fix. Sent again each time the page is in front |
+| `position.stop` | | no view wants it any more |
 | `save` | `url`, `name` | save this file of AimerOS to the phone: the app fetches it, as the paired device, and shows the system's share sheet (`public/next/save.js`) |
 
 ## App to page
 
-One message, sent whole after every change:
+The call, as one message, sent whole after every change:
 
 ```js
 { type: 'call', active: true, terminal: 't7', title: 'Selma', phase: 'ready', hands: false, refs: ['Field notes'], message: null }
 ```
 
 `phase` is `connecting`, `ready`, `listening` (hands-free), `recording`, `sending`, `working`, `speaking`, `blocked` or `reconnecting`. `message` is a problem to show, also after the call ended.
+
+The position, while the page asked for it:
+
+```js
+{ type: 'position', fix: { lat: -0.0123, lon: 0.0456, accuracy: 6, heading: 181, speed: 5.2, altitude: 30, at: 1700000000000 } }
+{ type: 'position.error', code: 'denied', message: 'Location is off for AimerOS' }
+```
+
+Metres, degrees from north, metres a second, milliseconds; what the phone does not know is `null`. `code` is `denied` (the user said no, or the location is off) or `unavailable`.
 
 ## The call socket
 
@@ -73,6 +87,23 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 
 The server pings every 10 seconds and drops a phone that does not answer.
 
+## The position
+
+A page is frozen when the screen locks, and iOS gives a hidden web view no position. So the app reads the position itself (Core Location) and sends it to AimerOS itself, the way it holds the call itself. To the page it is `navigator.geolocation` by another road: `features/plugins.js` asks the app in the browser's place when `shell.position` is there, for a plugin's view that called `A.position.start()` (`docs/plugins.md`, "The position behind the screen").
+
+- **Start.** On `position.start` the app asks iOS for the location "While Using the App" the first time, then reads it. That permission is enough: iOS lets an app that began reading in front go on behind, with the screen locked, when it declares the `location` background mode. It cannot begin while it is behind. The app never asks for "Always".
+- **Each fix** goes two ways, one a second at most and only the latest: to the page as a `position` message, when the page is alive, and to AimerOS as
+
+  ```
+  POST /api/device/position      Authorization: Bearer <the device's key>
+  { "fix": { "lat", "lon", "accuracy", "heading", "speed", "altitude", "at" }, "for": ["gps"] }
+  → { "keep": true }
+  ```
+
+  `for` is what the page gave with `position.start`, sent back as it came: the app reads nothing into it. To AimerOS it is the plugins whose views asked. The fix is handed to their backends and kept nowhere (`lib/routes/position.js`). A fix that could not be sent (a tunnel) is dropped: the next one is newer.
+- **Stop.** The app stops reading on `position.stop` (a few seconds later, so a page that loads again does not stop and start it); when AimerOS answers `keep: false` while the app is behind (nobody there wants the position; in front, the page decides); when AimerOS answers 401 (the phone is no longer paired); when the user takes the permission away; and, while the app is behind, 8 hours after the last `position.start`, whatever anybody answers. After a stop that was not the page's (`position.stop`), the app starts reading again by itself when it comes to the front, and counts its hours from then; the page also sends `position.start` again each time it is shown.
+- **Where it goes.** To the AimerOS the app is paired with, and nowhere else. The app keeps no fix: not in a file, not in its log.
+
 ## What the user sees
 
 The phone button in the conversation's header, on an agent's conversation. During a call `#call` has one of three faces (`data-face`): `panel` in the composer's place, `bar` over the composer while typing, `island` over a pane or a terminal. The page's own voices, the voice island and the composer's microphone are off until it ends.
@@ -93,7 +124,7 @@ The call needs the same key. The app reads the `aimeros_key` cookie from that da
 
 Known limits of the page inside the app's web view, as the app is today. They matter to a plugin's view that uses the device (`docs/plugins.md`, "Device permissions"); Safari has none of them.
 
-- **No position.** The app does not declare the use of the location to iOS (`NSLocationWhenInUseUsageDescription`), so `navigator.geolocation` in its web view gives none, and `A.position` in a view reports an error. A map plugin opens, but cannot show where this phone is.
+- **The position** comes from the app, not from the page ("The position" above). An app from before that has no `shell.position`: the page asks its web view's `navigator.geolocation` as in a browser, which stops when the pane is hidden and when the screen locks.
 - **The screen may go dark.** The app does not hold the screen on (`isIdleTimerDisabled`), and whether its web view grants `navigator.wakeLock` is not known; a view that asks through `A.wakeLock` is told whether it is held.
 - **During a call the page is mute and deaf**: the app suspends the page's audio and video and refuses it the microphone, since the call has it. `A.say` in a view answers `false` then; what must be said is said by the agent.
 - **The camera, during a call**: the app gives the page the camera alone (never with the microphone) when AimerOS's own page asks, so a view's `A.camera` can be turned on while talking. Because the page's videos are held still then, a picture can only be taken straight from the camera (`ImageCapture.grabFrame()`, in the iOS versions that have it; it does in the iOS 27 simulator, with the camera turned on before the call or during it); where it cannot, no `frame` comes during the call, and they come again when it ends. An app from before this refuses the camera during a call: `A.camera.start()` throws with status 403.

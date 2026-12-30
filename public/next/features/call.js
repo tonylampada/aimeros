@@ -4,6 +4,8 @@
 //
 // One element, #call, with three faces: `panel` where the composer was, with the chat still running above it;
 // `bar`, thin, over the composer while the user types; `island`, floating, over a pane or a terminal.
+import { shell, onShell } from '../shell.js';
+
 const KEY = 'aimeros.call'; // this device's: how high the island was dragged
 const PHASE = {
   connecting: 'calling…', ready: 'your turn', listening: 'listening', recording: 'recording', sending: 'sending…',
@@ -12,7 +14,6 @@ const PHASE = {
 const PHONE = '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2"/>';
 
 export function mount(AM) {
-  const shell = window.aimerosShell;
   if (!shell?.call) return;
   const { icon, esc, toast, isPhone } = AM.ui;
   const $ = (s, el = document) => el.querySelector(s);
@@ -79,14 +80,13 @@ export function mount(AM) {
   new ResizeObserver(size).observe(el);
 
   // ---------- what the app says ----------
-  shell.receive = (msg) => {
-    if (msg.type !== 'call') return;
+  onShell('call', (msg) => {
     const was = call.active;
     call = msg;
     if (was && !call.active) { typing = false; if (aiming) aim(); }
     AM.speech.hold(call.active); // two voices at once, and only one of them can be interrupted
     render();
-  };
+  });
 
   // ---------- pointing ----------
   // What is chosen goes to the app as the line the composer would send, to go with the next words said.
