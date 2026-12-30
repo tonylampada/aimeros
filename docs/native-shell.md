@@ -61,7 +61,8 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 
 | Phone to server | Fields | |
 |---|---|---|
-| `hello` | `call`, `terminal`, `title`, `version`, `hands` | first, on every connection. `call` is an id the phone made up: the same one comes back to the same call within 90 seconds |
+| `hello` | `call`, `terminal`, `title`, `version`, `hands`, `keeps` | first, on every connection. `call` is an id the phone made up: the same one comes back to the same call within 90 seconds. `keeps: true`: this phone goes on recording while it has no connection ("A phone with no connection") |
+| `live` | `cut?` | the phone has sent what it kept while it had no connection: what comes now is said now. `cut: true`: it had no more room, so what it sent stops short of what was said |
 | `press` | `count`, `source` | 1: talk, send or interrupt. 2: repeat. 3: skip what is being said |
 | `switch` | `terminal`, `title` | the call goes on with this conversation |
 | `hands` | `on` | hands-free |
@@ -73,6 +74,7 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 
 | Server to phone | Fields | |
 |---|---|---|
+| `heard` | `bytes`, `limit?` | to a phone that `keeps`: how many bytes of its microphone have arrived since the call began. First thing after every `hello`, with `limit` (the most it may keep, in bytes), then about twice a second while audio arrives |
 | `state` | `state` | the `phase` the page shows |
 | `talking` | `terminal`, `title` | the conversation the call is with |
 | `mic` | `open` | open or close the microphone |
@@ -86,6 +88,17 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 | `bye` | | the agent hung up: end the call |
 
 The server pings every 10 seconds and drops a phone that does not answer.
+
+### A phone with no connection
+
+A tunnel cuts the socket while the person talks. A phone that says nothing of it in `hello` loses what is said until it is back: the server sends the agent what it had, with a line that says the message was cut. A phone that says `keeps: true` goes on recording, and the message goes whole:
+
+- **One stream, counted by both.** The microphone's audio of a call is one run of bytes from the call's start, over all its sockets. The server counts what arrives and says so (`heard`); the phone keeps every byte until a `heard` covers it. Audio sent into a socket that was already dying may or may not have arrived, and the count settles it.
+- **The server holds the take.** When the socket of a phone that `keeps` goes, a take in progress (the press-to-talk recording, or what the hands-free detector holds) is neither sent nor dropped.
+- **Back.** The server answers `hello` with `heard`. The phone sends, in order: the audio it kept from that byte on; `press` (count 1) at the place where the person pressed to end the take while offline, if they did; then `live`. Until `live` the server plays nothing, neither a sound nor a reply, and hands-free listens to all of it, since it was said before. After it the take goes on, or was already submitted by that press. A phone that says nothing for 10 seconds is taken as caught up.
+- **Not back.** After the 90 seconds the server keeps the call, a held take goes to the agent as far as the server had it, with the line that says it was cut, and the call ends.
+- **No more room.** The phone keeps `limit` bytes at most (the longest message the server takes, four minutes). Past that it stops recording, and sends `live` with `cut: true`: the take ends there, with the same line.
+- **What the person hears** is the phone's own: the two falling notes when the connection goes, as before; one note when a press ends the take offline; a low note for any other press; two low notes when there is no more room. Back, the server's `sent` (if the take was submitted) and `ready`.
 
 ## The position
 

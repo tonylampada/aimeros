@@ -22,7 +22,8 @@ async function until(test, what) {
 }
 
 // The phone's end of a call, on a socket that is already open.
-async function phoneOn(ws, call, hello = {}) {
+// `state` is the first one it waits for: a phone that comes back to a take in progress is told `recording`.
+async function phoneOn(ws, call, hello = {}, state = hello.hands ? 'listening' : 'ready') {
   const events = [];
   let bytes = 0;
   ws.on('message', (data, binary) => { if (binary) bytes += data.length; else events.push(JSON.parse(data)); });
@@ -42,13 +43,13 @@ async function phoneOn(ws, call, hello = {}) {
       await p.press(1, 'sent');
     },
   };
-  await p.see({ type: 'state', state: hello.hands ? 'listening' : 'ready' });
+  await p.see({ type: 'state', state });
   return p;
 }
 
 // The server as a call sees it: the live feed, the send box, transcription and speech.
 async function setup(t, { speech, ...options } = {}) {
-  const sent = [], read = [], feeds = new Set();
+  const sent = [], read = [], takes = [], feeds = new Set();
   let blocked = false, n = 0;
   const idle = [{ address: 't1', state: 'live', status: 'idle' }, { address: 't2', state: 'live', status: 'idle' }];
   const push = (msg) => { for (const receive of feeds) receive(msg); };
@@ -67,7 +68,7 @@ async function setup(t, { speech, ...options } = {}) {
         if (blocked) throw Object.assign(new Error('dialog'), { reason: 'blocked' });
         sent.push({ t: terminal, text });
       },
-      transcribe: async () => ({ text: 'oi' }),
+      transcribe: async (terminal, wav) => { takes.push(wav.subarray(44)); return { text: 'oi' }; },
       async speech(terminal, text) {
         read.push(text);
         return { body: [Buffer.alloc(4800)], rate: 24000, speed: 1, runs: 1, ...speech };
@@ -81,14 +82,14 @@ async function setup(t, { speech, ...options } = {}) {
   const url = `ws://127.0.0.1:${server.address().port}/call`;
   t.after(() => { calls.stop(); server.close(); server.closeAllConnections(); });
 
-  async function phone(call = randomUUID(), hello = {}) {
+  async function phone(call = randomUUID(), hello = {}, state) {
     const ws = new WebSocket(url);
     await once(ws, 'open');
-    return phoneOn(ws, call, hello);
+    return phoneOn(ws, call, hello, state);
   }
   const answer = (text) => push({ type: 'items', t: 't1', items: [{ id: 'a' + ++n, role: 'assistant', text, ts: new Date().toISOString() }] });
   const status = (status) => push({ type: 'terminals', terminals: [{ ...idle[0], status }, idle[1]] });
-  return { url, sent, read, push, answer, status, phone, calls, feeds, block: () => { blocked = true; } };
+  return { url, sent, read, takes, push, answer, status, phone, calls, feeds, block: () => { blocked = true; } };
 }
 
 test('talk, hear the answer, and repeat it', async (t) => {
@@ -181,6 +182,137 @@ test('a phone that drops while the person talks: what was said goes to the agent
   ws.terminate();
   await sleep(300);
   assert.equal(a.sent.length, 1);
+});
+
+// ---- a phone that keeps recording while it has no connection (`keeps` in its hello) ----
+// The microphone's audio here is numbered, so a test sees which bytes made the take: byte n is n % 251.
+const numbered = (from, to) => Buffer.from(Array.from({ length: to - from }, (_, i) => (from + i) % 251));
+const lastHeard = (p) => p.events.filter((e) => e.type === 'heard').pop();
+
+test('a phone that keeps recording offline: the take is held when it drops, what the phone kept is added, and it goes whole, with no note', async (t) => {
+  const a = await setup(t), p = await a.phone(undefined, { keeps: true });
+  assert.deepEqual(lastHeard(p), { type: 'heard', bytes: 0, limit: 32000 * 240 }, 'the phone is told what the server has, and how much it may keep');
+  await p.press(1, 'open');
+  p.ws.send(numbered(0, 20000));
+  p.ws.send(numbered(20000, 32000));
+  await until(() => lastHeard(p)?.bytes === 20000, 'told now and then how much arrived, so it need not keep that');
+  await sleep(100);
+  p.ws.terminate();
+  await sleep(300);
+  assert.equal(a.sent.length, 0, 'nothing is sent cut: the phone is still recording');
+  // The phone sent more into the dying socket, which never arrived, and kept recording.
+  const back = await a.phone(p.call, { keeps: true }, 'recording');
+  assert.deepEqual(lastHeard(back), { type: 'heard', bytes: 32000, limit: 32000 * 240 }, 'it is told where to go on from');
+  assert(back.has({ type: 'mic', open: true }) && back.has({ type: 'state', state: 'recording' }), 'the take goes on');
+  assert(!back.has({ type: 'sound', name: 'ready' }), 'nothing plays over what was said before');
+  a.answer('uma resposta que esperava');
+  back.ws.send(numbered(32000, 60000));
+  back.ws.send(numbered(60000, 90000));
+  // The person pressed to end the take while offline: the phone says so after what it kept.
+  back.ws.send(JSON.stringify({ type: 'press', count: 1, source: 'kept' }));
+  back.ws.send(JSON.stringify({ type: 'live' }));
+  await until(() => a.sent.length === 1, 'the whole message');
+  assert.equal(a.sent[0].text.includes('cut'), false, a.sent[0].text);
+  assert(a.takes[0].equals(numbered(0, 90000)), 'what the server had, then what the phone kept: no gap, nothing twice');
+  await back.see({ type: 'sound', name: 'sent' });
+  await back.see({ type: 'sound', name: 'ready' });
+  await until(() => a.read.length === 1 && back.bytes === 4800, 'the answer that waited is heard once it caught up');
+});
+
+test('a phone back before the server noticed it was gone: the take goes on from what arrived, and the person ends it when they like', async (t) => {
+  const a = await setup(t), p = await a.phone(undefined, { keeps: true });
+  await p.press(1, 'open');
+  p.ws.send(numbered(0, 40000));
+  await until(() => lastHeard(p)?.bytes === 40000, 'told how much arrived');
+  // The old socket is still open on the server's side when the phone connects again.
+  const back = await a.phone(p.call, { keeps: true }, 'recording');
+  assert.equal(lastHeard(back).bytes, 40000);
+  back.ws.send(numbered(40000, 70000)); // what it kept
+  back.ws.send(JSON.stringify({ type: 'live' }));
+  await back.see({ type: 'sound', name: 'ready' });
+  assert.equal(a.sent.length, 0, 'still talking');
+  assert.equal(lastHeard(back).bytes, 70000, 'the count goes on over both sockets');
+  back.ws.send(numbered(70000, 80000)); // and what is said now
+  await back.press(1, 'sent');
+  await until(() => a.sent.length === 1, 'sent by the press');
+  assert(a.takes[0].equals(numbered(0, 80000)));
+  assert.equal(a.sent[0].text.includes('cut'), false);
+});
+
+test('a phone that kept recording and never comes back: what the server has goes to the agent, cut, and the call ends', async (t) => {
+  const a = await setup(t, { keep: 300 }), p = await a.phone(undefined, { keeps: true });
+  await p.press(1, 'open');
+  p.ws.send(numbered(0, 40000));
+  await sleep(100);
+  p.ws.terminate();
+  await sleep(150);
+  assert.equal(a.sent.length, 0, 'held while the call waits for the phone');
+  await until(() => a.sent.length === 1, 'the cut message');
+  assert.match(a.sent[0].text, /oi\n\n\[The message was cut here: the phone lost its connection/);
+  assert(a.takes[0].equals(numbered(0, 40000)));
+  await until(() => a.feeds.size === 0, 'the call ended');
+  // With nothing said there is nothing to send.
+  const q = await a.phone(undefined, { keeps: true });
+  q.ws.terminate();
+  await sleep(500);
+  assert.equal(a.sent.length, 1);
+});
+
+test('a phone that had no more room says so when it is back: the take ends there, with the note', async (t) => {
+  const a = await setup(t), p = await a.phone(undefined, { keeps: true });
+  await p.press(1, 'open');
+  p.ws.send(numbered(0, 40000));
+  await sleep(100);
+  p.ws.terminate();
+  const back = await a.phone(p.call, { keeps: true }, 'recording');
+  back.events.length = 0;
+  back.ws.send(numbered(40000, 60000));
+  back.ws.send(JSON.stringify({ type: 'live', cut: true }));
+  await until(() => a.sent.length === 1, 'the cut message');
+  assert.match(a.sent[0].text, /\[The message was cut here/);
+  assert(a.takes[0].equals(numbered(0, 60000)));
+  assert(back.has({ type: 'mic', open: false }), 'the microphone closes');
+});
+
+test('a phone that comes back and says nothing of what it kept: the call goes on without it', async (t) => {
+  const a = await setup(t, { catchUp: 300 }), p = await a.phone(undefined, { keeps: true });
+  a.answer('uma resposta');
+  await until(() => p.bytes === 4800, 'heard');
+  p.ws.terminate();
+  const back = await a.phone(p.call, { keeps: true });
+  assert(!back.has({ type: 'sound', name: 'ready' }));
+  await back.see({ type: 'sound', name: 'ready' });
+  await back.talk();
+  await until(() => a.sent.length === 1, 'the call works');
+});
+
+test('hands-free, offline: what was said is found in what the phone kept, though sounds play as it arrives', async (t) => {
+  const a = await setup(t), p = await a.phone(undefined, { hands: true, keeps: true });
+  await sleep(700); // the sounds before it are over
+  const all = Buffer.concat([noise(20, 1000), noise(3000, 800), noise(20, 1700), noise(3000, 900), noise(20, 300)]);
+  const give = (ws, from, to) => { for (let i = from; i < to; i += 640) ws.send(all.subarray(i, Math.min(i + 640, to))); };
+  give(p.ws, 0, 40000); // the place, and the first words: the phone goes in the middle of them
+  await p.see({ type: 'state', state: 'recording' });
+  await sleep(100);
+  p.ws.terminate();
+  await sleep(200);
+  assert.equal(a.sent.length, 0, 'held');
+  const back = await a.phone(p.call, { hands: true, keeps: true }, 'recording');
+  const got = lastHeard(back).bytes;
+  assert.equal(got, 40000);
+  a.answer('uma resposta que esperava');
+  give(back.ws, got, all.length); // the rest of the first message, a pause, and the start of a second one
+  await until(() => a.sent.length === 1, 'the first message, whole');
+  assert.equal(a.sent[0].text.includes('cut'), false);
+  assert(a.takes[0].length > 32 * 800 && a.takes[0].length < 32 * 3000, `one take: ${a.takes[0].length}`);
+  assert.equal(a.read.length, 0, 'the answer waits: the phone is still catching up');
+  back.ws.send(JSON.stringify({ type: 'live' }));
+  await back.see({ type: 'sound', name: 'ready' });
+  // The person is still talking: the sound of being back does not make the call deaf to them.
+  for (const pcm of [noise(3000, 600), noise(20, 1700)]) for (let i = 0; i < pcm.length; i += 640) back.ws.send(pcm.subarray(i, i + 640));
+  await until(() => a.sent.length === 2, 'the second message, begun offline and ended live');
+  assert(a.takes[1].length > 32 * 1500, `with its beginning: ${a.takes[1].length}`);
+  await until(() => a.read.length === 1, 'then the answer');
 });
 
 test('the agent hangs up after its goodbye is heard, unless the person presses', async (t) => {
