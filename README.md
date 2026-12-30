@@ -6,9 +6,7 @@
 
 AimerOS is the interface I made for the agents I already use, Claude Code and Codex. You talk on one side, and the work happens in front of you both on the other: a page being built, a plan, a pull request, a browser the agent drives.
 
-[![The AimerOS film: I built the interface I wanted for my agents.](docs/brand/full-draw/video-thumb.jpg)](https://aimeros.dev/#film)
-
-▶ [Watch the film](https://aimeros.dev/#film) (2 min 14, with music).
+https://github.com/user-attachments/assets/a23adeb4-6e3a-4fff-ace6-a0adab7a24c1
 
 It is opinionated about one thing: **one space, one aim.** AimerOS is a window onto [herdr](https://herdr.dev): its spaces, terminals, and the agents running in them. Each space is one aim, the problem you're focused on. The conversation runs on one side, and the panes you watch sit on the other. Agents open, switch and close those panes alongside you, and the panes stay with the space as you move between conversations.
 
