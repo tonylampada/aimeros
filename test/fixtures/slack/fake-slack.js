@@ -176,6 +176,7 @@ async function start() {
 
   const METHODS = {
     'auth.test': () => ({ url: TEAM.url, team: TEAM.name, user: USERS[ME].name, team_id: TEAM.id, user_id: ME }),
+    'users.list': () => ({ members: Object.keys(USERS).map(userOf), response_metadata: { next_cursor: '' } }),
     'users.info': (p) => { const u = userOf(p.user); return u ? { user: u } : { error: 'user_not_found' }; },
     'conversations.info': (p) => { const c = info(p.channel); return c ? { channel: c } : { error: 'channel_not_found' }; },
     // The conversations the user is in, of the kinds asked for (as Slack: public channels when none is said).

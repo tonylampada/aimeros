@@ -62,7 +62,7 @@ function make(ctx) {
   // phone and a desk on the same channel are one call to Slack.
   const chanEvery = () => Math.max(200, Number(process.env.AIMEROS_SLACK_CHANNEL_MS) || 12000);
   const threads = cache(40, TTL), people = cache(3000, 3600000), convs = cache(600, 600000), lists = cache(60, 30000), dms = cache(1, 120000);
-  const chans = cache(80, Math.min(8000, Math.round(chanEvery() * 0.6))), byName = cache(2, 300000);
+  const chans = cache(80, Math.min(8000, Math.round(chanEvery() * 0.6))), byName = cache(2, 300000), roster = cache(1, 600000);
   const files = new Map(); // a file's id → where Slack has it. Never sent to a view.
   const keepFile = (id, src) => { files.delete(id); files.set(id, src); while (files.size > 3000) files.delete(files.keys().next().value); };
   // A few at a time: a thread of two hundred people is not two hundred calls at once.
@@ -80,7 +80,7 @@ function make(ctx) {
   let who = null;
   async function auth(fresh) {
     const key = S.key();
-    if (who && who.key !== key) { who = null; S.forget(); for (const c of [threads, people, convs, lists, dms, chans, byName]) c.drop(); files.clear(); emo = null; pics.clear(); }
+    if (who && who.key !== key) { who = null; S.forget(); for (const c of [threads, people, convs, lists, dms, chans, byName, roster]) c.drop(); files.clear(); emo = null; pics.clear(); }
     if (who && !fresh && Date.now() - who.at < 300000) return who.value;
     const d = await S.call('auth.test');
     who = { key, at: Date.now(), value: { id: String(d.user_id), user: String(d.user || ''), team: String(d.team || ''), teamId: String(d.team_id || ''), url: String(d.url || '').replace(/\/+$/, '') } };
@@ -253,7 +253,24 @@ function make(ctx) {
   // With formatting in them they go as a rich_text block, and `text` says the same in Slack's mrkdwn, for a
   // notification. With none they go as they were typed, as they always did: Slack reads &, < and > as markup
   // unless they are escaped.
-  const said = (text) => { const m = toSlack(text); return m.rich ? { text: m.text, blocks: m.blocks } : { text: slackText(text) }; };
+  const said = async (text) => { const m = toSlack(text, await whoIs(text)); return m.rich ? { text: m.text, blocks: m.blocks } : { text: slackText(text) }; };
+  // The workspace's people, for the words that name one (@name, <@U…>): asked only when there is an @ in them,
+  // and kept for ten minutes. When Slack does not give the list, nobody is named and the words go as text.
+  const NAMES = /(^|[^\w@/.:<-])@\S|<@[UW]/;
+  async function whoIs(text) {
+    if (!NAMES.test(text)) return undefined;
+    try {
+      return await roster.get('all', false, async () => (await S.all('users.list', { limit: 200 }, 'members', 20000)).items.filter((u) => u && u.id && !u.deleted && u.id !== 'USLACKBOT').map((u) => {
+        const p = u.profile || {};
+        return { id: String(u.id), names: [p.display_name, u.real_name || p.real_name, u.name], name: String(p.display_name || u.real_name || p.real_name || u.name || u.id) };
+      }));
+    } catch (e) { if (hard(e)) throw e; return []; }
+  }
+  // Who the words of a draft notify, and each @ in them that stays text and why: for the pane and the verb.
+  async function naming(text) {
+    const ppl = await whoIs(text), m = toSlack(text, ppl), by = Object.fromEntries((ppl || []).map((p) => [p.id, p.name]));
+    return { m, users: Object.fromEntries(m.users.map((id) => [id, by[id]])), notes: m.notes.map((n) => ({ text: n.text, why: n.why, ...(n.ids ? { who: n.ids.slice(0, 5).map((id) => by[id]) } : {}) })) };
+  }
 
   // ---- what this machine keeps: the drafts of replies, the threads that are followed ----
   const localFile = () => path.join(ctx.dataDir, 'local.json');
@@ -379,7 +396,7 @@ function make(ctx) {
   }
 
   return {
-    health, getThread, putDraft, channelId, convFull,
+    health, getThread, putDraft, channelId, convFull, naming,
     stop() { stopped = true; clearTimeout(timer); },
     routes(router) {
       // The views ask first, and say what to do when there is no token or Slack refuses it.
@@ -414,7 +431,7 @@ function make(ctx) {
         if (body.confirm !== true) throw fail(428, 'not sent: a reply is posted only after the user confirmed it');
         fromPane(req, 'a reply is posted');
         const th = await getThread(t.channel, t.ts);
-        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, ...said(text) });
+        const d = await S.call('chat.postMessage', { channel: t.channel, thread_ts: th.root, ...(await said(text)) });
         putDraft(t.channel, th.root, '', 'user');
         threads.drop(`${t.channel}/`); chans.drop(`${t.channel}/`);
         return { ok: true, ts: d.ts || null };
@@ -426,10 +443,10 @@ function make(ctx) {
       router.post('/preview', async ({ body }) => {
         const text = typeof body.text === 'string' ? body.text.replace(/\r\n?/g, '\n').trim() : '';
         if (text.length > TEXT_MAX) throw fail(400, `text is over ${TEXT_MAX} characters`);
-        const m = toSlack(text);
-        if (!m.rich) return { rich: false };
+        const { m, users, notes } = await naming(text), pings = Object.values(users);
+        if (!m.rich) return { rich: false, pings, notes };
         const emoji = await emojiFor(text).catch(() => ({}));   // without them the names stay as text
-        return { rich: true, blocks: m.blocks, names: Object.keys(emoji).length ? { emoji } : {} };
+        return { rich: true, blocks: m.blocks, names: { users, ...(Object.keys(emoji).length ? { emoji } : {}) }, pings, notes };
       });
 
       // A channel (or a direct message, a group message): ?channel=C…, the newest page; &before=<ts> the page
@@ -458,7 +475,7 @@ function make(ctx) {
         const channel = chanOf(body), text = words(body.text);
         if (body.confirm !== true) throw fail(428, 'not sent: a message is posted only after the user confirmed it');
         fromPane(req, 'a message is posted');
-        const d = await S.call('chat.postMessage', { channel, ...said(text) });
+        const d = await S.call('chat.postMessage', { channel, ...(await said(text)) });
         putDraft(channel, CH, '', 'user');
         chans.drop(`${channel}/`);
         return { ok: true, ts: d.ts || null };
@@ -631,14 +648,18 @@ exports.cli = async (verb, { args }, ctx) => {
   const text = args.slice(1).join(' ').replace(/\r\n?/g, '\n').trim();
   if (!text) throw ctx.fail(400, `${USAGE.draft}\n  the text is the ${link ? 'reply' : 'message'} to propose, in Markdown`);
   if (text.length > TEXT_MAX) throw ctx.fail(400, `the draft is over ${TEXT_MAX} characters`);
+  // What the draft will do when the user sends it: who it notifies, and each @ that stays text.
+  const n = await live.naming(text), pings = Object.values(n.users);
+  const WHY = { ambiguous: (x) => `more than one person answers to it (${x.who.join(', ')}): write the full name`, unknown: () => 'nobody in the workspace has this name', whole: () => 'a draft does not notify a whole channel' };
+  const told = [...(pings.length ? [`It names ${pings.map((p) => `@${p}`).join(', ')}: they are notified when the user sends it.`] : []), ...n.notes.map((x) => `${x.text} stays text and notifies no one: ${WHY[x.why](x)}.`)];
   if (chan) {
     const id = chan.id || await live.channelId(chan.name), c = await live.convFull(id);   // a conversation that is not there has no draft
     live.putDraft(id, CH, text, 'agent');
-    return { open: { view: 'channel', params: { channel: id } }, out: [`Draft left in the pane of ${c.label}. Nothing was posted: the user reads it, changes it and sends it.`] };
+    return { open: { view: 'channel', params: { channel: id } }, out: [`Draft left in the pane of ${c.label}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
   }
   const th = await live.getThread(link.channel, link.thread || link.ts);
   live.putDraft(link.channel, th.root, text, 'agent');
-  return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(th.root) } }, out: [`Draft left in the pane of the thread in ${th.channel.label}. Nothing was posted: the user reads it, changes it and sends it.`] };
+  return { open: { view: 'thread', params: { channel: link.channel, ts: pOf(th.root) } }, out: [`Draft left in the pane of the thread in ${th.channel.label}. Nothing was posted: the user reads it, changes it and sends it.`, ...told] };
 };
 
 // Settings → Plugins: whose token it is, or what is wrong with it.

@@ -87,7 +87,9 @@ function openRow(e) {
 const T = { channel: '', ts: '', data: null, err: null, loading: false, confirm: false, sending: false, sendErr: '', seen: 0, kept: '', by: '', offer: null, saveTimer: 0, following: false, focus: null, io: null,
   // The words of the box as Slack will show them (`pv`: HTML, or null when nothing in them is formatting), the
   // words that is the preview of, and whether the box shows them ('read') or takes typing ('write').
-  pv: null, pvOf: null, pvShown: null, pvN: 0, pvTimer: 0, mode: 'write' };
+  pv: null, pvOf: null, pvShown: null, pvN: 0, pvTimer: 0, mode: 'write',
+  // Who the words notify (names), and each @ in them that stays text and why.
+  pings: [], notes: [] };
 // What the box under the messages writes: a reply in the thread here, a message to the channel in a channel's
 // pane (CHANNEL_IO). The words it shows, where its draft is kept, and what posts it.
 const THREAD_IO = {
@@ -146,7 +148,7 @@ function drawReply() {
   if (!$('textarea', box)) {
     box.innerHTML = `<div class="from" hidden></div><div class="offer" hidden></div>
       <div class="modes" role="tablist" aria-label="The words, or how Slack will show them" hidden><button type="button" role="tab" data-a="mode" data-m="write">Write</button><button type="button" role="tab" data-a="mode" data-m="read">Preview</button><span class="dim">Written in Markdown</span></div>
-      <textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea><div class="pv tx" role="region" aria-label="How Slack will show it" hidden></div>
+      <textarea rows="2" maxlength="12000" aria-label="${esc(T.io.aria)}" placeholder="${esc(T.io.place)}"></textarea><div class="pv tx" role="region" aria-label="How Slack will show it" hidden></div><div class="who" hidden></div>
       <div class="bar"><span class="as dim"></span><button type="button" class="pri" data-a="send">Send…</button></div><div class="confirm" hidden></div>`;
     const ta = $('textarea', box);
     ta.addEventListener('input', () => {
@@ -173,6 +175,9 @@ function drawReply() {
   if (read && T.pvShown !== T.pv) { pv.innerHTML = T.pv; T.pvShown = T.pv; }
   pv.hidden = !read; ta.hidden = read;
   if (hid && !read) grow(ta);   // a box out of sight has no height to measure
+  const who = $('.who', box), told = [...(T.pings.length ? [`<p>Notifies ${T.pings.map((p) => `<span class="at">@${esc(p)}</span>`).join(', ')}</p>`] : []), ...T.notes.map((n) => `<p class="warn"><b>${esc(n.text)}</b> stays text and notifies no one: ${n.why === 'ambiguous' ? `more than one person answers to it (${esc((n.who || []).join(', '))}). Write the full name.` : n.why === 'whole' ? 'a whole channel is notified only by typing it in Slack.' : 'nobody here has this name.'}</p>`)].join('');
+  who.hidden = !told || !text;
+  if (who.dataset.h !== told) { who.innerHTML = told; who.dataset.h = told; }
   $('[data-a=send]', box).disabled = !text || T.sending || T.confirm;
   const c = $('.confirm', box);
   c.hidden = !(T.confirm || T.sendErr);
@@ -187,7 +192,7 @@ function setText(text, by, at) {
   const ta = $('.reply textarea');
   if (!ta) return;
   ta.value = text; T.kept = text; T.by = by || ''; T.seen = at || 0; T.offer = null; T.confirm = false;
-  T.mode = text.trim() ? 'read' : 'write'; T.pv = null; T.pvOf = null;
+  T.mode = text.trim() ? 'read' : 'write'; T.pv = null; T.pvOf = null; T.pings = []; T.notes = [];
   grow(ta); drawReply();
   preview();
 }
@@ -198,10 +203,10 @@ async function preview() {
   if (!ta) return;
   const text = ta.value, n = ++T.pvN;
   clearTimeout(T.pvTimer);
-  let html = null;
-  if (text.trim()) { try { const r = await A.post('/preview', { text }); if (r.rich) html = SL.rich(r.blocks, r.names); } catch { /* no preview: the words still go */ } }
+  let html = null, pings = [], notes = [];
+  if (text.trim()) { try { const r = await A.post('/preview', { text }); if (r.rich) html = SL.rich(r.blocks, r.names); pings = r.pings || []; notes = r.notes || []; } catch { /* no preview: the words still go */ } }
   if (n !== T.pvN) return;   // the words changed meanwhile: a later ask answers for them
-  T.pv = html; T.pvOf = text;
+  T.pv = html; T.pvOf = text; T.pings = pings; T.notes = notes;
   drawReply();
 }
 async function saveDraft() {

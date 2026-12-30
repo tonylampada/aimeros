@@ -636,6 +636,22 @@ test('a draft in Markdown: the pane shows it as Slack will, Write brings the wor
   assert.strictEqual(posts(), before + 1, 'once');
 });
 
+test('a draft that names people: the preview shows each mention and the box says who is notified and which @ stays text', async () => {
+  await openPane(THREAD);
+  await frame().locator('.msg').first().waitFor();
+  const before = posts();
+  assert.match(await cli('slack', 'draft', LINK, 'Hi @Ines Calder and @priya, can you look? @zed @channel'), /It names @Ines Calder, @Priya: they are notified when the user sends it\./);
+  const box = frame().locator('.reply'), pv = box.locator('.pv'), who = box.locator('.who');
+  await until(async () => (await pv.locator('.at').count()) === 2, 'the two mentions show as mentions');
+  assert.deepStrictEqual(await pv.locator('.at').evaluateAll((els) => els.map((e) => [e.textContent, e.dataset.user])), [['@Ines Calder', 'U0INES'], ['@Priya', 'U0PRIYA']]);
+  assert.match(await pv.innerText(), /@zed @channel$/);
+  assert.deepStrictEqual((await who.innerText()).split('\n').filter(Boolean), ['Notifies @Ines Calder, @Priya', '@zed stays text and notifies no one: nobody here has this name.', '@channel stays text and notifies no one: a whole channel is notified only by typing it in Slack.']);
+  assert.strictEqual(posts(), before, 'nothing is posted by a draft');
+  await box.locator('[data-a=mode][data-m=write]').click();
+  await box.locator('textarea').fill('');
+  await until(async () => await who.isHidden(), 'with no words, nothing is said of names');
+});
+
 test('a formatted draft on a narrow pane, at the largest text: the preview and the posted list fit, and the presses are the same', async () => {
   await closeAll();
   const p = await t.newPage({ viewport: { width: 360, height: 780 } });

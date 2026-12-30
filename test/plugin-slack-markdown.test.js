@@ -74,9 +74,9 @@ test('words with no Markdown in them are not formatted: they go as they were typ
     assert.strictEqual(m.rich, false, plain);
     assert.strictEqual(badBlocks(JSON.stringify(m.blocks)), null, plain);
   }
-  assert.deepStrictEqual(toSlack(''), { rich: false, blocks: [], text: '' });
-  assert.deepStrictEqual(toSlack(' \n\n '), { rich: false, blocks: [], text: '' });
-  assert.deepStrictEqual(toSlack(null), { rich: false, blocks: [], text: '' });
+  assert.deepStrictEqual(toSlack(''), { rich: false, blocks: [], text: '', users: [], notes: [] });
+  assert.deepStrictEqual(toSlack(' \n\n '), { rich: false, blocks: [], text: '', users: [], notes: [] });
+  assert.deepStrictEqual(toSlack(null), { rich: false, blocks: [], text: '', users: [], notes: [] });
   // What they would be as blocks says the same: text, an address as a link with no name, an emoji by its name.
   assert.deepStrictEqual(line('see https://x.example/a_b. :tada: ok'), [text('see '), { type: 'link', url: 'https://x.example/a_b' }, text('. '), { type: 'emoji', name: 'tada' }, text(' ok')]);
 });
@@ -186,4 +186,20 @@ test('the lines of a message stay where they were: empty lines before and after 
   assert.deepStrictEqual([m.blocks.length, m.blocks[0].elements.length, m.blocks[0].elements[0].elements.length, badBlocks(JSON.stringify(m.blocks))], [1, 1, 400, null]);
   toSlack(`${'**a '.repeat(3000)}\n${'_'.repeat(6000)}\n${'[x]('.repeat(3000)}`);
   assert.ok(Date.now() - t0 < 2000, 'no pattern runs away on words that only look like Markdown');
+});
+
+test('a person is named by @name, by handle, by first name when it is one person\'s, by id; the rest stays text and is told', () => {
+  const people = [{ id: 'U0CAIO', names: ['Caio', 'Caio Souza', 'caio.s'] }, { id: 'U0LUCAS', names: ['', 'Lucas Lima', 'lucas'] }, { id: 'U0LU', names: ['Lú', 'Lucas Prado', 'lp'] }, { id: 'U0JOSE', names: ['José Añil', 'José Añil', 'jose'] }];
+  const say = (t) => { const r = toSlack(t, people); return [r.text, r.users, r.notes]; };
+  assert.deepStrictEqual(say('@Caio, @lucas LIMA and @jose anil: see **@lp**. <@U0LU>'), ['<@U0CAIO>, <@U0LUCAS> and <@U0JOSE>: see *<@U0LU>*. <@U0LU>', ['U0CAIO', 'U0LUCAS', 'U0JOSE', 'U0LU'], []]);
+  assert.deepStrictEqual(toSlack('@Caio.', people).blocks[0].elements[0].elements, [{ type: 'user', user_id: 'U0CAIO' }, { type: 'text', text: '.' }]);
+  // A first name, or a handle, that two people answer to names neither.
+  assert.deepStrictEqual(say('@Lucas and @lucas'), ['@Lucas and @lucas', [], [{ text: '@Lucas', why: 'ambiguous', ids: ['U0LUCAS', 'U0LU'] }, { text: '@lucas', why: 'ambiguous', ids: ['U0LUCAS', 'U0LU'] }]]);
+  assert.deepStrictEqual(say('@nobody <@U0NONE> @Caiox'), ['@nobody &lt;@U0NONE&gt; @Caiox', [], [{ text: '@nobody', why: 'unknown' }, { text: '<@U0NONE>', why: 'unknown' }, { text: '@Caiox', why: 'unknown' }]]);
+  // A whole channel is never named, whoever is called that.
+  assert.deepStrictEqual(toSlack('@channel @here @Everyone <!channel>', [{ id: 'U0HERE', names: ['here'] }]).notes.map((n) => n.why), ['whole', 'whole', 'whole']);
+  assert.deepStrictEqual(toSlack('@here', [{ id: 'U0HERE', names: ['here'] }]).users, []);
+  // Not a name: an address, code, the label of a link. And with no people given, nobody is named or told.
+  assert.deepStrictEqual(say('a@caio.example `@Caio` [@Caio](https://a.example)'), ['a@caio.example `@Caio` <https://a.example|@Caio>', [], []]);
+  assert.deepStrictEqual([toSlack('@Caio').rich, toSlack('@Caio').notes, toSlack('@Caio', people).rich], [false, [], true]);
 });

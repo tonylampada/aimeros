@@ -28,7 +28,8 @@ aimeros slack search "from:@ines after:2031-03-01 timeout"
   - A list is `- ` or `* ` (or `1. `) at the start of a line. A sub-item sits under its item, indented by two spaces or more.
   - `*x*` is italic, as in Markdown. Slack's own marks are text here: for bold write `**x**`, for a link `[label](address)`, never `<address|label>`.
   - Slack has no headings and no tables. Use a bold line and a list.
-  - A draft names nobody: `<@U…>`, `<!channel>` and `@name` are posted as those characters and notify no one.
+  - To name a person, write `@` and their name as Slack shows it (`@Ines Calder`), their handle, or `<@U…>` with their id. It becomes a real mention: they are notified when the user sends it, and the pane shows who before that. A first name works when only one person has it; the verb's answer says which names it found and which stayed text (two people answer to it, or nobody does). Name only people who need to act.
+  - `@channel`, `@here` and `@everyone` stay text and notify no one.
   - Line breaks are real line breaks: a quoted string of several lines, or `"$(cat file.md)"`. A typed `\n` stays `\n`.
 - The permalink is what Slack's "Copy link" gives. A reply's link (`…?thread_ts=…`) opens its thread on that reply.
 - A link to a Slack message or channel that you write in the chat opens in this pane when the user clicks it.

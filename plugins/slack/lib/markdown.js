@@ -9,7 +9,11 @@
 // code between ``` lines, a quote (lines that open with >), a list (-, * or + and 1. or 1), a sub-list by
 // indentation), \ before a mark to keep it as it is; an address on its own and a :shortcode: stay what they
 // are in Slack, a link and an emoji. Anything else is text, and text is never markup to Slack: <, & and >
-// stay themselves, and <!channel> or <@U…> name nobody.
+// stay themselves.
+// A person is named with @ and their name, or <@U…> with their id, when toSlack is given the workspace's people:
+// the name as they show it, their full name, their handle, or the first word of a name, whatever the case and
+// the accents. A name that two people answer to, and one that nobody has, stay text and are told in `notes`.
+// @channel, @here and @everyone always stay text: a draft does not notify a whole channel.
 // `rich` is false when none of that is in the words: the caller then sends them as they were typed.
 // The shapes are Slack's (docs.slack.dev/reference/block-kit/blocks/rich-text-block): rich_text_section,
 // rich_text_list { style, indent, offset }, rich_text_quote, rich_text_preformatted; text { style }, link, emoji.
@@ -37,6 +41,8 @@ const INLINE = new RegExp([
   String.raw`(?<![\w_])_(?=[^\s_])(?<i2>(?:[^_\n]|(?<=\w)_(?=\w))*?[^\s_])_(?![\w_])`,     // an _ inside a word is the word's
   String.raw`(?<![\w~])~~(?=\S)(?<s1>[^\n]*?\S)~~(?![\w~])`,
   String.raw`(?<![\w~])~(?=[^\s~])(?<s2>[^~\n]*?[^\s~])~(?![\w~])`,
+  '<@(?<uid>[UW][A-Z0-9]{2,20})>',                                                         // a person, by id
+  String.raw`(?<![\w@/.:<-])(?<at>@)(?=\S)`,                                              // a person, by name
   String.raw`(?<![\w:])(?<emo>(?::[a-z0-9_+'-]{1,100}:)+)(?![\w:])`,                       // :emoji:, :more::of-them:
 ].join('|'), 'g');
 // A name Slack may have an emoji for: it has a letter, or is one of the few that have none.
@@ -44,12 +50,43 @@ const emojiName = (n) => /[a-z]/.test(n) || ['+1', '-1', '100', '1234'].includes
 const styled = (st, keys = ['bold', 'italic', 'strike', 'code']) => { const on = keys.filter((k) => st[k]); return on.length ? { style: Object.fromEntries(on.map((k) => [k, true])) } : {}; };
 const LINKED = ['bold', 'italic', 'strike'];   // a link has no code style (Slack's reference names these three for it)
 
+// ---- naming a person ----
+const fold = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const WORD = /^[\p{L}\p{N}_]/u;
+const WHOLE = /^(channel|here|everyone)(?![\p{L}\p{N}_])/i;
+// [{ id, names: [shown, full, handle] }] → who answers to each name, and to the first word of each.
+function directory(people) {
+  const full = new Map(), first = new Map(), lens = new Set(), ids = new Set();
+  const add = (map, n, id) => { const k = fold(n); if (!map.has(k)) map.set(k, new Set()); map.get(k).add(id); lens.add(n.length); };
+  for (const p of people) {
+    ids.add(p.id);
+    const names = [...new Set((p.names || []).map((n) => String(n || '').normalize('NFC').trim()).filter(Boolean))];
+    for (const n of names) add(full, n, p.id);
+    for (const n of new Set(names.map((x) => x.split(/\s+/)[0]))) add(first, n, p.id);
+  }
+  return { full, first, ids, lens: [...lens].sort((a, b) => b - a) };
+}
+// The name that starts at `p`, the longest one: { len, id } for one person, { len, ids } for several, or null.
+// A handle or a short name that is also someone else's first name is several: the full name tells them apart.
+function named(s, p, dir) {
+  for (const len of dir.lens) {
+    if (p + len > s.length || WORD.test(s.slice(p + len))) continue;
+    const k = fold(s.substr(p, len)), hit = [...new Set([...(dir.full.get(k) || []), ...(dir.first.get(k) || [])])];
+    if (hit.length) return hit.length === 1 ? { len, id: hit[0] } : { len, ids: hit };
+  }
+  return null;
+}
+let naming = null;   // { dir, notes, users } while toSlack reads a text with the workspace's people
+const note = (text, why, ids) => { if (!naming.notes.some((n) => n.text === text && n.why === why)) naming.notes.push({ text, why, ...(ids ? { ids } : {}) }); };
+
 // The words of a line → Slack's elements. `style` is what surrounds them; `url`, the link they are the label of.
 function inline(s, style = {}, url = '') {
   const out = [];
   const say = (text, st = style) => { if (text) out.push(url ? { type: 'link', url, text, ...styled(st, LINKED) } : { type: 'text', text, ...styled(st) }); };
+  const person = (id, st) => { naming.users.add(id); out.push({ type: 'user', user_id: id, ...styled(st, LINKED) }); };
+  const re = new RegExp(INLINE.source, 'g');
   let at = 0;
-  for (const m of s.matchAll(INLINE)) {
+  for (let m; (m = re.exec(s));) {
     const g = m.groups, has = (...ks) => { const k = ks.find((x) => g[x] != null); return k ? g[k] : null; };
     say(s.slice(at, m.index));
     at = m.index + m[0].length;
@@ -62,7 +99,22 @@ function inline(s, style = {}, url = '') {
     else if (bold != null) out.push(...inline(bold, { ...style, bold: true }, url));
     else if (italic != null) out.push(...inline(italic, { ...style, italic: true }, url));
     else if (strike != null) out.push(...inline(strike, { ...style, strike: true }, url));
-    else {
+    else if (g.uid != null) {
+      if (naming && !url && naming.dir.ids.has(g.uid)) person(g.uid, style);
+      else { say(m[0]); if (naming && !url) note(m[0], 'unknown'); }
+    } else if (g.at != null) {
+      const rest = s.slice(at), hit = naming && !url && !WHOLE.test(rest) ? named(s, at, naming.dir) : null;
+      if (hit && hit.id) person(hit.id, style);
+      else {
+        say(`@${hit ? s.substr(at, hit.len) : ''}`);
+        const whole = WHOLE.exec(rest), word = /^\p{L}[\p{L}\p{N}_.'-]*/u.exec(rest);
+        if (!naming || url) { /* text, and nothing to tell */ }
+        else if (whole) note(`@${whole[1]}`, 'whole');
+        else if (hit) note(`@${s.substr(at, hit.len)}`, 'ambiguous', hit.ids);
+        else if (word) note(`@${word[0].replace(/[.'-]+$/, '')}`, 'unknown');
+      }
+      if (hit) { at += hit.len; re.lastIndex = at; }
+    } else {
       // :wave::skin-tone-2: is one emoji, named with its tone.
       const names = g.emo.slice(1, -1).split('::').reduce((l, n) => (/^skin-tone-[2-6]$/.test(n) && l.length ? [...l.slice(0, -1), `${l[l.length - 1]}::${n}`] : [...l, n]), []);
       if (names.every((n) => emojiName(n.split('::')[0]))) out.push(...names.map((name) => ({ type: 'emoji', name })));
@@ -167,7 +219,7 @@ function marked(t, st = {}) {
   if (st.strike) t = `~${t}~`;
   return t;
 }
-const flat = (els) => els.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'link' ? marked(`<${escaped(e.url)}${e.text ? `|${escaped(e.text)}` : ''}>`, e.style) : marked(escaped(e.text), e.style))).join('');
+const flat = (els) => els.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'user' ? marked(`<@${e.user_id}>`, e.style) : e.type === 'link' ? marked(`<${escaped(e.url)}${e.text ? `|${escaped(e.text)}` : ''}>`, e.style) : marked(escaped(e.text), e.style))).join('');
 function mrkdwn(els) {
   return els.map((el, i) => {
     if (el.type === 'rich_text_section') return flat(el.elements);
@@ -179,15 +231,19 @@ function mrkdwn(els) {
   }).join('');
 }
 
-// The words of a draft → { rich, blocks, text }. `rich`: something in them is formatting. When it is not, the
-// words mean to Slack what they always did, and the caller posts them as they are, with no blocks.
-function toSlack(source) {
+// The words of a draft → { rich, blocks, text, users, notes }. `rich`: something in them is formatting, or names
+// a person. When it is not, the words mean to Slack what they always did, and the caller posts them as they
+// are, with no blocks. `people` is the workspace's ([{ id, names }]): without it nobody is named. `users` is
+// who the words notify; `notes`, each @ that stays text: { text, why: 'ambiguous' | 'unknown' | 'whole', ids }.
+function toSlack(source, people) {
   const src = String(source == null ? '' : source).replace(/\r\n?/g, '\n').replace(/\u0000/g, '').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
-  const els = elements(src);
+  naming = people ? { dir: directory(people), notes: [], users: new Set() } : null;
+  let els, told;
+  try { els = elements(src); } finally { told = naming; naming = null; }
   // Nothing but text, addresses and emoji, said as they were typed.
-  const typed = els.length === 1 && els[0].type === 'rich_text_section' && els[0].elements.every((e) => !e.style && !(e.type === 'link' && e.text))
+  const typed = els.length === 1 && els[0].type === 'rich_text_section' && els[0].elements.every((e) => !e.style && e.type !== 'user' && !(e.type === 'link' && e.text))
     && els[0].elements.map((e) => (e.type === 'emoji' ? `:${e.name}:` : e.type === 'link' ? e.url : e.text)).join('') === src;
-  return { rich: els.length > 0 && !typed, blocks: els.length ? [{ type: 'rich_text', elements: els }] : [], text: mrkdwn(els) };
+  return { rich: els.length > 0 && !typed, blocks: els.length ? [{ type: 'rich_text', elements: els }] : [], text: mrkdwn(els), users: told ? [...told.users] : [], notes: told ? told.notes : [] };
 }
 
 module.exports = { toSlack };
