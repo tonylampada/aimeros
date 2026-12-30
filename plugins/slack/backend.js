@@ -283,12 +283,25 @@ function make(ctx) {
   const NAMES = /(^|[^\w@/.:<-])@\S|<@[UW]/;
   async function whoIs(text) {
     if (!NAMES.test(text)) return undefined;
-    try {
-      return await roster.get('all', false, async () => (await S.all('users.list', { limit: 200 }, 'members', 20000)).items.filter((u) => u && u.id && !u.deleted && u.id !== 'USLACKBOT').map((u) => {
-        const p = u.profile || {};
-        return { id: String(u.id), names: [p.display_name, u.real_name || p.real_name, u.name], name: String(p.display_name || u.real_name || p.real_name || u.name || u.id) };
-      }));
-    } catch (e) { if (hard(e)) throw e; return []; }
+    try { return await everyone(); } catch (e) { if (hard(e)) throw e; return []; }
+  }
+  const everyone = () => roster.get('all', false, async () => (await S.all('users.list', { limit: 200 }, 'members', 20000)).items.filter((u) => u && u.id && !u.deleted && u.id !== 'USLACKBOT').map((u) => {
+    const p = u.profile || {};
+    return { id: String(u.id), names: [p.display_name, u.real_name || p.real_name, u.name], name: String(p.display_name || u.real_name || p.real_name || u.name || u.id), avatar: https(p.image_72) || https(p.image_48), bot: !!u.is_bot };
+  }));
+  // The people a draft may name, for the box that completes an @ as it is typed: the ones a name of whom (or a
+  // word of it) starts with `q`, at most eight, people before bots. `insert` is what the box writes for the
+  // one picked: "@" and the first of their names that only they answer to, or <@id> when none is theirs alone.
+  const flat = (x) => String(x || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  async function suggest(q) {
+    const all = await everyone(), k = flat(q);
+    const rank = (p) => { const ns = p.names.map(flat).filter(Boolean); return !k || ns.some((n) => n.startsWith(k)) ? 0 : ns.some((n) => n.split(/\s+/).some((w) => w.startsWith(k))) ? 1 : -1; };
+    const hit = all.map((p) => ({ p, r: rank(p) })).filter((x) => x.r >= 0).sort((x, y) => (x.p.bot - y.p.bot) || (x.r - y.r) || x.p.name.localeCompare(y.p.name)).slice(0, 8);
+    const only = (text, id) => { const u = toSlack(text, all).users; return u.length === 1 && u[0] === id; };
+    return hit.map(({ p }) => {
+      const names = [...new Set(p.names.map((n) => String(n || '').normalize('NFC').trim()).filter(Boolean))], n = names.find((x) => only(`@${x}`, p.id) && only(`@${x} and`, p.id));
+      return { id: p.id, name: p.name, also: names.find((x) => x !== p.name && /\s/.test(x)) || names.find((x) => x !== p.name) || '', avatar: p.avatar, insert: n ? `@${n}` : `<@${p.id}>` };
+    });
   }
   // Who the words of a draft notify, and each @ in them that stays text and why: for the pane and the verb.
   async function naming(text) {
@@ -659,6 +672,8 @@ function make(ctx) {
         fs.createReadStream(fileAt(id)).on('error', () => res.destroy()).pipe(res);
       });
 
+      // Who an @ being typed in a draft may be: ?q=<the letters after it>. Names and pictures, nothing else.
+      router.get('/people', async ({ query }) => ({ people: await suggest(String(query.q || '').slice(0, 60)) }));
       // How the words of a draft will look in Slack: the blocks /send and /channel/send would post for them, and
       // which of the emoji they name are the workspace's own. `rich: false` when nothing in them is formatting.
       // Nothing is kept and nothing is sent: the box asks it as the words change.

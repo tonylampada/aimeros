@@ -39,6 +39,9 @@ const USERS = {
   U0INES: { name: 'ines', real: 'Ines Calder', display: 'Ines Calder' },
   U0JONAS: { name: 'jonas', real: 'Jonas Brandt', display: '' },
   U0PRIYA: { name: 'priya', real: 'Priya Raman', display: 'Priya' },
+  // Two who answer to one name: "@Noor" alone names neither.
+  U0NOOR: { name: 'noor', real: 'Noor Haddad', display: 'Noor' },
+  U0NOORF: { name: 'noor.field', real: 'Noor - Field', display: 'Noor - Field' },
 };
 const CHANNELS = {
   C0DEPLOYS: { id: 'C0DEPLOYS', name: 'deploys', is_channel: true, is_member: true, topic: { value: 'Deploys and rollbacks :acme-ship: Runbook: <https://runbooks.example/courier>' }, purpose: { value: 'Where courier ships' } },

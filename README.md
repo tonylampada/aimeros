@@ -134,7 +134,7 @@ Threads, channels and your inbox. An agent can leave a reply ready, and it waits
 - A pane shows a thread, a channel as a live conversation, your inbox (mentions, unread direct messages, bookmarks) or Slack's search.
 - A click on a Slack permalink opens the thread beside the conversation, and a channel's link or name opens the channel.
 - An agent leaves a draft with `aimeros slack draft <permalink | channel> "<text>"`. Only you post it, after reading it as Slack will show it.
-- A draft is Markdown, posted with real formatting. `@name` becomes a real mention, and the pane says who is notified before you send. `@channel` and `@here` stay text.
+- A draft is Markdown, posted with real formatting. `@name` becomes a real mention, typing `@` lists the people to pick from, and the pane says who is notified before you send. `@channel` and `@here` stay text.
 - A draft can carry files: paste a screenshot in its box, drop a file on the pane or pick one, and they go with the words as one message. An agent adds one with `--file <path>`.
 - Reactions are yours to tap. "Investigate" hands a message to the agent, and "Follow" notifies you of new replies.
 

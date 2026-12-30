@@ -508,6 +508,20 @@ test('a draft names a person: @name and <@U…> become a mention, the pane and t
   P.close();
 });
 
+test('the people an @ may be: by the start of a name or of a word of it, and what is written names that one alone', async () => {
+  const { P, get, post } = manager();
+  const of = async (q) => (await get('people', `?q=${encodeURIComponent(q)}`)).people.map((p) => [p.id, p.name, p.insert]);
+  assert.deepStrictEqual(await of('noo'), [['U0NOOR', 'Noor', '@Noor Haddad'], ['U0NOORF', 'Noor - Field', '@Noor - Field']], 'a name two answer to is written whole');
+  assert.deepStrictEqual(await of('PRI'), [['U0PRIYA', 'Priya', '@Priya']]);
+  assert.deepStrictEqual(await of('cald'), [['U0INES', 'Ines Calder', '@Ines Calder']], 'a word of the name');
+  assert.deepStrictEqual(await of('zzz'), []);
+  assert.strictEqual((await of('')).length, 6, 'with no letters yet, the first of them');
+  for (const [id, , insert] of [...await of('noo'), ...await of('i')]) assert.deepStrictEqual(Object.keys((await post('preview', { text: `${insert} look` }, null)).names?.users || {}), [id], `${insert} names ${id}`);
+  const one = (await get('people', '?q=ines')).people[0];
+  assert.deepStrictEqual(Object.keys(one).sort(), ['also', 'avatar', 'id', 'insert', 'name']);
+  P.close();
+});
+
 test('formatting: a draft in Markdown is posted as Slack\'s own formatted text, and the pane is told how it will look', async () => {
   const { P, get, post, local } = manager();
   const md = '🏡 EOD\n\n* devbot: **done** <@U0GHOST> <!channel>\n  * the [reviewer guides](https://github.com/acme/x/blob/main/guide.md) were long ([example](https://example.com/s/abc))\n  * tested on a < b :acme-ship:\n* 👀 code reviews';

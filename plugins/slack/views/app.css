@@ -112,6 +112,13 @@ svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; s
 /* the reply */
 .reply { border-top: 1px solid var(--line); background: var(--bg); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .reply textarea { min-height: 44px; max-height: 40vh; }
+/* the people an @ being typed may be: a list over the box */
+.reply { position: relative; }
+.reply .ac { position: absolute; left: 12px; right: 12px; bottom: 100%; z-index: 5; max-height: min(50vh, 340px); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 4px; padding: 4px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); box-shadow: 0 -6px 22px color-mix(in srgb, #000 28%, transparent); }
+.reply .ao { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.reply .ao .av { width: 26px; height: 26px; border-radius: 6px; font-size: calc(12px * var(--ts)); }
+.reply .ao .dim { overflow: hidden; text-overflow: ellipsis; }
+.reply .ao.on, .reply .ao:hover { background: var(--surface-2); }
 /* words with formatting in them: Write shows the box, Preview shows them as Slack will, in the box's place */
 .reply .modes { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .reply .modes button { height: 36px; border-radius: 99px; background: none; color: var(--fg-2); font-size: calc(13px * var(--ts)); }

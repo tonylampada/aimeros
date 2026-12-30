@@ -167,6 +167,11 @@ function drawReply() {
       drawReply();
     });
     ta.addEventListener('blur', () => { if (ta.value !== T.kept) { clearTimeout(T.saveTimer); saveDraft(); } });
+    ta.addEventListener('input', () => suggest(ta));
+    ta.addEventListener('click', () => suggest(ta));
+    ta.addEventListener('keydown', (e) => suggestKey(e, ta));
+    // Left, the list goes (after a press on it had its turn); not when the box was come back to meanwhile.
+    ta.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== ta) closeSuggest(); }, 150));
   }
   const ta = $('textarea', box), text = ta.value.trim();
   $('.as', box).textContent = `Posts as ${d.me.name} in ${d.channel.label}`;
@@ -213,6 +218,52 @@ function setText(text, by, at) {
   T.mode = text.trim() ? 'read' : 'write'; T.pv = null; T.pvOf = null; T.pings = []; T.notes = [];
   grow(ta); drawReply();
   preview();
+}
+// Naming a person: an @ and the letters after it, just before the cursor, bring the people they may be, in a
+// list over the box. ↑ ↓ move, Enter or Tab (or a tap) writes the one chosen, Esc puts the list away. What is
+// written is a name only that person answers to, so the draft notifies the one who was picked.
+const AT = /(?:^|[\s(])@([\p{L}\p{N}_.'-]*(?: [\p{L}\p{N}_.'-]+)?)$/u;
+const AC = { n: 0, list: [], i: 0, from: -1, timer: 0 };
+function closeSuggest() { AC.n++; AC.list = []; clearTimeout(AC.timer); const el = $('.reply .ac'); if (el) el.remove(); }
+function suggest(ta) {
+  const m = ta.selectionStart === ta.selectionEnd ? AT.exec(ta.value.slice(0, ta.selectionStart)) : null;
+  if (!m) return closeSuggest();
+  const q = m[1], from = ta.selectionStart - q.length - 1, n = ++AC.n;
+  clearTimeout(AC.timer);
+  AC.timer = setTimeout(async () => {
+    let list = [];
+    try { list = (await A.get('/people', { q })).people || []; } catch { /* no list: the name can still be typed */ }
+    if (n !== AC.n) return;
+    if (!list.length) return closeSuggest();
+    AC.list = list; AC.i = 0; AC.from = from;
+    drawSuggest(ta);
+  }, 120);
+}
+function drawSuggest(ta) {
+  const box = $('.reply');
+  let el = $('.ac', box);
+  if (!el) {
+    el = document.createElement('div'); el.className = 'ac'; el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', 'People to name');
+    // A press must not take the cursor out of the box.
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); const b = e.target.closest('[data-i]'); if (b) takeSuggest(ta, Number(b.dataset.i)); });
+    box.appendChild(el);
+  }
+  el.innerHTML = AC.list.map((p, i) => `<div class="ao${i === AC.i ? ' on' : ''}" role="option" aria-selected="${i === AC.i}" data-i="${i}">${avatar(p)}<b>${esc(p.name)}</b><span class="dim">${esc(p.also)}</span></div>`).join('');
+  const on = $('.ao.on', el); if (on) on.scrollIntoView({ block: 'nearest' });
+}
+function takeSuggest(ta, i) {
+  const p = AC.list[i];
+  if (!p) return;
+  const end = ta.selectionStart, text = `${p.insert} `;
+  ta.setRangeText(text, AC.from, end, 'end');
+  closeSuggest();
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function suggestKey(e, ta) {
+  if (!AC.list.length || e.isComposing) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); AC.i = (AC.i + (e.key === 'ArrowDown' ? 1 : AC.list.length - 1)) % AC.list.length; drawSuggest(ta); }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); takeSuggest(ta, AC.i); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSuggest(); }
 }
 // How the words in the box will look in Slack: asked of the backend, which answers with the very blocks a post
 // of them would carry, so what is read here is what is sent. Asked a moment after the words change.

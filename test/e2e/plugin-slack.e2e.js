@@ -673,6 +673,33 @@ test('a draft that names people: the preview shows each mention and the box says
   await until(async () => await who.isHidden(), 'with no words, nothing is said of names');
 });
 
+test('typing @ in the box lists the people it may be; the keys or a press write a name only that one answers to', async () => {
+  await openPane(THREAD);
+  const box = frame().locator('.reply'), ta = box.locator('textarea'), ac = box.locator('.ac'), who = box.locator('.who');
+  await box.locator('[data-a=mode][data-m=write]').click().catch(() => {});
+  await ta.fill('');
+  await ta.pressSequentially('hi @noo');
+  await until(async () => (await ac.locator('.ao').count()) === 2, 'the two Noors are listed');
+  assert.deepStrictEqual(await ac.locator('.ao b').allInnerTexts(), ['Noor', 'Noor - Field']);
+  assert.ok(await ac.locator('.ao').first().evaluate((el) => { const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top >= 0 && !!top && el.contains(top); }), 'the list is over the messages, in sight');
+  await ta.press('ArrowDown');
+  assert.strictEqual(await ac.locator('.ao.on b').innerText(), 'Noor - Field');
+  await ta.press('Enter');
+  assert.strictEqual(await ta.inputValue(), 'hi @Noor - Field ');
+  assert.strictEqual(await ac.count(), 0, 'the list is put away');
+  await ta.pressSequentially('and @noor');
+  await until(async () => (await ac.locator('.ao').count()) === 2, 'listed again');
+  await ac.locator('.ao').first().dispatchEvent('pointerdown');
+  assert.strictEqual(await ta.inputValue(), 'hi @Noor - Field and @Noor Haddad ');
+  await until(async () => (await who.innerText()).trim() === 'Notifies @Noor - Field, @Noor', 'both are named, and nothing stays text');
+  await ta.pressSequentially('@pri');
+  await until(async () => (await ac.locator('.ao').count()) === 1, 'one Priya');
+  await ta.press('Escape');
+  assert.strictEqual(await ac.count(), 0, 'Esc puts the list away');
+  assert.strictEqual(await ta.inputValue(), 'hi @Noor - Field and @Noor Haddad @pri', 'and the words stay');
+  await ta.fill('');
+});
+
 test('a formatted draft on a narrow pane, at the largest text: the preview and the posted list fit, and the presses are the same', async () => {
   await closeAll();
   const p = await t.newPage({ viewport: { width: 360, height: 780 } });
