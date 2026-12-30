@@ -417,6 +417,20 @@ test('push-to-talk in the terminal: the words land in its input line', async () 
   await voice('');
 });
 
+test('in the terminal Shift+Enter is a new line (ESC CR), and Enter alone is still CR', async () => {
+  await at(a1, 'term');
+  await focusTerminal();
+  await page.evaluate(() => {
+    window.__in = [];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (d) { try { const m = JSON.parse(d); if (m.type === 'in') window.__in.push(m.data); } catch {} return send.call(this, d); };
+  });
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__in.length >= 2);
+  assert.deepEqual(await page.evaluate(() => window.__in), ['\x1b\r', '\r']);
+});
+
 test('Settings → Keyboard: change, the conflict warnings, disable, reset; kept on this device', async () => {
   await at(a1);
   await page.click('#menu-btn'); await page.click('#settings-btn');

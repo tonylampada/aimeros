@@ -816,6 +816,13 @@ export function mount(AM) {
     sock.onopen = () => { for (const d of sock.early.splice(0)) sock.send(JSON.stringify({ type: 'in', data: d })); };
     pws.onclose = () => term && term.write('\r\n\x1b[2m[detached]\x1b[0m\r\n');
     term.onData((d) => tx(applyMods(d)));
+    // Shift+Enter is a new line, not a send: xterm gives a bare CR for both, so it goes as ESC CR,
+    // which agents' prompts (Claude Code, Codex) read as a line break.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.key !== 'Enter' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return true;
+      if (e.type === 'keydown') tx('\x1b\r');
+      return false;
+    });
     term.onResize(({ cols, rows }) => pws.readyState === 1 && pws.send(JSON.stringify({ type: 'resize', cols, rows })));
     // The container changes size with the divider, the layout modes, the key bar and the phone's keyboard:
     // one observer covers them all.
