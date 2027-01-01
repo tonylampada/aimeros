@@ -8,8 +8,7 @@
 // target is the panes' picker ('panes.pick'), the stop is the chat's interrupt. What this file keeps is which of
 // its faces is showing.
 import { mountMic } from './chat/mic.js';
-import { voiceFor, spaceQuery, speech, stripForSpeech } from './voice.js';
-import { primeAudio } from './speech.js';
+import { voiceFor, spaceQuery, speech, stripForSpeech, speaks, primeVoice } from './voice.js';
 
 const KEY = 'aimeros.island';   // this device's: where the island was dragged to, and how fast its voice reads
 const IDLE_MS = 8000;           // called and nothing going on for this long: back to the tab
@@ -188,7 +187,7 @@ export function mount(AM) {
     if (!spoken) return;
     last = { key, raw: text, text: spoken };
     // A message the island sent is answered aloud, with auto-read on or off (on, the chat has already queued it).
-    if (turn && voice().tts.url && !speech.auto) speech.enqueue(key, text, AM.sel.space);
+    if (turn && speaks(voice()) && !speech.auto) speech.enqueue(key, text, AM.sel.space);
     if (called) render();
   });
   AM.on('speech', (cur) => {
@@ -290,7 +289,7 @@ export function mount(AM) {
   let drag = null;
   isl.addEventListener('pointerdown', (e) => {
     arm();
-    if (voice().tts.url) primeAudio(); // a tap here is the gesture that lets the answer be heard
+    if (speaks(voice())) primeVoice(); // a tap here is the gesture that lets the answer be heard
     if (e.button || e.target.closest('button, textarea, .isl-chip, .isl-cap, .dict-mirror')) return;
     drag = { id: e.pointerId, dy: e.clientY + (parseFloat(isl.style.bottom) || 0) };
     try { isl.setPointerCapture(e.pointerId); } catch {}
@@ -309,6 +308,7 @@ export function mount(AM) {
 
   // ---------- taps ----------
   isl.addEventListener('click', (e) => {
+    if (speaks(voice())) primeVoice(); // the browser's own voice counts a click as the gesture, not a press
     const un = e.target.closest('[data-unref]');
     if (un) { refs.splice(+un.dataset.unref, 1); return render(); }
     const b = e.target.closest('[data-isl]');

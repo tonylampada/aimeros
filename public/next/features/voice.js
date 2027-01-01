@@ -1,4 +1,5 @@
 import { prime, primeAudio, streamSpeech } from './speech.js';
+import * as own from './browser-voice.js';
 
 function stripEmoji(s) { // spoken text only
   return s
@@ -50,6 +51,19 @@ export function voiceFor(space) {
   };
 }
 
+// Who speaks a reply (lib/voice.js, `tts.engine`): the server's engine, or this browser by itself.
+export const engineOf = (v) => (v?.tts?.engine === 'browser' ? 'browser' : 'server');
+// Read-aloud is there for this page: a server is set, or the browser is the one that speaks and this one can.
+export const speaks = (v) => (engineOf(v) === 'browser' ? own.there() : !!v.tts.url);
+// What to tell someone who asked for it where it is not.
+export const unspoken = (v) => (engineOf(v) === 'browser' ? 'This browser has no speech synthesis: it cannot read aloud'
+  : 'Read-aloud is not set up: Settings → Voice');
+const browserSpeaks = () => engineOf(globalVoice) === 'browser';
+// In a tap: lets what is read aloud later be heard, whoever speaks.
+export function primeVoice() {
+  if (browserSpeaks()) own.prime(); else primeAudio();
+}
+
 export async function request(path, options) {
   const res = await fetch(path, options);
   const body = await res.json();
@@ -72,11 +86,31 @@ export function initVoice(AM) {
   }
   // `say`: a line read aloud for someone other than the chat (a plugin's view, through the bridge). → whether it
   // will be heard: not during a native call, where the app is the one that speaks.
-  AM.speech = { hold: on => speech.hold(on), say: (key, text, space) => { if (held || !stripForSpeech(text)) return false; speech.enqueue(key, text, space); return true; } };
+  AM.speech = { hold: on => speech.hold(on), say: (key, text, space) => {
+    // Nor where the browser is the one that speaks and this one cannot.
+    if (held || !stripForSpeech(text) || (browserSpeaks() && !own.there())) return false;
+    speech.enqueue(key, text, space);
+    return true;
+  } };
   AM.on('live', m => { if (m.type === 'settings') update(m.settings); });
   AM.on('conn', up => { if (up) load(); });
   load();
-  prime(() => speech.auto, () => speech.stop());
+  prime(() => speech.auto && !browserSpeaks(), () => speech.stop());
+  // The browser's own voice is let speak by a tap too (browser-voice.js): these are the ones Safari counts.
+  for (const event of ['click', 'touchend', 'keydown']) {
+    window.addEventListener(event, () => { if (speech.auto && browserSpeaks()) own.prime(); }, { capture: true, passive: true });
+  }
+}
+
+// The browser says it (`tts.engine` is 'browser', or Settings' preview of it): the server only cuts the text
+// into runs of one language, each with its speed; a `lang` (a preview) needs no server at all.
+async function browserSpeech(job) {
+  own.prime(); // inside the tap that asked, when there was one
+  const { signal } = job.controller;
+  const runs = job.lang ? [{ text: job.text, lang: job.lang }] : (await request('/api/tts/runs' + spaceQuery(job.space), {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: job.text }),
+  })).runs;
+  await own.speak(runs, { signal, voice: job.voice, rate: job.rate });
 }
 
 let current, held = false;
@@ -86,7 +120,8 @@ async function play(job) {
   current = job;
   speech.paint();
   try {
-    await streamSpeech('/api/tts/speech' + spaceQuery(job.space), job);
+    if ((job.engine || engineOf(globalVoice)) === 'browser') await browserSpeech(job);
+    else await streamSpeech('/api/tts/speech' + spaceQuery(job.space), job);
   } catch (e) {
     if (current === job) toast(e.message);
   } finally {
@@ -108,7 +143,7 @@ export const speech = {
   get auto() { return localStorage.autoRead === '1'; },
   set auto(on) {
     localStorage.autoRead = on ? '1' : '0';
-    if (on) primeAudio(); else this.stop();
+    if (on) primeVoice(); else this.stop();
   },
   paint() {
     for (const b of document.querySelectorAll('[data-speak]')) {
@@ -133,16 +168,17 @@ export const speech = {
     this.paint();
   },
   // `rate` (Settings' previews: the speed chosen there, saved or not) plays all of it at that speed; without it
-  // each language plays at its voice's saved speed, which the server sends with the audio.
-  toggle(key, text, space, voice, rate) {
+  // each language plays at its voice's saved speed, which the server sends with the audio. `engine` and `lang`
+  // are Settings' too: who speaks as chosen there, saved or not, and the language of a browser voice's sample.
+  toggle(key, text, space, voice, rate, { engine, lang } = {}) {
     const playing = current?.key === key;
     this.stop();
-    if (!playing) this.enqueue(key, text, space, voice, rate);
+    if (!playing) this.enqueue(key, text, space, voice, rate, { engine, lang });
   },
-  enqueue(key, raw, space, voice, rate) {
+  enqueue(key, raw, space, voice, rate, { engine, lang } = {}) {
     const text = stripForSpeech(raw);
     if (!text || held) return;
-    const job = { key, text, space, voice, rate, controller: new AbortController() };
+    const job = { key, text, space, voice, rate, engine, lang, controller: new AbortController() };
     if (!current) return play(job);
     if (queue.length === 3) queue.pop();
     queue.push(job);

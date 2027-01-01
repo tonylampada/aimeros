@@ -159,3 +159,48 @@ test('a space overrides only the voice and the language; stale engine overrides 
   await execFile('bin/aimeros', ['settings', 'set', '--global', 'voice.tts.url', 'http://c.test'], { env });
   assert.equal((await execFile('bin/aimeros', ['settings', 'get', 'voice.tts.url'], { env })).stdout.trim(), 'http://c.test');
 });
+
+test('who speaks: a server unless the browser is chosen, global only; the browser is given the text as runs of one language', async (t) => {
+  const { merge, mergeSpace, engineFor, defaults, ENGINES } = require('../lib/voice');
+  assert.deepEqual(ENGINES, ['server', 'browser']);
+  // Settings from before it: nothing stored, and the server speaks.
+  const old = defaults({});
+  assert.equal(old.tts.engine, undefined);
+  assert.equal(engineFor(old.tts), 'server');
+  assert.equal(engineFor(undefined), 'server');
+  const set = merge({ ...old, tts: { ...old.tts, url: 'http://b.test' } }, { tts: { engine: 'browser' } });
+  assert.equal(engineFor(set.tts), 'browser');
+  assert.equal(set.tts.url, 'http://b.test', 'the server stays set, for the way back');
+  assert.equal(engineFor(merge(set, { tts: { engine: 'server' } }).tts), 'server');
+  for (const bad of ['chrome', '', null, true]) assert.throws(() => merge(set, { tts: { engine: bad } }), { status: 400 }, JSON.stringify(bad));
+  assert.throws(() => mergeSpace({}, { tts: { engine: 'browser' } }), { status: 400, message: /global only/ });
+
+  const app = await boot();
+  t.after(app.stop);
+  const sp = app.spaces[0];
+  const env = { ...app.env, HC_TERMINAL_ID: sp.tabs[0].terminal };
+  const post = (path, body) => fetch(app.url + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await (await fetch(app.url + '/api/voice/status')).json()).tts.engine, 'server');
+  await assert.rejects(execFile('bin/aimeros', ['settings', 'set', 'voice.tts.engine', 'browser'], { env }), (e) => /global only/.test(e.stderr));
+  await assert.rejects(execFile('bin/aimeros', ['settings', 'set', '--global', 'voice.tts.engine', 'chrome'], { env }), (e) => /invalid voice.tts.engine/.test(e.stderr));
+  await execFile('bin/aimeros', ['settings', 'set', '--global', 'voice.tts.engine', 'browser', 'voice.tts.speed.en', '1.5'], { env });
+  await execFile('bin/aimeros', ['settings', 'set', 'voice.tts.speed.pt', '2'], { env });
+  assert.equal((await execFile('bin/aimeros', ['settings', 'get', 'voice.tts.engine'], { env })).stdout.trim(), 'browser');
+  assert.equal((await (await fetch(app.url + '/api/settings')).json()).voice.tts.engine, 'browser');
+  assert.equal((await (await fetch(app.url + '/api/settings?space=' + sp.id)).json()).voice.tts.engine, 'browser');
+  assert.equal((await (await fetch(app.url + '/api/voice/status')).json()).tts.engine, 'browser');
+
+  // No server is needed for the runs: the text by language, each with the speed of its voice, a space's over the global.
+  const text = 'Olá, tudo bem com você?\n\nThis is what the other one said about it.\n\nAnd this is the same language.';
+  const global = await (await post('/api/tts/runs', { text })).json();
+  assert.deepEqual(global, { runs: [
+    { text: 'Olá, tudo bem com você?', lang: 'pt', speed: 1 },
+    { text: 'This is what the other one said about it.\n\nAnd this is the same language.', lang: 'en', speed: 1.5 },
+  ] });
+  const inSpace = await (await post('/api/tts/runs?space=' + sp.id, { text })).json();
+  assert.deepEqual(inSpace.runs.map((r) => [r.lang, r.speed]), [['pt', 2], ['en', 1.5]]);
+  assert.equal((await post('/api/tts/runs', { text: '  ' })).status, 400);
+  assert.equal((await post('/api/tts/runs', {})).status, 400);
+  // The server's own speech is as it was: with no server set, there is none.
+  assert.equal((await post('/api/tts/speech', { text })).status, 503);
+});

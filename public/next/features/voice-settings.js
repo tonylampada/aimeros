@@ -1,5 +1,6 @@
 // Settings → Voice: dictation and read-aloud, global or one space's override over them.
-import { voiceFor, spaceQuery, speech, request } from './voice.js';
+import { voiceFor, spaceQuery, speech, request, engineOf } from './voice.js';
+import * as mouth from './browser-voice.js';
 import { row, group, source, note } from './settings-kit.js';
 
 // The leaves a space can override, as paths into the voice object (lib/voice.js, SPACE_KEYS). The servers and the
@@ -12,6 +13,14 @@ const LANGS = [
   { lang: 'pt', label: 'Portuguese voice', sample: 'Olá! Esta é a voz que vai ler as respostas em português.' },
   { lang: 'en', label: 'English voice', sample: 'Hello! This is the voice that will read replies in English.' },
 ];
+// Who speaks (lib/voice.js, `tts.engine`), global only: a speech server, or each device's browser by itself
+// (features/browser-voice.js). With the browser the voices are the device's: they are listed from it, and the
+// one chosen for each language is kept on it, not in AimerOS's settings.
+const ENGINE_NOTE = {
+  server: 'A speech server makes the audio.',
+  browser: 'Each device speaks with its own voices, with no server. In the iPhone app a call is spoken only while AimerOS is on the screen, not with the phone locked. The Android app has no browser voice.',
+};
+const NO_SYNTH = 'This browser has no speech synthesis: it cannot speak replies.';
 const getAt = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
 function without(o, path) {
   const copy = JSON.parse(JSON.stringify(o || {}));
@@ -38,14 +47,19 @@ export function mountVoiceSettings(AM, form, space) {
   const field = (name, attrs) => `<input name="${name}" ${attrs}>`;
   const dictation = (space ? '' : row('Server', field('stt', 'type="url" placeholder="Off"'), { sub: note('A Whisper-compatible URL. Empty turns dictation off.') }))
     + row('Language', field('language', 'placeholder="Auto" autocapitalize="none"'), { sub: src('stt.language') });
-  const reading = (space ? '' : row('Server', field('tts', 'type="url" placeholder="Off"'), { sub: note('Empty turns read-aloud off.') }))
+  // A row of the server's, or of the browser's: the other engine's are hidden (show(), below).
+  const reading = (space ? '' : row('Spoken by', '<select name="engine"><option value="server">Speech server</option><option value="browser">Browser voice</option></select>',
+    { sub: '<small data-engine-note></small><small class="warn" data-no-synth hidden></small>' })
+    + row('Server', field('tts', 'type="url" placeholder="Off"'), { sub: note('Empty turns read-aloud off.'), cls: 'of-server' }))
     + LANGS.map(({ lang, label }) => row(label,
-      `<select name="voice-${lang}"><option value="">Engine default</option></select>`
+      `<select name="voice-${lang}" class="of-server"><option value="">Engine default</option></select>`
+      + (space ? '' : `<select name="own-${lang}" class="of-browser" aria-label="${label} of this device"><option value="">Automatic</option></select>`)
       + `<select name="speed-${lang}" class="spd" aria-label="${label} speed" title="Playback speed">${SPEEDS.map((n) => `<option value="${n}">${n.toFixed(1)}x</option>`).join('')}</select>`
       + `<button type="button" class="btn ic" data-speak="preview-${lang}" data-preview="${lang}" aria-label="Preview this voice">▶</button>`,
-      { sub: slot(lang) })).join('')
-    + (space ? '' : row('Guidance (CFG)', field('cfg', 'type="number" step="any" placeholder="Default"'))
-      + row('Inference steps', field('steps', 'type="number" min="1" placeholder="Default"')));
+      { sub: slot(lang) + `<small class="warn" data-no-voice="${lang}" hidden></small>` })).join('')
+    + (space ? row('Voices', '', { sub: note("With the browser voice, each device picks its own voices: under All spaces."), cls: 'of-browser' })
+      : row('Guidance (CFG)', field('cfg', 'type="number" step="any" placeholder="Default"'), { cls: 'of-server' })
+      + row('Inference steps', field('steps', 'type="number" min="1" placeholder="Default"'), { cls: 'of-server' }));
   form.innerHTML = `
     ${group(dictation, { title: 'Dictation', extra: '<i data-service="stt"></i>' })}
     ${group(reading, { title: 'Read aloud', extra: '<i data-service="tts"></i>' })}
@@ -53,11 +67,37 @@ export function mountVoiceSettings(AM, form, space) {
     <small class="hint" hidden>Ask your agent: set up voice in AimerOS</small>`;
   const fields = form.elements;
   const pickers = Object.fromEntries(LANGS.map(({ lang }) => [lang, fields['voice-' + lang]]));
+  // Who speaks, as the form has it: chosen here (saved or not) under All spaces, the saved one in a space.
+  const engine = () => (space ? engineOf({ tts }) : fields.engine.value);
+  // This device's voices, once the browser has listed them (null until then), and what it lacks.
+  let mine = null;
+  const lacks = (lang) => !mouth.there() || (!!mine && !mouth.voicesFor(mine, lang).length);
+  function show() {
+    const browser = engine() === 'browser';
+    form.dataset.engine = engine();
+    for (const el of form.querySelectorAll('.of-server')) el.hidden = browser;
+    for (const el of form.querySelectorAll('.of-browser')) el.hidden = !browser;
+    if (!space) {
+      form.querySelector('[data-engine-note]').textContent = ENGINE_NOTE[engine()];
+      const none = form.querySelector('[data-no-synth]');
+      none.hidden = !browser || mouth.there();
+      none.textContent = NO_SYNTH;
+    }
+    for (const { lang, label } of LANGS) {
+      const none = form.querySelector(`[data-no-voice=${lang}]`), missing = browser && mouth.there() && lacks(lang);
+      none.hidden = !missing;
+      none.textContent = `This device has no ${mouth.NAMES[lang]} voice: replies in ${mouth.NAMES[lang]} are not spoken here.`;
+      form.querySelector(`[data-preview=${lang}]`).disabled = browser && lacks(lang);
+      if (!space) fields['own-' + lang].disabled = lacks(lang);
+    }
+  }
   const saved = (lang) => tts.speed?.[lang] ?? 1;
   const speed = (lang) => Number(fields['speed-' + lang].value);
   for (const { lang } of LANGS) fields['speed-' + lang].value = saved(lang);
   fields.language.value = stt.language || '';
   if (!space) {
+    fields.engine.value = engineOf({ tts });
+    fields.engine.onchange = () => { show(); probe(); };
     fields.stt.value = stt.url || '';
     fields.tts.value = tts.url || '';
     fields.cfg.value = tts.params.cfg_value ?? '';
@@ -75,6 +115,21 @@ export function mountVoiceSettings(AM, form, space) {
     add(picker, tts.voices?.[lang]);
     picker.value = tts.voices?.[lang] || '';
   }
+  // The device's voices of each language; "Automatic" names the one that is picked when none is chosen.
+  if (mouth.there()) mouth.voices().then((list) => {
+    mine = list;
+    if (!form.isConnected) return;
+    if (!space) for (const { lang } of LANGS) {
+      const picker = fields['own-' + lang], auto = mouth.voiceOf(list, lang, null);
+      picker.options[0].textContent = auto ? 'Automatic: ' + auto.name : 'None on this device';
+      for (const v of mouth.voicesFor(list, lang)) picker.add(new Option(mouth.voiceLabel(v), v.voiceURI));
+      // One chosen before that this device no longer has reads as automatic, which is what it gets.
+      picker.value = mouth.voicesFor(list, lang).some((v) => v.voiceURI === mouth.chosen.get(lang)) ? mouth.chosen.get(lang) : '';
+    }
+    show();
+    probe();
+  });
+  show();
   if (tts.url) request('/api/tts/voices' + query).then(({ voices }) => {
     for (const v of voices) {
       const id = v.id || v;
@@ -86,10 +141,15 @@ export function mountVoiceSettings(AM, form, space) {
 
   async function probe() {
     const status = await request('/api/voice/status' + query).catch(() => ({}));
+    // The browser's voice has no server to ask: it is there when this browser has a voice for a language.
+    if (engine() === 'browser') {
+      const ok = mouth.there() && !LANGS.every(({ lang }) => lacks(lang));
+      status.tts = { ok, error: !mouth.there() ? NO_SYNTH : 'This device has no Portuguese or English voice', says: 'This browser speaks' };
+    }
     for (const dot of form.querySelectorAll('[data-service]')) {
       const service = status[dot.dataset.service];
       dot.className = service?.ok ? 'ok' : 'off';
-      dot.title = service?.ok ? 'Connected' : service?.error || 'Off';
+      dot.title = service?.ok ? service.says || 'Connected' : service?.error || 'Off';
     }
     form.querySelector('.hint').hidden = !!(status.stt?.ok && status.tts?.ok);
   }
@@ -100,11 +160,13 @@ export function mountVoiceSettings(AM, form, space) {
     probe();
     // No voice named: the server reads it in the voice of its language, as a reply would be, at the speed chosen here.
     const en = stt.language?.startsWith('en');
-    if (tts.url) speech.toggle('test', en ? 'Hello, voice is working.' : 'Olá, a voz está funcionando.', space?.id, null, speed(en ? 'en' : 'pt'));
+    if (engine() === 'browser' || tts.url) speech.toggle('test', en ? 'Hello, voice is working.' : 'Olá, a voz está funcionando.', space?.id, null, speed(en ? 'en' : 'pt'), { engine: engine() });
   };
   for (const { lang, sample } of LANGS) {
     form.querySelector(`[data-preview=${lang}]`).onclick = () => {
-      if (tts.url) speech.toggle('preview-' + lang, sample, space?.id, pickers[lang].value || null, speed(lang));
+      // The browser's voice: the one selected here, saved or not (in a space, the device's own).
+      if (engine() === 'browser') speech.toggle('preview-' + lang, sample, space?.id, (!space && fields['own-' + lang].value) || null, speed(lang), { engine: 'browser', lang });
+      else if (tts.url) speech.toggle('preview-' + lang, sample, space?.id, pickers[lang].value || null, speed(lang), { engine: 'server' });
     };
   }
   const send = (voice) => request(space ? '/api/space/voice' : '/api/settings', {
@@ -150,13 +212,22 @@ export function mountVoiceSettings(AM, form, space) {
       ((voice.tts ??= {}).voices ??= {})[lang] = value;
     }
     for (const { lang } of LANGS) if (speed(lang) !== saved(lang)) ((voice.tts ??= {}).speed ??= {})[lang] = speed(lang);
+    // The voices of this device stay on it.
+    let kept = false;
+    if (!space && mine) for (const { lang } of LANGS) {
+      const value = fields['own-' + lang].value || null;
+      if (value === mouth.chosen.get(lang) || lacks(lang)) continue;
+      mouth.chosen.set(lang, value);
+      kept = true;
+    }
     if (!space) {
+      change('tts', 'engine', fields.engine.value, engineOf({ tts }));
       change('stt', 'url', fields.stt.value.trim(), stt.url || '');
       change('tts', 'url', fields.tts.value.trim(), tts.url || '');
       change('tts', 'cfg_value', fields.cfg.value ? fields.cfg.valueAsNumber : null, tts.params.cfg_value ?? null, true);
       change('tts', 'inference_timesteps', fields.steps.value ? fields.steps.valueAsNumber : null, tts.params.inference_timesteps ?? null, true);
     }
     if (Object.keys(voice).length) save(voice);
-    else probe();
+    else { if (kept) AM.ui.toast('Voice settings saved'); probe(); }
   };
 }

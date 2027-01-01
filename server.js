@@ -221,6 +221,16 @@ const calls = require('./lib/call').create({
     send: sendText,
     transcribe: (...args) => routes.ctx.voice.transcribe(...args),
     speech: (...args) => routes.ctx.voice.speech(...args),
+    // A call the browser speaks (lib/call/page.js): who speaks, the text as runs, and a word to the pages of
+    // the call's device → how many there were.
+    engine: (terminal) => routes.ctx.voice.engine(terminal),
+    runs: (terminal, text) => routes.ctx.voice.runs(terminal, text),
+    tell(device, msg) {
+      const s = JSON.stringify(msg);
+      let pages = 0;
+      for (const c of wss.clients) if (c.device === device && c.live && c.readyState === 1) { c.send(s); pages++; }
+      return pages;
+    },
   },
 });
 
@@ -471,6 +481,7 @@ function watchChat(c, msg) {
 }
 
 function liveSocket(ws) {
+  ws.live = true; // not a terminal's socket: a call the browser speaks talks to these (host.tell)
   clients.add(ws);
   ws.send(JSON.stringify({ type: 'terminals', terminals: terminals.map(view) }));
   ws.send(JSON.stringify({ type: 'state', state: model.state() }));
@@ -483,7 +494,7 @@ function liveSocket(ws) {
         presence.update(ws, msg);
         // A visible page with the conversation open has seen it, whichever mode it shows.
         if (msg.visible && typeof msg.conv === 'string' && unseen.seen(msg.conv)) stateSoon();
-      }
+      } else if (msg.type === 'call.voice') calls.page(ws.device, msg); // the browser speaks a call (lib/call/page.js)
     } catch {}
   });
   ws.on('close', () => { clients.delete(ws); presence.drop(ws); });

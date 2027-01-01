@@ -5,6 +5,7 @@
 // One element, #call, with three faces: `panel` where the composer was, with the chat still running above it;
 // `bar`, thin, over the composer while the user types; `island`, floating, over a pane or a terminal.
 import { shell, onShell } from '../shell.js';
+import { speak } from './browser-voice.js';
 
 const KEY = 'aimeros.call'; // this device's: how high the island was dragged
 const PHASE = {
@@ -83,10 +84,35 @@ export function mount(AM) {
   onShell('call', (msg) => {
     const was = call.active;
     call = msg;
-    if (was && !call.active) { typing = false; if (aiming) aim(); }
+    if (was && !call.active) { typing = false; if (aiming) aim(); saying?.controller.abort(); }
     AM.speech.hold(call.active); // two voices at once, and only one of them can be interrupted
+    if (!was && call.active) here();
     render();
   });
+
+  // ---------- the browser's voice ----------
+  // With "Browser voice" in Settings the server has no audio for the phone: it asks this page, over the live
+  // socket, to say each reply with the browser's own speech, and the page tells it how that went
+  // (lib/call/page.js). A page that is frozen, as with the screen locked, says nothing: `here` is how the
+  // server learns that it is back, and sends what waited.
+  let saying = null; // { id, controller }
+  const voice = (state, id, error) => AM.send({ type: 'call.voice', state, id, error });
+  function here() {
+    if (call.active && document.visibilityState === 'visible') voice('here');
+  }
+  AM.on('live', (m) => {
+    if (m.type === 'call.hush') { if (saying?.id === m.id) saying.controller.abort(); return; }
+    if (m.type !== 'call.say' || !call.active) return;
+    saying?.controller.abort();
+    const job = saying = { id: m.id, controller: new AbortController() };
+    voice('taken', m.id);
+    speak(m.runs, { signal: job.controller.signal }).then(
+      () => { if (!job.controller.signal.aborted) voice('ended', m.id); },
+      (e) => { if (!job.controller.signal.aborted) voice('failed', m.id, e.message); },
+    ).finally(() => { if (saying === job) saying = null; });
+  });
+  document.addEventListener('visibilitychange', here);
+  AM.on('conn', (up) => { if (up) here(); });
 
   // ---------- pointing ----------
   // What is chosen goes to the app as the line the composer would send, to go with the next words said.

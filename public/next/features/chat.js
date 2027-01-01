@@ -1,6 +1,6 @@
 import { mountMic } from './chat/mic.js';
 import { mountSheet, followViewport } from './chat/sheet.js';
-import { initVoice, voiceFor, spaceQuery, speech } from './voice.js';
+import { initVoice, voiceFor, spaceQuery, speech, speaks, unspoken } from './voice.js';
 // The left half: the selected conversation as chat, or as a live terminal. Ported from the first UI
 // (git show 2d53fd2:public/app.js) with its element ids kept. What the shell owns is gone from here: the
 // drawer list, the router, the home screen and the socket. `cur` follows AM.sel, the terminal list is
@@ -648,11 +648,12 @@ export function mount(AM) {
   function syncVoice() {
     const v = voiceFor(AM.space());
     mic.btn.hidden = $('#tmic').hidden = !v.stt.url;
-    $('#autoread').hidden = !v.tts.url;
+    // Read-aloud is there with a speech server, or with the browser's own voice where this browser has one.
+    $('#autoread').hidden = !speaks(v);
     paintAuto();
     if (!v.stt.url) { mic.reset(); terminalMic.reset(); }
-    if (tts !== !!v.tts.url) {
-      tts = !!v.tts.url;
+    if (tts !== speaks(v)) {
+      tts = speaks(v);
       if (!tts) speech.stop();
       renderChat(); renderPins();
     }
@@ -1018,14 +1019,14 @@ export function mount(AM) {
   });
   shortcuts.handle('voice.read', () => {
     if (!cur || cur.mode !== 'chat') return false;
-    if (!tts) { toast('Read-aloud is not set up: Settings → Voice'); return; }
+    if (!tts) { toast(unspoken(voiceFor(AM.space()))); return; }
     const last = chat.items.findLast((i) => i.role === 'assistant' && i.text);
     if (!last) { toast('No reply to read yet'); return; }
     speech.toggle('a:' + last.id, last.text, AM.sel.space);
   });
   shortcuts.handle('voice.auto', () => {
     if (!cur) return false;
-    if (!tts) { toast('Read-aloud is not set up: Settings → Voice'); return; }
+    if (!tts) { toast(unspoken(voiceFor(AM.space()))); return; }
     $('#autoread').click();
   });
   // What the voice island (features/island.js) borrows, so that it sends and stops the way the composer does:
