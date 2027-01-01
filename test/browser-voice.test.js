@@ -206,3 +206,116 @@ test('a tap lets it speak later: one silent utterance inside the tap, none outsi
   browser({ synth: false });
   (await load()).prime();
 });
+
+// ---------- inside the app ----------
+
+const APP = [
+  { id: 'pt-br-x-afs-local', name: 'português (Brasil) afs', lang: 'pt-BR', local: true },
+  { id: 'pt-pt-x-sfs-network', name: 'português (Portugal) sfs', lang: 'pt-PT', local: false },
+  { id: 'en-us-x-sfg-local', name: 'English (United States) sfg', lang: 'en-US', local: true, default: true },
+  { id: 'en-gb-x-rjs-local', name: 'English (United Kingdom) rjs', lang: 'en-GB', local: true },
+];
+// The app around the page (docs/native-shell.md, "Speech"): `posted` is what the page asked of it. It answers
+// `speech.voices` with its list, and says a piece to its end unless `ends` is false or `fails` gives a reason.
+function inApp(mod, { voices = APP, ends = true, fails = null, answers = true, ...rest } = {}) {
+  const b = browser({ synth: false, ...rest });
+  const posted = [];
+  const state = (id, s, error) => setTimeout(() => mod().heard({ type: 'speech.state', id, state: s, error }), 5);
+  globalThis.window.aimerosShell = {
+    speech: true,
+    post(msg) {
+      posted.push(msg);
+      if (msg.type === 'speech.voices' && answers) setTimeout(() => mod().heard({ type: 'speech.voices', voices }), 2);
+      if (msg.type === 'speech.say' && fails) state(msg.id, 'failed', fails);
+      else if (msg.type === 'speech.say' && ends) state(msg.id, 'ended');
+    },
+  };
+  return { ...b, posted, of: (type) => posted.filter((m) => m.type === type) };
+}
+
+test('inside an app that speaks, the app says each piece: its voices, the one chosen on this device, the speeds', async () => {
+  let m;
+  const a = inApp(() => m, { store: { 'aimeros.voices': JSON.stringify({ pt: 'pt-pt-x-sfs-network' }) } });
+  m = await load();
+  assert.equal(m.there(), true, 'with no speech synthesis in the web view');
+  assert.equal(m.inApp(), true);
+  const list = await m.voices();
+  assert.deepEqual(list.map((x) => [x.voiceURI, x.name, x.lang, x.localService, x.default]), APP.map((x) => [x.id, x.name, x.lang, x.local, !!x.default]));
+  assert.deepEqual(m.voicesFor(list, 'pt').map((x) => x.voiceURI), ['pt-br-x-afs-local', 'pt-pt-x-sfs-network']);
+  assert.equal(m.voiceOf(list, 'pt', null).voiceURI, 'pt-br-x-afs-local', 'automatic: Brazil, on the phone');
+  // The app is told which voice reads each language here, for a call it speaks with no page to ask.
+  assert.deepEqual(a.of('speech.use'), [{ type: 'speech.use', voices: { pt: 'pt-pt-x-sfs-network', en: 'en-us-x-sfg-local' } }]);
+
+  await m.speak([{ text: 'Olá. Tudo bem?\n\nSim.', lang: 'pt', speed: 1.5 }, { text: 'Hello there.', lang: 'en', speed: 1 }]);
+  assert.deepEqual(a.of('speech.say').map((s) => [s.text, s.voice, s.lang, s.rate]), [
+    ['Olá. Tudo bem?', 'pt-pt-x-sfs-network', 'pt-PT', 1.5], ['Sim.', 'pt-pt-x-sfs-network', 'pt-PT', 1.5],
+    ['Hello there.', 'en-us-x-sfg-local', 'en-US', 1],
+  ]);
+  assert.equal(new Set(a.of('speech.say').map((s) => s.id)).size, 3, 'each piece has an id of its own');
+  assert.deepEqual(a.said, [], 'the web view says nothing');
+  assert.equal(a.of('speech.use').length, 1, 'told once while nothing changes');
+
+  // Settings' preview: the voice and the rate given. A new choice is kept, and the app is told.
+  a.posted.length = 0;
+  await m.speak([{ text: 'Olá.', lang: 'pt', speed: 1.5 }], { voice: 'pt-br-x-afs-local', rate: 2 });
+  assert.deepEqual(a.of('speech.say').map((s) => [s.voice, s.rate]), [['pt-br-x-afs-local', 2]]);
+  m.chosen.set('pt', null);
+  m.chosen.set('en', 'en-gb-x-rjs-local');
+  assert.deepEqual(a.of('speech.use').map((u) => u.voices), [{ pt: 'pt-br-x-afs-local', en: 'en-us-x-sfg-local' }, { pt: 'pt-br-x-afs-local', en: 'en-gb-x-rjs-local' }]);
+  assert.deepEqual(JSON.parse(a.store['aimeros.voices']), { en: 'en-gb-x-rjs-local' });
+  // A tap is not needed, and nothing is said for one.
+  a.posted.length = 0;
+  m.prime();
+  assert.deepEqual(a.posted, []);
+});
+
+test('inside the app: silenced, the app is told to stop and no more is asked of it', async () => {
+  let m;
+  const a = inApp(() => m, { ends: false });
+  m = await load();
+  const controller = new AbortController();
+  const done = m.speak([{ text: 'One.\n\nTwo.\n\nThree.', lang: 'en' }], { signal: controller.signal });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(a.of('speech.say').length, 1);
+  controller.abort();
+  await done;
+  assert.deepEqual(a.of('speech.stop'), [{ type: 'speech.stop', id: a.of('speech.say')[0].id }]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(a.of('speech.say').length, 1, 'the rest is not said');
+});
+
+test('inside the app: a language the phone has no voice for, and a voice the app could not say, are told plainly', async () => {
+  let m;
+  const a = inApp(() => m, { voices: APP.filter((x) => x.lang.startsWith('en')) });
+  m = await load();
+  await assert.rejects(m.speak([{ text: 'Hello.', lang: 'en' }, { text: 'Olá.', lang: 'pt' }]), /This device has no Portuguese voice\./);
+  assert.deepEqual(a.of('speech.say'), [], 'none of it is said, rather than half');
+  assert.deepEqual(a.of('speech.use').at(-1).voices, { pt: null, en: 'en-us-x-sfg-local' });
+
+  // The app's own reason (a voice whose data is not on the phone) is the one shown.
+  let n;
+  const b = inApp(() => n, { fails: 'The Portuguese voice is not installed on this phone.' });
+  n = await load();
+  await assert.rejects(n.speak([{ text: 'Olá. Tudo bem?', lang: 'pt' }]), (e) => e.voice === true && /not installed on this phone/.test(e.message));
+  assert.equal(b.of('speech.say').length, 1);
+
+  // An app that never answers has no voices: nothing hangs.
+  let o;
+  inApp(() => o, { answers: false });
+  o = await load();
+  globalThis.window.aimerosShell.post = () => {};
+  const t0 = Date.now();
+  const original = setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => original(fn, Math.min(ms, 30), ...rest);
+  try { assert.deepEqual(await o.voices(), []); } finally { globalThis.setTimeout = original; }
+  assert.ok(Date.now() - t0 < 1000);
+});
+
+test('an app from before it had a voice is a browser like any other to the page', async () => {
+  const b = browser();
+  globalThis.window.aimerosShell = { call: true, post() { throw new Error('nothing is asked of it'); } };
+  const m = await load();
+  assert.equal(m.inApp(), false);
+  await m.speak([{ text: 'Hello there.', lang: 'en' }]);
+  assert.deepEqual(b.said.map((u) => [u.text, u.voice.name]), [['Hello there.', 'Samantha']]);
+});

@@ -1,6 +1,6 @@
 # Native shell
 
-AimerOS can run inside a native app that does what a page cannot: hold a voice call with a conversation while the screen is locked, and know where the phone is while it is. The app has the microphone, the headphones, the sound and the position. AimerOS draws everything the user sees of the call (`public/next/features/call.js`, `css/call.css`), so the app never has to know the page. In a plain browser there is no shell and none of it exists.
+AimerOS can run inside a native app that does what a page cannot: hold a voice call with a conversation while the screen is locked, know where the phone is while it is, and speak with the phone's own voices. The app has the microphone, the headphones, the sound, the position and the speech synthesizer. AimerOS draws everything the user sees of the call (`public/next/features/call.js`, `css/call.css`), so the app never has to know the page. In a plain browser there is no shell and none of it exists.
 
 The app defines `window.aimerosShell` before the page's scripts run:
 
@@ -9,12 +9,13 @@ window.aimerosShell = {
   call: true,          // it can hold a call
   save: true,          // it can save a file to the phone
   position: true,      // it reads the position itself, also with the screen locked
+  speech: true,        // it speaks with the phone's own synthesizer ("Speech")
   post(message) {},    // page to app
   receive(message) {}, // app to page: the page puts its own function here, then posts `ready`
 }
 ```
 
-The page's side of it is `public/next/shell.js`: `shell` (or `null` in a browser) and `onShell(type, fn)`, which hands each message of the app to the features that listen for its `type`.
+The page's side of it is `public/next/shell.js`: `shell` (or `null` in a browser) and `onShell(type, fn)`, which hands each message of the app to the features that listen for its `type`. An app from before one of these has no such field, and the page does without: every one of them is looked at before it is used.
 
 ## Page to app
 
@@ -33,6 +34,10 @@ The page's side of it is `public/next/shell.js`: `shell` (or `null` in a browser
 | `position.start` | `high`, `for` | a view wants the position: start reading it, or go on. `high`: as exact as the phone can. `for`: a list of names that is the page's business; the app sends it back with every fix. Sent again each time the page is in front |
 | `position.stop` | | no view wants it any more |
 | `save` | `url`, `name` | save this file of AimerOS to the phone: the app fetches it, as the paired device, and shows the system's share sheet (`public/next/save.js`) |
+| `speech.voices` | | list the phone's voices: the answer is the `speech.voices` below |
+| `speech.say` | `id`, `text`, `voice`, `lang`, `rate` | say this piece, in place of whatever is being said. `voice`: a voice's `id`, or none for the phone's own pick; `lang`: its language tag; `rate`: 1 is normal, 2 twice as fast |
+| `speech.stop` | `id` | stop saying that piece |
+| `speech.use` | `voices` | `{ pt: <id or null>, en: … }`: the voice that reads each language on this phone, for what the app says with no page to ask (a call) |
 
 ## App to page
 
@@ -53,6 +58,16 @@ The position, while the page asked for it:
 
 Metres, degrees from north, metres a second, milliseconds; what the phone does not know is `null`. `code` is `denied` (the user said no, or the location is off) or `unavailable`.
 
+The voice, when the page asked ("Speech"):
+
+```js
+{ type: 'speech.voices', voices: [{ id: 'pt-br-x-afs-local', name: 'Portuguese (Brazil) afs', lang: 'pt-BR', local: true, default: false }] }
+{ type: 'speech.state', id: 'p7', state: 'ended' }
+{ type: 'speech.state', id: 'p7', state: 'failed', error: 'This phone has no Portuguese voice: add one in Android\'s settings, under text-to-speech output.' }
+```
+
+`local: false` is a voice that needs the network; `default` the one the phone itself would read that accent with. A piece that was stopped, or that another one took the place of, gets no `speech.state`.
+
 ## The call socket
 
 The call itself does not go through the page, because iOS freezes the page when the screen locks. The app opens a WebSocket of its own to `/call` at AimerOS's address (`wss://` where the page is `https://`), with the device's key (below). The server side is `lib/call/` (`docs/internals.md`, "Calls").
@@ -61,7 +76,7 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 
 | Phone to server | Fields | |
 |---|---|---|
-| `hello` | `call`, `terminal`, `title`, `version`, `hands`, `keeps` | first, on every connection. `call` is an id the phone made up: the same one comes back to the same call within 90 seconds. `keeps: true`: this phone goes on recording while it has no connection ("A phone with no connection") |
+| `hello` | `call`, `terminal`, `title`, `version`, `hands`, `keeps`, `speaks` | first, on every connection. `call` is an id the phone made up: the same one comes back to the same call within 90 seconds. `keeps: true`: this phone goes on recording while it has no connection ("A phone with no connection"). `speaks: true`: with the browser voice, this phone says the replies itself ("Speech") |
 | `live` | `cut?` | the phone has sent what it kept while it had no connection: what comes now is said now. `cut: true`: it had no more room, so what it sent stops short of what was said |
 | `press` | `count`, `source` | 1: talk, send or interrupt. 2: repeat. 3: skip what is being said |
 | `switch` | `terminal`, `title` | the call goes on with this conversation |
@@ -69,6 +84,7 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 | `ref`, `unref` | `line`, `label` | something pointed at, to go with the next words; forget them |
 | `mic` | `open`, `error?` | the microphone is as the server asked, or could not be |
 | `interrupted` | | something else took the audio, or gave it back |
+| `said` | `id`, `error?` | the phone has said what `say` asked, to its end; or could not, and `error` is why, in words for the person |
 | `log` | `text` | a line for the server's log |
 | `hangup` | | |
 
@@ -80,7 +96,8 @@ Text messages are JSON with a `type`. Binary messages are audio: 16-bit mono PCM
 | `mic` | `open` | open or close the microphone |
 | `sound` | `name`, `notes`, `volume` | play these notes: `[Hz, ms]`, 0 Hz is a pause |
 | `audio` | `rate` | the sample rate of the binary messages that follow |
-| `flush` | | drop what is playing and what has not played yet |
+| `flush` | | drop what is playing and what has not played yet, and stop what the phone itself is saying |
+| `say` | `id`, `runs` | to a phone that `speaks`, in place of audio: say these pieces in order, `[{ text, lang, speed }]`, each a few sentences of one language (`pt`, `en`) at that speed, then answer `said` |
 | `refs` | `labels` | what is waiting to go with the next words |
 | `transcript` | `text` | what was heard and sent |
 | `reply` | `text` | the agent's reply, as written |
@@ -99,6 +116,17 @@ A tunnel cuts the socket while the person talks. A phone that says nothing of it
 - **Not back.** After the 90 seconds the server keeps the call, a held take goes to the agent as far as the server had it, with the line that says it was cut, and the call ends.
 - **No more room.** The phone keeps `limit` bytes at most (the longest message the server takes, four minutes). Past that it stops recording, and sends `live` with `cut: true`: the take ends there, with the same line.
 - **What the person hears** is the phone's own: the two falling notes when the connection goes, as before; one note when a press ends the take offline; a low note for any other press; two low notes when there is no more room. Back, the server's `sent` (if the take was submitted) and `ready`.
+
+## Speech
+
+With "Browser voice" in Settings → Voice (`tts.engine` is `browser`; `docs/internals.md`, "Browser voice") replies are spoken by each device, with no speech server. In a browser that is `speechSynthesis`. Inside the app it is the app, with the phone's own synthesizer (Android's `TextToSpeech`, iOS's `AVSpeechSynthesizer`), for two reasons: Android's web view has no `speechSynthesis` at all, and on the iPhone a page is frozen when the screen locks, so it cannot be the one that speaks a call. An app that can says `speech: true` in the shell and `speaks: true` in the call's `hello`.
+
+- **For the page**: read-aloud, auto-read, Settings' previews and Test, the voice island, a plugin's `A.say`. `features/browser-voice.js` has the app as a second backend: it lists the app's voices (`speech.voices`) where it would list the browser's, and sends one piece at a time (`speech.say`) where it would make an utterance, waiting for `speech.state`. Everything above that is the same code as in a browser: which voice reads a language (the one chosen on this device, kept in the page's `localStorage['aimeros.voices']` by its `id`, else the pick), the speed of each language, the cut into pieces, stop. A voice's `id` is the platform's own (Android: the voice's name; iOS: its identifier, which is also what WebKit gives as `voiceURI`, so a choice made in an iPhone app from before still holds).
+- **For a call**: the server sends the reply's text over `/call` (`say`) in place of audio, and the app says it and answers `said`; nothing goes through the page, so it is heard with the screen locked. A piece names a language and no voice: the app uses the voice the page last told it reads that language (`speech.use`, sent whenever the page lists the voices or the choice changes, and kept by the app), else its own pick by the same rule. `flush` stops it. On Android the synthesizer plays as the call's sound (voice-communication usage: the same way out and volume as the audio); on iOS it only makes the sound, which the call's own player plays, so the route, the echo cancelling and the audio session are the call's.
+- **A language with no voice** (the Portuguese pack was never fetched) is said plainly, not met with silence: the app lists only voices that can speak now, so Settings shows "This device has no Portuguese voice" on that language's row, read-aloud toasts it, and in a call `said` carries the app's reason, which the server shows as the call's notice, once, with the `error` sound.
+- **Speed.** Android takes the speed as it is. iOS's rate goes from 0 to 1 with 0.5 as normal, so a speed is mapped the way Safari maps a page's rate: 1 is 0.5, 2 is the fastest.
+- **An app from before this** has neither field: its page speaks with `speechSynthesis` where its web view has one (the iPhone: a call is then spoken only while AimerOS is on the screen) and says it cannot where it has none (Android); Settings → Voice says which, and to update the app. **An AimerOS from before this** ignores both fields and asks the page, as it did.
+- During a call the page's own voice is held (`AM.speech.hold`), and the app refuses a `speech.say` (`failed`): the call is the one that speaks.
 
 ## The position
 
@@ -140,8 +168,5 @@ Known limits of the page inside the app's web view, as the app is today. They ma
 - **The position** comes from the app, not from the page ("The position" above). An app from before that has no `shell.position`: the page asks its web view's `navigator.geolocation` as in a browser, which stops when the pane is hidden and when the screen locks.
 - **The screen may go dark.** The app does not hold the screen on (`isIdleTimerDisabled`), and whether its web view grants `navigator.wakeLock` is not known; a view that asks through `A.wakeLock` is told whether it is held.
 - **During a call the page is mute and deaf**: the app suspends the page's audio and video and refuses it the microphone, since the call has it. `A.say` in a view answers `false` then; what must be said is said by the agent.
-- **A call spoken by the browser** (Settings → Voice, "Browser voice"; `docs/internals.md`, "Browser voice" and "Calls"). The app plays no reply then: the server asks the page, over the page's own `/live` socket, to say each one with `speechSynthesis`, so nothing in the app or in the call socket changes. What follows from that:
-  - **Not with the screen locked, on the iPhone.** The page says a reply only while it runs, and iOS suspends the web view's process when the app goes behind or the screen locks: the app's `audio` background mode keeps the app alive, not its page (in WebKit only a page that is itself playing audible media or capturing keeps its process, and speech synthesis is not counted as either). The server notices that nobody took the reply, plays the `error` sound through the app and shows a notice; the replies wait and are said when the page is back. Read in WebKit's source, not tried on a phone.
-  - **Not known without a phone**: whether the page's speech is audible during a call at all, on which route, and whether the call's echo cancelling covers it. WebKit speaks in the app's process with `AVSpeechSynthesizer` (on its own mixable audio session in some iOS versions, on the app's `.playAndRecord` session in others), and `setAllMediaPlaybackSuspended` does not touch speech synthesis; none of that says what is heard.
-  - **Not in the Android app.** Android's WebView has no `speechSynthesis` at all (Chromium turns it off for WebView; checked in an emulator, WebView 133), so its page answers that it cannot speak and the call says so once. Chrome on Android has it. For the app to speak, it would have to do it itself (`android.speech.tts.TextToSpeech`) and offer it to the page through the shell: a change to the app, not made.
+- **A call spoken by the browser voice** is said by the app, not by the page ("Speech" above), also with the screen locked. An app from before that has no `speaks`: the server then asks the page, over the page's own `/live` socket, to say each reply with `speechSynthesis` (`docs/internals.md`, "Calls"). On the iPhone that works only while the page runs (iOS suspends the web view's process when the app goes behind or the screen locks; the server notices that nobody took the reply, plays the `error` sound through the app, shows a notice, and the replies are said when the page is back); in the Android app of before not at all, since its web view has no `speechSynthesis`.
 - **The camera, during a call**: the app gives the page the camera alone (never with the microphone) when AimerOS's own page asks, so a view's `A.camera` can be turned on while talking. Because the page's videos are held still then, a picture can only be taken straight from the camera (`ImageCapture.grabFrame()`, in the iOS versions that have it; it does in the iOS 27 simulator, with the camera turned on before the call or during it); where it cannot, no `frame` comes during the call, and they come again when it ends. An app from before this refuses the camera during a call: `A.camera.start()` throws with status 403.

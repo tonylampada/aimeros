@@ -542,6 +542,97 @@ test('the browser speaks, and this one cannot: the person is told why, once', as
   await p.see({ type: 'state', state: 'ready' });
 });
 
+test('the browser speaks and the app has a voice of its own: the phone is asked over the call, in short pieces, and no page is', async (t) => {
+  const a = await setup(t, { browser: true }), p = await a.phone(undefined, { speaks: true });
+  const says = () => p.events.filter((e) => e.type === 'say');
+  const long = Array.from({ length: 12 }, (_, i) => `Frase número ${i} com algumas palavras dentro dela.`).join(' ');
+  a.answer(`**Olá** mundo.\n\n${long}`);
+  await until(() => says().length === 1, 'the phone is asked');
+  const [say] = says();
+  assert.deepEqual(say.runs[0], { text: 'Olá mundo.', lang: 'pt', speed: 1.5 }, 'a paragraph is a piece, with its language and its speed');
+  assert.ok(say.runs.length > 2 && say.runs.every((run) => run.text.length <= 220 && run.lang === 'pt' && run.speed === 1.5), 'each piece is short');
+  assert.equal(say.runs.map((run) => run.text).join(' '), 'Olá mundo. ' + long, 'and together they are the answer');
+  await p.see({ type: 'state', state: 'speaking' });
+  assert.deepEqual([a.read, p.bytes, a.asked()], [[], 0, []], 'the server makes no audio, and asks no page');
+  a.answer('segunda');
+  // Said of another text: not this one.
+  p.ws.send(JSON.stringify({ type: 'said', id: 'other' }));
+  await sleep(300);
+  assert.equal(says().length, 1, 'the next answer waits for this one');
+  assert.equal(p.events.findLast((e) => e.type === 'state').state, 'speaking');
+  p.ws.send(JSON.stringify({ type: 'said', id: say.id }));
+  await until(() => says().length === 2, 'then the next');
+  assert.deepEqual(says()[1].runs, [{ text: 'segunda', lang: 'pt', speed: 1.5 }]);
+
+  // A press silences it, as it silences audio: `flush`. "Repeat" has it said again.
+  p.events.length = 0;
+  await p.press(1, 'open');
+  assert(p.has({ type: 'flush' }));
+  await p.press(1, 'repeat');
+  await until(() => says().length === 1, 'said again');
+  assert.equal(says()[0].runs[0].text, 'segunda');
+  // What the phone says late of the one that was silenced is not about this one.
+  p.ws.send(JSON.stringify({ type: 'said', id: say.id }));
+  await sleep(100);
+  assert.equal(p.events.findLast((e) => e.type === 'state').state, 'speaking');
+  p.ws.send(JSON.stringify({ type: 'said', id: says()[0].id }));
+  await p.see({ type: 'state', state: 'ready' });
+  assert(!p.has({ type: 'sound', name: 'error' }) && !p.has({ type: 'notice' }));
+
+  // The agent hangs up once the phone has said the goodbye.
+  p.events.length = 0;
+  a.answer('Tchau! 📴');
+  await until(() => says().length === 1, 'the goodbye');
+  await sleep(1000);
+  assert(!p.has({ type: 'bye' }), 'not before it was said');
+  p.ws.send(JSON.stringify({ type: 'said', id: says()[0].id }));
+  await p.see({ type: 'bye' });
+});
+
+test('the app speaks, and the phone has no voice for the language: the person is told why, once', async (t) => {
+  const a = await setup(t, { browser: true }), p = await a.phone(undefined, { speaks: true });
+  const why = 'This phone has no Portuguese voice.';
+  for (const text of ['uma', 'duas']) {
+    const before = p.events.filter((e) => e.type === 'say').length;
+    a.answer(text);
+    await until(() => p.events.filter((e) => e.type === 'say').length === before + 1, 'asked');
+    p.ws.send(JSON.stringify({ type: 'said', id: p.events.findLast((e) => e.type === 'say').id, error: why }));
+    await sleep(150);
+  }
+  assert.deepEqual(p.events.filter((e) => e.type === 'notice').map((e) => e.message), [why]);
+  assert.equal(p.events.filter((e) => e.type === 'sound' && e.name === 'error').length, 1);
+  await p.see({ type: 'state', state: 'ready' });
+  assert.deepEqual(a.asked(), [], 'no page is asked in its place');
+});
+
+test('the app speaks, and never says it has: the call goes on, and says so', async (t) => {
+  const a = await setup(t, { browser: true, page: { perChar: 0, slack: 150 } }), p = await a.phone(undefined, { speaks: true });
+  a.answer('primeira');
+  await p.see({ type: 'say' });
+  await p.see({ type: 'notice', message: 'The phone did not say that it had spoken the answer.' });
+  assert(p.has({ type: 'flush' }), 'it is told to stop');
+  await p.see({ type: 'state', state: 'ready' });
+});
+
+test('the app speaks, and the phone drops while it does: the answer is said again when it is back', async (t) => {
+  const a = await setup(t, { browser: true }), p = await a.phone(undefined, { speaks: true });
+  a.answer('uma resposta');
+  await p.see({ type: 'say' });
+  p.ws.terminate();
+  await sleep(100);
+  const back = await a.phone(p.call, { speaks: true }, 'speaking');
+  await back.see({ type: 'say' });
+  assert.equal(back.events.find((e) => e.type === 'say').runs[0].text, 'uma resposta');
+  back.ws.send(JSON.stringify({ type: 'said', id: back.events.find((e) => e.type === 'say').id }));
+  await back.see({ type: 'state', state: 'ready' });
+
+  // A server speaks: an app with a voice of its own gets audio, as any phone.
+  const b = await setup(t), q = await b.phone(undefined, { speaks: true });
+  b.answer('com servidor');
+  await until(() => q.bytes === 4800, 'audio');
+  assert(!q.has({ type: 'say' }));
+});
+
 test('what was pointed at goes with the next words, once', async (t) => {
   const a = await setup(t), p = await a.phone();
   p.ws.send(JSON.stringify({ type: 'ref', line: '<pane-ref pane="x">y</pane-ref>', label: 'y' }));
@@ -714,6 +805,46 @@ test('/call with the browser\'s voice: the page of the call\'s own device is ask
   page.send({ type: 'call.voice', state: 'ended', id: say.id });
   await p.see({ type: 'state', state: 'ready' });
   assert.deepEqual(other.got, [], 'and is told nothing of it');
+
+  phone.send(JSON.stringify({ type: 'hangup' }));
+  await until(() => phone.readyState === 3, 'hung up');
+});
+
+test('/call with the browser\'s voice and an app that speaks: the text goes to the phone itself, and to no page', async (t) => {
+  const s = await boot({ spaces: [{ name: '📦 Export', tabs: 1, argv: ['cat'] }] });
+  t.after(s.stop);
+  const A = s.spaces[0].tabs[0].terminal;
+  const ws = (path) => s.url.replace('http', 'ws') + path;
+  const set = await fetch(s.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ voice: { tts: { engine: 'browser', speed: { pt: 1.5 } } } }) });
+  assert.equal(set.status, 200);
+  let n = 0;
+  const said = (text) => JSON.stringify({ timestamp: new Date().toISOString(), type: 'assistant', uuid: 'a' + ++n, message: { content: [{ type: 'text', text }] } }) + '\n';
+  const log = path.join(s.folder, 'a.jsonl');
+  fs.writeFileSync(log, said('From before the call.'));
+  fs.writeFileSync(path.join(s.stateDir, 'test-transcripts.json'), JSON.stringify({ [A]: { path: log, kind: 'claude-code' } }));
+  await sleep(20);
+
+  const { code } = await s.api('/api/auth/pair', { local: true });
+  const { key } = await s.api('/api/auth/claim', { code, as: 'key', name: 'Phone' });
+  const page = await opens(ws('/live'), { cookie: 'aimeros_key=' + key });
+  const toPage = [];
+  page.on('message', (data) => { const m = JSON.parse(data); if (m.type.startsWith('call.')) toPage.push(m); });
+  t.after(() => page.terminate());
+  const phone = await opens(ws('/call'), { cookie: 'aimeros_key=' + key });
+  const p = await phoneOn(phone, randomUUID(), { terminal: A, speaks: true });
+
+  fs.appendFileSync(log, said('Ouço **bem**. E falo também.\n\nAnd this part of it is what I would say in the other language.'));
+  await p.see({ type: 'say' });
+  const say = p.events.find((e) => e.type === 'say');
+  assert.deepEqual(say.runs, [
+    { text: 'Ouço bem. E falo também.', lang: 'pt', speed: 1.5 },
+    { text: 'And this part of it is what I would say in the other language.', lang: 'en', speed: 1 },
+  ]);
+  await p.see({ type: 'state', state: 'speaking' });
+  assert.equal(p.bytes, 0, 'no audio goes to the phone');
+  phone.send(JSON.stringify({ type: 'said', id: say.id }));
+  await p.see({ type: 'state', state: 'ready' });
+  assert.deepEqual(toPage, [], 'the page is asked nothing');
 
   phone.send(JSON.stringify({ type: 'hangup' }));
   await until(() => phone.readyState === 3, 'hung up');

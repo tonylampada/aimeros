@@ -87,8 +87,7 @@ test('Browser voice: chosen in Settings, its voices are the device\'s and stay o
   assert.deepEqual(await page.locator('#voice [name=own-en] option').allTextContents(), ['Automatic: Samantha', 'Daniel · en-GB', 'Samantha · en-US']);
   const note = await page.textContent('#voice [data-engine-note]');
   assert.match(note, /its own voices, with no server/);
-  assert.match(note, /not with the phone locked/);
-  assert.match(note, /Android app has no browser voice/);
+  assert.match(note, /In the AimerOS app the phone itself speaks, also in a call with the screen locked/);
   assert.equal(await page.locator('#voice .warn:visible').count(), 0);
   await page.waitForSelector('#voice [data-service=tts].ok');
   assert.equal(await page.getAttribute('#voice [data-service=tts]', 'title'), 'This browser speaks');
@@ -187,7 +186,7 @@ test('Browser voice where the browser cannot: no speech synthesis, or no voice f
   await page.waitForSelector('.toast:has-text("This device has no Portuguese voice.")');
   assert.deepEqual(await said(page), []);
 
-  // A browser with no speech synthesis (the Android app's web view): the option says so, and the chat offers none.
+  // A browser with no speech synthesis: the option says so, and the chat offers none.
   await withVoices(page, null);
   await page.evaluate((conv) => AM.select({ conv, mode: 'chat' }), conv);
   await page.evaluate((t) => AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', id: 'a', text: 'Hello there, this is for you.' }] }), conv);
@@ -258,5 +257,161 @@ test('Browser voice in a call: the page says the reply the server asks it to, st
   phone.send(JSON.stringify({ type: 'press', count: 1, source: 'test' }));
   await page.waitForFunction((n) => window.__cancels > n, cancels);
   await sees({ type: 'state', state: 'recording' }, 'the mic is open');
+  assert.deepEqual(app.errors, []);
+});
+
+// The app around the page, with a voice of its own (docs/native-shell.md, "Speech"): `window.posted` is what the
+// page asked of it. It lists `voices`, and says a piece to its end unless `window.__hold` is set or
+// `window.__fails` gives a reason. `speech: false` is an app from before it had a voice.
+function appShell({ voices, speech = true }) {
+  window.posted = [];
+  const back = (msg) => setTimeout(() => window.aimerosShell.receive(msg), 5);
+  window.aimerosShell = {
+    call: true,
+    post(m) {
+      window.posted.push(m);
+      if (m.type === 'speech.voices') back({ type: 'speech.voices', voices });
+      if (m.type === 'speech.say' && window.__fails) back({ type: 'speech.state', id: m.id, state: 'failed', error: window.__fails });
+      else if (m.type === 'speech.say' && !window.__hold) back({ type: 'speech.state', id: m.id, state: 'ended' });
+    },
+  };
+  if (speech) window.aimerosShell.speech = true;
+}
+const PHONE_VOICES = [
+  { id: 'pt-br-x-afs-local', name: 'Portuguese (Brazil) afs', lang: 'pt-BR', local: true },
+  { id: 'pt-br-x-ptd-network', name: 'Portuguese (Brazil) ptd (online)', lang: 'pt-BR', local: false },
+  { id: 'en-us-x-sfg-local', name: 'English (United States) sfg', lang: 'en-US', local: true, default: true },
+  { id: 'en-gb-x-rjs-local', name: 'English (United Kingdom) rjs', lang: 'en-GB', local: true },
+];
+const posted = (page, type) => page.evaluate((type) => window.posted.filter((m) => m.type === type), type);
+
+test('Browser voice inside the app: the app speaks, with the phone\'s voices, where the web view has no speech synthesis', { timeout: 40000 }, async (t) => {
+  const app = await open({ spaces: [{ name: 'Talk' }], viewport: PHONE });
+  t.after(app.stop);
+  const { page, spaces: [space] } = app;
+  page.setDefaultTimeout(6000);
+  const conv = space.tabs[0].terminal;
+  await fetch(app.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', ...app.auth }, body: JSON.stringify({ voice: { tts: { engine: 'browser', speed: { en: 1.2 } } } }) });
+  await page.addInitScript(appShell, { voices: PHONE_VOICES });
+  await withVoices(page, null); // Android's web view
+  await page.evaluate((conv) => AM.select({ conv, mode: 'chat' }), conv);
+
+  // At once, with nothing opened: the app learns which voice reads each language here, for a call it speaks
+  // while the page is frozen.
+  await page.waitForFunction(() => window.posted.some((m) => m.type === 'speech.use'));
+  assert.deepEqual(await posted(page, 'speech.use'), [{ type: 'speech.use', voices: { pt: 'pt-br-x-afs-local', en: 'en-us-x-sfg-local' } }]);
+
+  // Settings: the phone's voices, and nothing that says it cannot.
+  await voiceSettings(page);
+  await page.waitForSelector('#voice [name=own-pt] option:nth-child(2)', { state: 'attached' });
+  assert.deepEqual(await page.locator('#voice [name=own-pt] option').allTextContents(),
+    ['Automatic: Portuguese (Brazil) afs', 'Portuguese (Brazil) afs · pt-BR', 'Portuguese (Brazil) ptd (online) · pt-BR']);
+  assert.deepEqual(await page.locator('#voice [name=own-en] option').allTextContents(),
+    ['Automatic: English (United States) sfg', 'English (United States) sfg · en-US', 'English (United Kingdom) rjs · en-GB']);
+  assert.equal(await page.locator('#voice .warn:visible').count(), 0);
+  await page.waitForSelector('#voice [data-service=tts].ok');
+  assert.equal(await page.getAttribute('#voice [data-service=tts]', 'title'), 'The app speaks');
+
+  // The preview is what is selected, saved or not. Saved, the choice stays on the phone and the app is told.
+  await page.selectOption('#voice [name=own-en]', 'en-gb-x-rjs-local');
+  await page.selectOption('#voice [name=speed-en]', '1.5');
+  await page.click('#voice [data-preview=en]');
+  await page.waitForFunction(() => window.posted.some((m) => m.type === 'speech.say'));
+  const [preview] = await posted(page, 'speech.say');
+  assert.deepEqual([preview.text, preview.voice, preview.lang, preview.rate], ['Hello! This is the voice that will read replies in English.', 'en-gb-x-rjs-local', 'en-GB', 1.5]);
+  await page.waitForSelector('[data-preview=en][aria-pressed=false]');
+  await page.click('#voice [type=submit]');
+  await page.waitForSelector('.toast:has-text("Voice settings saved")');
+  assert.deepEqual(JSON.parse(await page.evaluate(() => localStorage.getItem('aimeros.voices'))), { en: 'en-gb-x-rjs-local' });
+  assert.deepEqual((await posted(page, 'speech.use')).at(-1).voices, { pt: 'pt-br-x-afs-local', en: 'en-gb-x-rjs-local' });
+  await page.click('#settings [data-dismiss]');
+
+  // A reply: the speaker is there, and each piece goes to the app in the voice of its language, at its speed.
+  await page.evaluate(() => { window.posted.length = 0; });
+  await page.evaluate((t) => AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', id: 'a',
+    text: '**Olá**, tudo bem com você?\n\nThis is what the other one said about it.' }] }), conv);
+  await page.click('[data-speak="a:a"]');
+  await page.waitForFunction(() => window.posted.filter((m) => m.type === 'speech.say').length === 2);
+  assert.deepEqual((await posted(page, 'speech.say')).map((m) => [m.text, m.voice, m.lang, m.rate]), [
+    ['Olá, tudo bem com você?', 'pt-br-x-afs-local', 'pt-BR', 1],
+    ['This is what the other one said about it.', 'en-gb-x-rjs-local', 'en-GB', 1.5],
+  ]);
+  await page.waitForSelector('[data-speak="a:a"][aria-pressed=false]');
+
+  // Pressing the speaker while the app speaks tells the app to stop.
+  await page.evaluate(() => { window.posted.length = 0; window.__hold = true; });
+  await page.click('[data-speak="a:a"]');
+  await page.waitForFunction(() => window.posted.some((m) => m.type === 'speech.say'));
+  await page.click('[data-speak="a:a"]');
+  await page.waitForSelector('[data-speak="a:a"][aria-pressed=false]');
+  const [[stopped], [asked]] = [await posted(page, 'speech.stop'), await posted(page, 'speech.say')];
+  assert.deepEqual(stopped, { type: 'speech.stop', id: asked.id });
+  assert.equal((await posted(page, 'speech.say')).length, 1, 'and the rest is not asked');
+
+  // What the app could not say is told in its own words.
+  await page.evaluate(() => { window.__hold = false; window.__fails = 'This phone has no Portuguese voice: add one in Android\'s settings, under text-to-speech output.'; });
+  await page.click('[data-speak="a:a"]');
+  await page.waitForSelector('.toast:has-text("This phone has no Portuguese voice: add one in Android")');
+  assert.deepEqual(await page.evaluate(() => window.__said), [], 'the web view said nothing');
+  assert.deepEqual(app.errors, []);
+});
+
+test('Browser voice inside the app: a language the phone has no voice for, and an app from before it could speak', { timeout: 40000 }, async (t) => {
+  const app = await open({ spaces: [{ name: 'Talk' }], viewport: PHONE });
+  t.after(app.stop);
+  const { page, spaces: [space] } = app;
+  page.setDefaultTimeout(6000);
+  const conv = space.tabs[0].terminal;
+  await fetch(app.url + '/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', ...app.auth }, body: JSON.stringify({ voice: { tts: { engine: 'browser' } } }) });
+
+  // The Portuguese voices were never fetched: the app lists none, and the page says so where it is chosen and
+  // where it would be heard.
+  await page.addInitScript(appShell, { voices: PHONE_VOICES.filter((v) => v.lang.startsWith('en')) });
+  await withVoices(page, null);
+  await page.evaluate((conv) => AM.select({ conv, mode: 'chat' }), conv);
+  await voiceSettings(page);
+  await page.waitForSelector('#voice [data-no-voice=pt]:visible');
+  assert.equal(await page.textContent('#voice [data-no-voice=pt]'), 'This device has no Portuguese voice: replies in Portuguese are not spoken here.');
+  assert.deepEqual(await page.locator('#voice [name=own-pt] option').allTextContents(), ['None on this device']);
+  assert(await page.locator('#voice [data-preview=pt]').isDisabled());
+  assert(await page.locator('#voice [data-preview=en]').isEnabled());
+  assert.equal(await page.locator('#voice [data-no-synth]').isVisible(), false);
+  await page.click('#settings [data-dismiss]');
+  await page.evaluate((t) => AM.emit('live', { type: 'chat', t, items: [{ role: 'assistant', id: 'a', text: 'Olá, tudo bem com você? Isso é para você.' }] }), conv);
+  await page.click('[data-speak="a:a"]');
+  await page.waitForSelector('.toast:has-text("This device has no Portuguese voice.")');
+  assert.deepEqual(await posted(page, 'speech.say'), []);
+  assert.deepEqual((await posted(page, 'speech.use')).at(-1).voices, { pt: null, en: 'en-us-x-sfg-local' });
+
+  // An Android app from before: no voice of its own, and a web view that has none.
+  const old = await app.context.newPage();
+  t.after(() => old.close());
+  old.setDefaultTimeout(6000);
+  await old.addInitScript(appShell, { voices: [], speech: false });
+  await old.addInitScript(standIn, { voices: null });
+  await old.goto(app.url);
+  await old.waitForSelector('body[data-ready="1"]');
+  await voiceSettings(old);
+  await old.waitForSelector('#voice [data-no-synth]:visible');
+  assert.equal(await old.textContent('#voice [data-no-synth]'), 'This version of the AimerOS app cannot speak: update the app.');
+  await old.waitForSelector('#voice [data-service=tts].off');
+  assert.deepEqual(await posted(old, 'speech.voices'), [], 'it is asked nothing about a voice');
+  await old.close();
+
+  // An iPhone app from before: its page speaks, as in a browser, and a call only while it is on the screen.
+  const older = await app.context.newPage();
+  t.after(() => older.close());
+  older.setDefaultTimeout(6000);
+  await older.addInitScript(appShell, { voices: [], speech: false });
+  await older.addInitScript(standIn, { voices: VOICES });
+  await older.goto(app.url);
+  await older.waitForSelector('body[data-ready="1"]');
+  await voiceSettings(older);
+  await older.waitForSelector('#voice [data-no-synth]:visible');
+  assert.match(await older.textContent('#voice [data-no-synth]'), /speaks a call only while AimerOS is on the screen: update the app/);
+  assert.deepEqual(await older.locator('#voice [name=own-pt] option').allTextContents(), ['Automatic: Luciana', 'Joana · pt-PT', 'Luciana · pt-BR']);
+  await older.click('#voice [data-preview=pt]');
+  await older.waitForFunction(() => window.__said.some((u) => u.volume !== 0));
+  assert.deepEqual(await posted(older, 'speech.say'), []);
   assert.deepEqual(app.errors, []);
 });

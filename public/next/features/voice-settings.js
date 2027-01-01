@@ -2,6 +2,7 @@
 import { voiceFor, spaceQuery, speech, request, engineOf } from './voice.js';
 import * as mouth from './browser-voice.js';
 import { row, group, source, note } from './settings-kit.js';
+import { shell } from '../shell.js';
 
 // The leaves a space can override, as paths into the voice object (lib/voice.js, SPACE_KEYS). The servers and the
 // engine parameters are global: the space scope shows none of them.
@@ -15,12 +16,17 @@ const LANGS = [
 ];
 // Who speaks (lib/voice.js, `tts.engine`), global only: a speech server, or each device's browser by itself
 // (features/browser-voice.js). With the browser the voices are the device's: they are listed from it, and the
-// one chosen for each language is kept on it, not in AimerOS's settings.
+// one chosen for each language is kept on it, not in AimerOS's settings. Inside the AimerOS app the app is the
+// one that speaks, with the phone's voices (docs/native-shell.md, "Speech").
 const ENGINE_NOTE = {
   server: 'A speech server makes the audio.',
-  browser: 'Each device speaks with its own voices, with no server. In the iPhone app a call is spoken only while AimerOS is on the screen, not with the phone locked. The Android app has no browser voice.',
+  browser: 'Each device speaks with its own voices, with no server. In the AimerOS app the phone itself speaks, also in a call with the screen locked.',
 };
-const NO_SYNTH = 'This browser has no speech synthesis: it cannot speak replies.';
+// An app from before it had a voice of its own, around a web view that has one (the iPhone's): its page speaks
+// as a browser does.
+const OLD_APP = 'This version of the AimerOS app speaks a call only while AimerOS is on the screen: update the app to hear it with the phone locked.';
+// What this device cannot do with the browser voice, or null.
+const cannot = () => (!mouth.there() ? mouth.mute() : shell?.call && !mouth.inApp() ? OLD_APP : null);
 const getAt = (o, path) => path.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
 function without(o, path) {
   const copy = JSON.parse(JSON.stringify(o || {}));
@@ -80,8 +86,8 @@ export function mountVoiceSettings(AM, form, space) {
     if (!space) {
       form.querySelector('[data-engine-note]').textContent = ENGINE_NOTE[engine()];
       const none = form.querySelector('[data-no-synth]');
-      none.hidden = !browser || mouth.there();
-      none.textContent = NO_SYNTH;
+      none.hidden = !browser || !cannot();
+      none.textContent = cannot() || '';
     }
     for (const { lang, label } of LANGS) {
       const none = form.querySelector(`[data-no-voice=${lang}]`), missing = browser && mouth.there() && lacks(lang);
@@ -144,7 +150,7 @@ export function mountVoiceSettings(AM, form, space) {
     // The browser's voice has no server to ask: it is there when this browser has a voice for a language.
     if (engine() === 'browser') {
       const ok = mouth.there() && !LANGS.every(({ lang }) => lacks(lang));
-      status.tts = { ok, error: !mouth.there() ? NO_SYNTH : 'This device has no Portuguese or English voice', says: 'This browser speaks' };
+      status.tts = { ok, error: !mouth.there() ? cannot() : 'This device has no Portuguese or English voice', says: mouth.inApp() ? 'The app speaks' : 'This browser speaks' };
     }
     for (const dot of form.querySelectorAll('[data-service]')) {
       const service = status[dot.dataset.service];

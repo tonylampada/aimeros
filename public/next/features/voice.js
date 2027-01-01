@@ -1,5 +1,6 @@
 import { prime, primeAudio, streamSpeech } from './speech.js';
 import * as own from './browser-voice.js';
+import { onShell } from '../shell.js';
 
 function stripEmoji(s) { // spoken text only
   return s
@@ -56,8 +57,7 @@ export const engineOf = (v) => (v?.tts?.engine === 'browser' ? 'browser' : 'serv
 // Read-aloud is there for this page: a server is set, or the browser is the one that speaks and this one can.
 export const speaks = (v) => (engineOf(v) === 'browser' ? own.there() : !!v.tts.url);
 // What to tell someone who asked for it where it is not.
-export const unspoken = (v) => (engineOf(v) === 'browser' ? 'This browser has no speech synthesis: it cannot read aloud'
-  : 'Read-aloud is not set up: Settings → Voice');
+export const unspoken = (v) => (engineOf(v) === 'browser' ? own.mute() : 'Read-aloud is not set up: Settings → Voice');
 const browserSpeaks = () => engineOf(globalVoice) === 'browser';
 // In a tap: lets what is read aloud later be heard, whoever speaks.
 export function primeVoice() {
@@ -95,6 +95,11 @@ export function initVoice(AM) {
   AM.on('live', m => { if (m.type === 'settings') update(m.settings); });
   AM.on('conn', up => { if (up) load(); });
   load();
+  // Inside an app that speaks (browser-voice.js): what it says of its voice goes to the one that asked, and it
+  // is asked for its voices now, which also tells it the one that reads each language on this device, for a
+  // call it speaks with no page to ask.
+  for (const type of ['speech.voices', 'speech.state']) onShell(type, own.heard);
+  if (own.inApp()) own.voices();
   prime(() => speech.auto && !browserSpeaks(), () => speech.stop());
   // The browser's own voice is let speak by a tap too (browser-voice.js): these are the ones Safari counts.
   for (const event of ['click', 'touchend', 'keydown']) {

@@ -42,7 +42,7 @@ The voice settings, all under `voice.`:
 | `tts.params.cfg_value`, `tts.params.inference_timesteps` | VoxCPM tuning | no |
 | `tts.engine` | `server` (default) or `browser`: replies spoken by each device's browser, with no speech server | no |
 
-**No speech server, and the user does not want one:** `aimeros settings set --global voice.tts.engine browser`. Read-aloud then works at once in any browser that has speech synthesis, with that device's voices (picked in Settings → Voice on each device). Tell the user its limits: the voices are the device's and are usually plainer than a speech server's; the Android app cannot speak this way; in the iPhone app a call is spoken only while AimerOS is on the screen. `aimeros voice test` does not test it: it asks the server.
+**No speech server, and the user does not want one:** `aimeros settings set --global voice.tts.engine browser`. Read-aloud then works at once in any browser that has speech synthesis, with that device's voices (picked in Settings → Voice on each device). Inside the AimerOS app the phone itself speaks, also in a call with the screen locked. Tell the user its limits: the voices are the device's and are usually plainer than a speech server's, and a language the device has no voice for is not spoken there (Settings → Voice says which; on Android the voice is added in the system's text-to-speech settings, on the iPhone in Settings, Accessibility, Spoken Content, Voices). An app from before this has to be updated to speak. `aimeros voice test` does not test it: it asks the server.
 
 Set a speed only when the user asks for one (say, English slower than Portuguese): `aimeros settings set --global voice.tts.speed.pt 1.5`.
 
