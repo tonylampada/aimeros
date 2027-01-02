@@ -476,6 +476,15 @@ test('a phone that gives a page no clipboard: the paste button opens a box to pa
   await until(async () => (await apage.inputValue('#pw')) === BOX + '+more', 'Enter sent it');
   assert.ok(await box.isHidden());
   assert.strictEqual(await field.inputValue(), '');
+  // The pane's target reads the text of a field it is pointed at, for the conversation: the box is closed
+  // and emptied before it starts.
+  await frame(p).locator('#paste').click();
+  await until(() => live(() => document.activeElement && document.activeElement.id === 'pastet', null, p), 'the box a fourth time');
+  await p.keyboard.insertText(BOX);
+  await p.click('#addr [data-target]');
+  await until(() => box.isHidden(), 'the target closed the box');
+  assert.strictEqual(await field.inputValue(), '');
+  assert.strictEqual(await apage.inputValue('#pw'), BOX + '+more', 'and nothing more went to the page');
   await p.close();
 });
 
