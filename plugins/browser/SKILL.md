@@ -4,7 +4,7 @@ description: A real Chrome on this machine that you drive and the user watches l
 
 # Browser
 
-One shared Chrome runs headless on the machine that runs AimerOS. You drive it through the Chrome DevTools Protocol (CDP); the user sees the same page, live, in the **Browser** pane, and can click, type and scroll in it. Use this browser instead of starting one of your own, so the user can watch and step in.
+One shared Chrome runs headless on the machine that runs AimerOS. You drive it through the Chrome DevTools Protocol (CDP); the user sees the same page, live, in the **Browser** pane, and can click, type, paste and scroll in it. Use this browser instead of starting one of your own, so the user can watch and step in.
 
 ```sh
 aimeros browser endpoint        # prints the CDP address, e.g. http://127.0.0.1:9333 (starts Chrome when needed)
@@ -30,6 +30,7 @@ Use the address `aimeros browser endpoint` prints (the port is a setting; `9333`
 ## Rules
 
 - **Never type the user's passwords, 2FA codes or card numbers**, even if you know them or find them. When a page asks for one, open the pane (`aimeros browser open`) and ask the user to do it there: "please log in in the Browser pane and tell me when you're done". The same for a captcha.
+- What the user types or pastes in the pane goes to the page and never to you. Do not ask for a password in chat so that you can type it. On a phone the pane has a paste button for it (the clipboard icon beside the keyboard).
 - Do not read, export or copy the profile's cookies, saved passwords or storage, and do not point another tool at the profile's folder.
 - Do not change the debugging port's reach: it listens on 127.0.0.1 only.
 - The user may be driving at the same time (the pane says who is). If the page changes under you, look again (a fresh snapshot) before the next action instead of fighting for the mouse.

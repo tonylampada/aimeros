@@ -107,6 +107,9 @@
         "title": "Agent browser",
         "icon": "screen",
         "launcher": true,
+        "permissions": [
+          "clipboard"
+        ],
         "description": "The shared Chrome, live: watch the agent, or drive it yourself"
       }
     },

@@ -50,6 +50,16 @@
     return { back: a.length - i, text: b.slice(i).join('') };
   }
 
+  // The text of this device's clipboard, from whoever will give it: each reader is asked in turn, and one that
+  // is not there, refuses, fails or has no text is passed over. → the text, or null: the user pastes by hand.
+  // Nothing is said of why a reader failed: an error's words could carry what it read.
+  async function clip(readers) {
+    for (const read of readers) {
+      try { const text = await read(); if (typeof text === 'string' && text) return text; } catch {}
+    }
+    return null;
+  }
+
   // The wheel, in pixels whatever the mouse counts in.
   const wheel = (e, page) => { const k = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? (page.h || 800) : 1; return { dx: e.deltaX * k, dy: e.deltaY * k }; };
 
@@ -67,7 +77,7 @@
     return { kind: 'element', label: squash(`Agent browser · ${title} · ${what}`, 200), text: squash(text, 600), url: page.url || undefined, what };
   }
 
-  const api = { squash, clamp, fit, toPage, toView, mods, keyText, keyEvent, named, typed, wheel, refOf, VK };
+  const api = { squash, clamp, fit, toPage, toView, mods, keyText, keyEvent, named, typed, clip, wheel, refOf, VK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LB = api;
 })(typeof window !== 'undefined' ? window : globalThis);

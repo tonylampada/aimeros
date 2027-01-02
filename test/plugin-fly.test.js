@@ -45,7 +45,9 @@ test('views.<name>.permissions: asked by name, only the known ones, and absent u
   assert.match(withP(['bluetooth']).errors.join(), /not "bluetooth"/);
   // The camera is a name of its own: asked like the rest, and never given to the frame itself (the page hands on pictures).
   assert.deepStrictEqual(withP(['camera']).manifest.views.v.permissions, ['camera']);
-  assert.match(withP(['microphone']).errors.join(), /a list of "motion", "geolocation", "wake-lock", "speech", "camera", not "microphone"/);
+  // So is the clipboard: the page reads it for a view's paste button.
+  assert.deepStrictEqual(withP(['clipboard']).manifest.views.v.permissions, ['clipboard']);
+  assert.match(withP(['microphone']).errors.join(), /a list of "motion", "geolocation", "wake-lock", "speech", "camera", "clipboard", not "microphone"/);
 });
 
 // ---------- tilt ----------

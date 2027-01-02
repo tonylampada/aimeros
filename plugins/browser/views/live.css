@@ -39,6 +39,10 @@ canvas:focus-visible { box-shadow: 0 0 0 2px var(--acc-line); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .ask { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: min(420px, calc(100% - 24px)); background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
 .ask p { margin: 0 0 10px; font-size: calc(13.5px * var(--ts, 1)); }
+/* Where a paste is made by hand: what is in it shows as dots until "Show" is pressed. */
+.pastebox { z-index: 3; touch-action: auto; }
+.pastebox textarea { display: block; margin: 0 0 10px; min-height: 44px; max-height: 30vh; resize: none; font-family: var(--mono); }
+.pastebox textarea.masked { -webkit-text-security: disc; }
 .unzoom { position: absolute; right: 10px; bottom: 10px; height: 36px; border-radius: 99px; background: var(--surface); box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
 
 .typing { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
@@ -59,6 +63,7 @@ canvas:focus-visible { box-shadow: 0 0 0 2px var(--acc-line); }
 
 @media (max-width: 640px) {
   .ib { width: 40px; height: 40px; }
+  .addr { min-width: 72px; }
   .addr input { height: 40px; }
   .sheet { padding-top: 100px; }
 }

@@ -17,6 +17,14 @@ It needs a Chrome, Chromium or Brave on this machine. The one Playwright downloa
 npx playwright install chromium
 ```
 
+## Pasting
+
+On a computer, Ctrl+V (Cmd+V on a Mac) pastes into the page while the picture has the focus.
+
+On a phone, tap the field in the page, then the clipboard button beside the keyboard button. Your browser may ask once whether AimerOS may read the clipboard. Where the browser gives a page no clipboard (an iPhone, mostly), a box opens instead. Press and hold in it, choose Paste, then press **Paste into page**. The box shows dots until you press Show, and it is emptied when the text is sent or the box is closed.
+
+The button works on a computer too.
+
 ## Let your agents use it
 
 Agents reach the browser through its debugging address (CDP), which this prints:
@@ -65,5 +73,6 @@ Changing the profile restarts this browser: its tabs close.
 
 - The debugging port listens on **127.0.0.1 only**. Whoever can reach it controls this browser, logged-in sites included: every program you run on this machine can, as it can read your files. Do not forward the port.
 - The picture and your input go only between the pane and this server, and only a browser can ask for them: a command or a script is refused.
-- Nothing a page shows and nothing you type is written to a log.
+- Nothing a page shows and nothing you type or paste is written to a log.
+- What you paste with the paste button goes to the page's field and nowhere else. AimerOS keeps no copy and sends none of it to a conversation. The page has it, as it has anything you type there.
 - The profile keeps the logins you make here until you log out or delete its folder.

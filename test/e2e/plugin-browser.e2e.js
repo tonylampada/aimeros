@@ -30,12 +30,17 @@ const BIN = path.join(__dirname, '..', '..', 'bin', 'aimeros');
 const SHOTS = process.env.BROWSER_SHOTS;
 const W = 1280, H = 800;
 let t, page, S, T0, PORT, site, base, agent, apage, measured = {};
+// What is pasted with the pane's paste button, as a password would be: made up, and looked for everywhere after.
+const CLIP = 'zx-Clipboard-41!pw', BOX = 'qv-Box-92#pw';
+const said = []; // every line the pages wrote to their consoles, of any kind
+const hear = (p) => p.on('console', (m) => said.push(m.text()));
 
 const PAGE_A = `<!doctype html><title>Alpha page</title><body style="margin:0;font:16px sans-serif;background:#fff">
 <div id="red" style="position:absolute;left:0;top:0;width:200px;height:120px;background:rgb(220,0,0)"></div>
 <button id="go" aria-label="Go now" style="position:absolute;left:300px;top:40px;width:200px;height:80px;font-size:20px" onclick="window.clicked=(window.clicked||0)+1;document.getElementById('red').style.background='rgb(0,150,0)'">go</button>
 <input id="name" style="position:absolute;left:300px;top:200px;width:300px;height:40px;font-size:20px">
 <p id="para" style="position:absolute;left:300px;top:300px;margin:0;width:400px">A paragraph of the alpha page.</p>
+<input id="pw" type="password" autocomplete="off" style="position:absolute;left:300px;top:400px;width:300px;height:40px;font-size:20px">
 <div id="drag" style="position:absolute;left:700px;top:40px;width:200px;height:200px;background:#dde" onmousedown="window.drag=[event.clientX]" onmousemove="if(window.drag&&event.buttons)window.drag[1]=event.clientX" onmouseup="if(window.drag)window.drag[2]=event.clientX"></div>
 <div style="height:4000px"></div></body>`;
 const PAGE_B = '<!doctype html><title>Beta page</title><body style="margin:0;background:rgb(0,0,200)"><h1 style="color:#fff;margin:40px">Beta</h1></body>';
@@ -77,6 +82,7 @@ test.before(async () => {
   base = `http://127.0.0.1:${site.address().port}`;
   t = await open({ spaces: [{ name: '🌐 Web', tabs: 1 }] });
   page = t.page; S = t.spaces[0].id; T0 = t.spaces[0].tabs[0].terminal;
+  hear(page);
 });
 test.after(async () => {
   try { if (agent) await agent.close(); } catch {}
@@ -159,6 +165,20 @@ test('typing in the pane types in the page: text, Backspace, Tab and Enter, a sh
   await until(async () => (await apage.inputValue('#name')) === 'X pasted ✓', 'the paste');
   await page.keyboard.press('Tab');
   await until(() => apage.evaluate(() => document.activeElement && document.activeElement.id !== 'name'), 'Tab left the field');
+});
+
+test('the paste button: the text on this device\'s clipboard goes into the page\'s field, in one press', async () => {
+  await t.context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: t.url });
+  await page.evaluate((s) => navigator.clipboard.writeText(s), CLIP);
+  const at = await on(450, 420);
+  await page.mouse.click(at.x, at.y);
+  await until(() => apage.evaluate(() => document.activeElement && document.activeElement.id === 'pw'), 'the password field has the focus');
+  await frame().locator('#paste').click();
+  await until(async () => (await apage.inputValue('#pw')) === CLIP, 'the clipboard is in the field');
+  // The app's page read it for the view (a sandboxed frame is given no clipboard): no box was needed.
+  assert.ok(await frame().locator('#pastebox').isHidden());
+  assert.strictEqual(await frame().locator('#who').textContent(), "You're driving");
+  await shot('11-pasted-desktop');
 });
 
 test('the wheel scrolls the page, and a drag is a drag', async () => {
@@ -376,6 +396,123 @@ test('a phone: a tap is a click, a drag scrolls, two fingers zoom the picture, t
   await p.close();
 });
 
+test('a phone that gives a page no clipboard: the paste button opens a box to paste into by hand, shown as dots, emptied as it is sent', async () => {
+  const p = await t.newPage({ viewport: PHONE });
+  hear(p);
+  await p.evaluate(() => window.AM.phone('panes'));
+  await p.waitForSelector(FRAME);
+  await until(() => inner(p) && live(() => window.__live && window.__live.stats.frames > 0, null, p), 'a picture on the phone');
+  // This browser says no, as an iPhone's does to a page that asks from outside the press.
+  // (Or, while __hang is set, asks a question nobody answers: the read never ends.)
+  await p.evaluate(() => { window.__asked = 0; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: () => { window.__asked++; return window.__hang ? new Promise((ok) => { window.__late = ok; }) : Promise.reject(new DOMException('no', 'NotAllowedError')); } } }); });
+  // A view cannot read the clipboard by itself, at a time of its choosing: with nothing just pressed, the app
+  // does not even ask the browser. (Said by a stand-in: a test's own call counts as a press.)
+  await p.evaluate(() => Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false } }));
+  assert.match(await live(() => window.aimeros.clipboard.read().then(() => 'read', (e) => `${e.status}: ${e.message}`), null, p), /^403: the clipboard is read only when the user has just pressed something/);
+  assert.strictEqual(await p.evaluate(() => window.__asked), 0);
+  await p.evaluate(() => { delete navigator.userActivation; });
+  await pointerIn(p, frame(p).locator('#bar'));
+  const cdp = await p.context().newCDPSession(p);
+  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i })) });
+  await apage.evaluate(() => { document.getElementById('pw').value = ''; document.activeElement.blur(); scrollTo(0, 0); });
+  const f = await on(450, 420, p);
+  await touch('touchStart', [[f.x, f.y]]); await touch('touchEnd', []);
+  await until(() => apage.evaluate(() => document.activeElement && document.activeElement.id === 'pw'), 'the password field has the focus');
+  const box = frame(p).locator('#pastebox'), field = frame(p).locator('#pastet'), go = frame(p).locator('#pastego');
+  const dots = () => field.evaluate((el) => getComputedStyle(el).webkitTextSecurity);
+  assert.ok(await box.isHidden());
+  // A question left unanswered: the second press gives the read up for the box, and what the read brings
+  // afterwards goes nowhere.
+  await p.evaluate(() => { window.__hang = true; });
+  await frame(p).locator('#paste').click();
+  await until(() => p.evaluate(() => typeof window.__late === 'function'), 'the read is waiting for an answer');
+  assert.ok(await box.isHidden());
+  await frame(p).locator('#paste').click();
+  await until(() => box.isVisible(), 'the second press opens the box');
+  await p.evaluate(() => { window.__late('late-Clip-55'); window.__hang = false; window.__asked = 0; });
+  await sleep(300);
+  assert.strictEqual(await apage.inputValue('#pw'), '', 'a read that was given up types nothing');
+  await frame(p).locator('#pasteno').click();
+  assert.ok(await box.isHidden());
+  // A plain no.
+  await frame(p).locator('#paste').click();
+  await until(() => box.isVisible(), 'the box to paste into');
+  assert.strictEqual(await p.evaluate(() => window.__asked), 1, 'the clipboard was asked for first, once');
+  await until(() => live(() => document.activeElement && document.activeElement.id === 'pastet', null, p), 'the box has the cursor');
+  assert.ok(await go.isDisabled(), 'nothing to send yet');
+  // The system's own paste: the text arrives whole. It shows as dots, and as itself only while Show is on.
+  await p.keyboard.insertText(BOX);
+  assert.strictEqual(await field.inputValue(), BOX);
+  assert.strictEqual(await dots(), 'disc');
+  await shot('12-phone-paste-box', p);
+  await frame(p).locator('#pasteshow').click();
+  assert.strictEqual(await dots(), 'none');
+  assert.strictEqual(await frame(p).locator('#pasteshow').textContent(), 'Hide');
+  await frame(p).locator('#pasteshow').click();
+  assert.strictEqual(await dots(), 'disc');
+  // Cancel: nothing goes to the page and nothing stays in the box.
+  await frame(p).locator('#pasteno').click();
+  assert.ok(await box.isHidden());
+  assert.strictEqual(await field.inputValue(), '');
+  await sleep(300);
+  assert.strictEqual(await apage.inputValue('#pw'), '');
+  // Again, and sent: the page's field has it, the box is gone and empty, and dots again for the next time.
+  await frame(p).locator('#paste').click();
+  await until(() => live(() => document.activeElement && document.activeElement.id === 'pastet', null, p), 'the box again');
+  await p.keyboard.insertText(BOX);
+  await frame(p).locator('#pasteshow').click();
+  await go.click();
+  await until(async () => (await apage.inputValue('#pw')) === BOX, 'what was pasted by hand is in the field');
+  assert.ok(await box.isHidden());
+  assert.strictEqual(await field.inputValue(), '');
+  assert.strictEqual(await dots(), 'disc');
+  assert.strictEqual(await frame(p).locator('#who').textContent(), "You're driving");
+  await shot('13-phone-pasted', p);
+  // With a keyboard, Enter sends.
+  await frame(p).locator('#paste').click();
+  await until(() => live(() => document.activeElement && document.activeElement.id === 'pastet', null, p), 'the box a third time');
+  await p.keyboard.insertText('+more');
+  await p.keyboard.press('Enter');
+  await until(async () => (await apage.inputValue('#pw')) === BOX + '+more', 'Enter sent it');
+  assert.ok(await box.isHidden());
+  assert.strictEqual(await field.inputValue(), '');
+  await p.close();
+});
+
+test('what was pasted is nowhere an agent can read it, and nowhere it is kept', async () => {
+  const clean = (what, text) => { for (const s of [CLIP, BOX]) assert.ok(!String(text).includes(s), `${what} holds what was pasted`); };
+  // The page has it, and only the page: that is where it was pasted.
+  assert.strictEqual(await apage.inputValue('#pw'), BOX + '+more');
+  clean('the server log', t.log());
+  clean('the state every browser is sent', JSON.stringify(await t.get('/api/state')));
+  clean("the plugin's state", JSON.stringify(await state()));
+  clean('the list of plugins', JSON.stringify(await t.get('/api/plugins?health=1')));
+  clean('aimeros browser status', await cli('browser', 'status'));
+  clean("the agent's terminal", (await t.hc.call('terminal.read', { terminal: T0 })).text || '');
+  clean('a console', said.join('\n'));
+  // The pane that pasted keeps none of it: not in its box, not in what it holds, not in the plugin's store.
+  clean('the pane', await live(() => JSON.stringify([document.getElementById('pastet').value, window.__live.stats, window.__live.tabs, window.aimeros.params, document.body.innerText])));
+  clean("the browser's storage", await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }])));
+  // And no file under the server's state has it: the plugin's own, and the profile Chrome keeps there.
+  // (Chrome makes and removes files as it runs: one that is gone by the time it is read is passed over.)
+  let files = 0;
+  const walk = (dir) => {
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+    for (const e of list) {
+      const at = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(at); continue; }
+      if (!e.isFile()) continue;
+      let b;
+      try { b = fs.readFileSync(at); } catch { continue; }
+      files++;
+      for (const s of [CLIP, BOX]) assert.ok(!b.includes(s), `${path.relative(t.stateDir, at)} holds what was pasted`);
+    }
+  };
+  walk(t.stateDir);
+  assert.ok(files > 0, 'the state folder was read');
+});
+
 test('the Profile setting lists the profiles of this machine (stand-ins here), copies one, and makes new ones', async () => {
   const p = await plugin();
   const options = p.settings.profile.options;
@@ -442,7 +579,7 @@ test('turned off, its Chrome stops', async () => {
 
 test('nothing a page showed or the user typed is in the server log, and the console stayed clean', () => {
   const log = t.log();
-  for (const secret of ['hello', 'pasted', 'oi tudo', 'Alpha page', 'A paragraph']) assert.ok(!log.includes(secret), `"${secret}" is in the log`);
+  for (const secret of ['hello', 'pasted', 'oi tudo', 'Alpha page', 'A paragraph', CLIP, BOX]) assert.ok(!log.includes(secret), `"${secret}" is in the log`);
   assert.deepStrictEqual(t.errors.filter((e) => !/Failed to load resource/.test(e)), []);
   if (process.env.BROWSER_MEASURES) fs.writeFileSync(process.env.BROWSER_MEASURES, JSON.stringify(measured));
 });

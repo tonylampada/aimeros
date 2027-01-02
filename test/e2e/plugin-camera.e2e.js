@@ -60,6 +60,10 @@ test('a view that did not ask for the camera is refused it, and the device is ne
   assert.strictEqual(await inView(() => window.start()), 'refused 0: this view did not ask for "camera" (views.blind.permissions in plugin.json)');
   assert.strictEqual(await page.evaluate(() => window.__asked), 0);
   assert.strictEqual(await held(), null);
+  // Nor the clipboard, which is a name of its own ("clipboard", A.clipboard.read): the browser is not asked.
+  await page.evaluate(() => { window.__clips = 0; navigator.clipboard.readText = () => { window.__clips++; return Promise.resolve('not for this view'); }; });
+  assert.strictEqual(await inView(() => window.aimeros.clipboard.read().then(() => 'read', (e) => 'refused ' + e.status + ': ' + e.message)), 'refused 0: this view did not ask for "clipboard" (views.blind.permissions in plugin.json)');
+  assert.strictEqual(await page.evaluate(() => window.__clips), 0);
 });
 
 test('a view that asked gets still pictures from the page: JPEGs of the size it named, of now', async () => {

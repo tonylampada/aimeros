@@ -30,10 +30,11 @@ const STREAMS_MAX = 4; // routes one frame may keep open at a time (A.stream)
 // an opaque origin; the way that always works is the bridge (A.position, A.wakeLock), where this page asks the
 // device and hands the answer on (inside the native app, the app reads the position: `geoNative`).
 // "speech" is the bridge alone (A.say): the app's own voice. So is "camera"
-// (A.camera): the frame is never given the camera itself, so it is open only while this page says so.
-const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [], camera: [] };
+// (A.camera): the frame is never given the camera itself, so it is open only while this page says so. And
+// "clipboard" (A.clipboard.read): this page reads it, inside a press the user made in the view.
+const ALLOW = { motion: ['accelerometer', 'gyroscope', 'magnetometer'], geolocation: ['geolocation'], 'wake-lock': ['screen-wake-lock'], speech: [], camera: [], clipboard: [] };
 export const allowFor = (view) => ((view && view.permissions) || []).flatMap((x) => ALLOW[x] || []).map((f) => `${f} *`).join('; ');
-const PERMISSION_WORDS = { motion: "Reads the device's tilt", geolocation: "Reads the device's location", 'wake-lock': 'Keeps the screen on', speech: "Speaks with AimerOS's voice", camera: "Sees through the device's camera" };
+const PERMISSION_WORDS = { motion: "Reads the device's tilt", geolocation: "Reads the device's location", 'wake-lock': 'Keeps the screen on', speech: "Speaks with AimerOS's voice", camera: "Sees through the device's camera", clipboard: 'Reads the clipboard when you press its paste button' };
 const SAY_MAX = 400; // characters a view may have read aloud at a time (A.say)
 const CAM_CHARS = 700 * 1024; // a picture as a data: address, at most: it must fit what a view may post to its route
 
@@ -530,6 +531,20 @@ export function mount(AM) {
         return !!cam && shown(frame);
       }
       case 'camera.stop': camWant.delete(frame); camTold.delete(frame); await camSync(); return true;
+      // The text on this device's clipboard, for a paste the user asked for in the view: only while its pane is
+      // the one showing, and only inside a press (a view cannot read it by itself, at a time of its choosing).
+      // The text is handed to the view and to nothing else: not kept, not logged, not sent anywhere by this page.
+      // A refusal throws (501 no clipboard for a page, as over plain HTTP; 403 the rest), and says nothing of
+      // what the clipboard holds: the view then offers a field to paste into by hand.
+      case 'clipboard.read': {
+        may(hit, 'clipboard');
+        if (!navigator.clipboard || !navigator.clipboard.readText) throw Object.assign(new Error('this browser gives a page no clipboard to read (a page needs HTTPS to be given one)'), { status: 501 });
+        if (!shown(frame)) throw Object.assign(new Error('the clipboard is read only for the pane that is showing'), { status: 403 });
+        if (navigator.userActivation && !navigator.userActivation.isActive) throw Object.assign(new Error('the clipboard is read only when the user has just pressed something'), { status: 403 });
+        let text;
+        try { text = await navigator.clipboard.readText(); } catch { throw Object.assign(new Error('the clipboard was refused'), { status: 403 }); }
+        return typeof text === 'string' ? text : '';
+      }
       default: throw new Error(`the bridge has no "${m.type}"`);
     }
   }

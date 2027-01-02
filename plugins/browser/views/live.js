@@ -37,7 +37,7 @@
     });
   }
   function unwatch() { const s = stream; stream = null; viewer = null; if (s) s.close(); }
-  A.on('visible', (v) => (v ? watch() : unwatch()));
+  A.on('visible', (v) => { if (v) watch(); else { unwatch(); pasteBox(false); } });
 
   // What covers the picture while there is none: `still` when nothing is on its way.
   function say(text, still, retry) {
@@ -66,7 +66,7 @@
       const moved = m.shown !== tabId;
       tabs = m.tabs || []; tabId = m.shown; active = m.active;
       if (follow !== m.follow) { follow = m.follow; A.store.set('follow', follow); }
-      if (moved) { drawn = false; ask(null); unzoom(); }
+      if (moved) { drawn = false; ask(null); unzoom(); pasteBox(false); } // a paste being made was for the page that was showing
       return drawTabs();
     }
     if (m.t === 'nav') { $('back').disabled = !m.back; $('fwd').disabled = !m.fwd; $('load').hidden = !m.loading; return; }
@@ -203,6 +203,65 @@
     const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
     e.preventDefault();
     if (text) { drove(); put({ k: 'text', text }); }
+  });
+
+  // ---------- the paste button ----------
+  // For where there is no Ctrl+V: a phone. It takes the text of this device's clipboard and puts it into the
+  // page whole, as a paste does. Asked inside the press: first the browser, by this frame (one that shows its
+  // own "Paste" to confirm wants the press to be here; one that says beforehand that a sandboxed frame gets no
+  // clipboard, as Chrome does, is not asked: it would only write an error to its console), then the app's page
+  // (A.clipboard). Where neither gives it (plain http, a "no", a browser that wants the press in its own page)
+  // a box opens to paste into with the system's own paste, and to send from.
+  // What is pasted is often a password. It goes to the page and nowhere else: never to the console, a toast,
+  // the store or the pane's state; the box shows it as dots, and is emptied the moment it is sent or closed.
+  const box = $('pastebox'), pastet = $('pastet');
+  let reading = 0, presses = 0; // the press whose read of the clipboard is awaited; 0 when none is
+  function typeIn(text) {
+    if (!viewer) { A.toast('The browser is not connected yet'); return false; }
+    drove();
+    put({ k: 'text', text });
+    A.toast('Pasted into the page');
+    return true;
+  }
+  function pasteBox(on) {
+    reading = 0;
+    pastet.value = '';
+    pastet.classList.add('masked');
+    $('pasteshow').setAttribute('aria-pressed', 'false'); $('pasteshow').textContent = 'Show';
+    $('pastego').disabled = true;
+    box.hidden = !on;
+    $('paste').setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on) pastet.focus({ preventScroll: true });
+  }
+  $('paste').onclick = async () => {
+    if (!box.hidden) return pasteBox(false);
+    // A browser's question left unanswered never ends the read: a second press gives it up for the box, and
+    // what that read brings later is dropped (it would land in the page when nobody expects it).
+    if (reading) { reading = 0; return pasteBox(true); }
+    const mine = reading = ++presses;
+    const barred = !!document.featurePolicy && !document.featurePolicy.allowsFeature('clipboard-read');
+    const text = await L.clip([() => (barred ? null : navigator.clipboard.readText()), () => A.clipboard.read()]);
+    if (reading !== mine) return;
+    reading = 0;
+    if (text) typeIn(text); else pasteBox(true);
+  };
+  function pasteSend() {
+    const text = pastet.value;
+    if (!text || !typeIn(text)) return;
+    pasteBox(false);
+    canvas.focus({ preventScroll: true });
+  }
+  $('pastego').onclick = pasteSend;
+  $('pasteno').onclick = () => pasteBox(false);
+  $('pasteshow').onclick = () => {
+    const show = pastet.classList.toggle('masked') === false;
+    $('pasteshow').setAttribute('aria-pressed', show ? 'true' : 'false'); $('pasteshow').textContent = show ? 'Hide' : 'Show';
+  };
+  pastet.addEventListener('input', () => { $('pastego').disabled = !pastet.value; });
+  pastet.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); pasteSend(); }
+    else if (e.key === 'Escape') { e.preventDefault(); pasteBox(false); }
   });
 
   // A finger. One: a tap is a click, a drag scrolls the page (and keeps going a little when let go). Two: the
@@ -361,11 +420,12 @@
   addEventListener('message', (e) => { if (e.source === parent && e.data && e.data.aimeros === 'pick') setPicking(!!e.data.on); });
   function setPicking(on) {
     picking = on;
-    if (on) { fingers.clear(); touch = null; }
+    if (on) { fingers.clear(); touch = null; pasteBox(false); } // the target reads a field's text: the box is emptied first
     else { hit = null; want = null; finger = null; if (pickEl) { pickEl.remove(); pickEl = null; } }
   }
   const pageOf = () => { const t = cur() || {}; return { title: t.title || '', url: /^https?:/.test(t.url || '') ? t.url : '' }; };
   A.refFor = (el) => {
+    if (el.closest && el.closest('#pastebox')) return { el: box, kind: 'item', label: 'Agent browser · paste box', text: '' }; // never what is in it
     if (el !== canvas && !(el.classList && el.classList.contains('pickel'))) return null;
     return hit ? { el: pickEl || canvas, ...hit.ref } : { el: canvas, ...L.refOf({ page: pageOf() }, null) };
   };

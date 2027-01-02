@@ -34,6 +34,8 @@
 //                                          // the rear one, or 'user') while this pane shows → on or not; throws when refused
 //   A.on('frame', ({ jpeg, width, height, at }) => …)   // a still picture every `every` ms (1000), as a data: address,
 //                                          // its longer side `size` pixels at most (1280); A.camera.stop() ends it
+//   await A.clipboard.read()               // needs "clipboard": the text on the device's clipboard, read by the app
+//                                          // inside a press the user made in the view; throws when it is refused
 //   A.refFor = (el) => ({ el, kind, label, text, url })           // yours to set: what a thing is when the user
 //                                          // points at it with the pane's target (pick-in.js reads it; an element
 //                                          // can also carry data-aimeros-ref='{"kind":…,"label":…}')
@@ -157,6 +159,9 @@
     say: (text) => call('say', { text: String(text) }),
     // The camera, as still pictures (`frame` events) while this pane is the one showing. No sound, no film.
     camera: { start: (o) => call('camera.start', { facing: o && o.facing, size: o && o.size, every: o && o.every, quality: o && o.quality }), stop: () => call('camera.stop', {}) },
+    // The text on the device's clipboard, for a paste: call it from the press that asks for it. Throws when the
+    // browser or the user refuses (status 403) or a page is given no clipboard at all (501).
+    clipboard: { read: () => call('clipboard.read', {}) },
   });
   // A link in the view to an address a plugin takes opens as that plugin's view. Cmd or Ctrl+click, a link
   // inside [data-outside] and a click the view already dealt with are left alone.

@@ -28,6 +28,43 @@ test('the manifest holds, and says the three cautions where the profile is chose
   assert.strictEqual(e.manifest.settings.port.default, 9333);
   assert.deepStrictEqual(Object.keys(e.manifest.cli.verbs), ['open', 'endpoint', 'status']);
   assert.strictEqual(NO_DEBUG_IN_PLACE, 136);
+  // The pane asks for the clipboard (its paste button), and for nothing else of the device.
+  assert.deepStrictEqual(e.manifest.views.live.permissions, ['clipboard']);
+});
+
+test('the paste button: the clipboard is asked of each reader in turn, and a refusal leads to pasting by hand', async () => {
+  const asked = [];
+  const reader = (name, answer) => () => { asked.push(name); return answer(); };
+  const no = () => Promise.reject(Object.assign(new Error('NotAllowedError'), { status: 403 }));
+  // The first that has text is the one; those after it are not asked.
+  assert.strictEqual(await L.clip([reader('frame', async () => 'from the frame'), reader('app', async () => 'from the app')]), 'from the frame');
+  assert.deepStrictEqual(asked.splice(0), ['frame']);
+  // A frame that is refused (a sandbox), then the app's page.
+  assert.strictEqual(await L.clip([reader('frame', no), reader('app', async () => 'from the app')]), 'from the app');
+  assert.deepStrictEqual(asked.splice(0), ['frame', 'app']);
+  // No clipboard at all (plain http: navigator.clipboard is undefined, and the call itself throws), a refusal,
+  // an empty clipboard, something that is not text: null, and the pane opens its box.
+  assert.strictEqual(await L.clip([() => undefined.readText(), no]), null);
+  assert.strictEqual(await L.clip([async () => '', async () => null, async () => ({ text: 'x' })]), null);
+  assert.strictEqual(await L.clip([]), null);
+  // Newlines, spaces and signs are the text's own: nothing is trimmed or changed.
+  assert.strictEqual(await L.clip([async () => '  p@ss wörd\n✓ ']), '  p@ss wörd\n✓ ');
+});
+
+test('what is pasted is told to nobody: the view writes it to no console, toast, store or pane state', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'browser', 'views', 'live.js'), 'utf8');
+  const part = src.slice(src.indexOf('// ---------- the paste button ----------'), src.indexOf('// A finger. One:'));
+  assert.ok(part.length > 500, 'the paste button is where it was');
+  assert.doesNotMatch(src, /console\./, 'the view logs nothing at all');
+  // Its toasts are fixed words, and it keeps nothing: no store, no pane state, no message to the conversation.
+  for (const m of part.matchAll(/A\.toast\(([^)]*)\)/g)) assert.match(m[1], /^'[^']*'$/, `a toast that is not fixed words: ${m[0]}`);
+  assert.doesNotMatch(part, /A\.(store|setPane|sendToConversation|notifyAgent|openPane|say)\b/);
+  // The one way out is the page: the line of input events, as typed text.
+  assert.match(part, /put\(\{ k: 'text', text \}\)/);
+  // The backend hands it to Chrome and to nothing else, and the bridge answers a refusal in its own words.
+  const back = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'browser', 'backend.js'), 'utf8');
+  assert.match(back, /case 'text': \{ const text = str\(ev\.text, 20000\); return text \? send\('Input\.insertText', \{ text \}, s\) : undefined; \}/);
+  assert.deepStrictEqual([...back.matchAll(/ctx\.log\.\w+\(([^\n]*)/g)].map((m) => m[1]), ['`Chrome did not start: ${e.message}`));']);
 });
 
 test('the picture: fitted whole into the pane, and a point of it back on the page', () => {
